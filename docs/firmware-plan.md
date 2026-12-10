@@ -7,7 +7,7 @@ Images 1 and 2 are built and tested on the Mac but have not run on the analyser 
 - Data arrays for the sweep in RAM, so `data 0..6` and `scan` with output masks behave as the stock firmware's (docs/device-protocol.md), and the app and `vna.py` work unchanged.
 - **More than 301 points.** RAM allows about 2 000 points of S11 and S21 as complex floats (16 bytes each, 32 KB), and `scan` streams each point as it is measured, so a `scan` needs no array at all. The app's stitching becomes unnecessary.
 - **A raw mask bit** (for example 16) that prints uncorrected readings whatever the calibration state: the stock firmware has no way to do this.
-- **Faster points.** Image 2 takes about 6.5 ms a point (four states of 1.5 ms, settling, synthesizer programming); the stock firmware takes 15. Next: bit-banging the ADF4350s without the 1 µs waits, writing only R0 when the divider doesn't change, and an IF bandwidth setting (fewer blocks per state, for speed, or more, for less noise).
+- **Faster points.** Image 2 should take about 7 ms a point for S11 and 10 ms with S21 (states of 1.5 ms each, 2 ms settling after a frequency change and before port 2, synthesizer programming): worked out, not measured. The stock firmware takes 15. Next: bit-banging the ADF4350s without the 1 µs waits, writing only R0 when the divider doesn't change, and an IF bandwidth setting (fewer blocks per state, for speed, or more, for less noise).
 - **Averaging** over repeated points, on the analyser.
 - The gain step correction of S21 and the stock firmware's fixed S21 scale, checked against image 2's measurements.
 
