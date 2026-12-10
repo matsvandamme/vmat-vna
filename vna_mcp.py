@@ -83,6 +83,33 @@ TOOLS = [
             "drop_db": {"type": "number", "exclusiveMinimum": 0, "maximum": 60, "default": 3}}},
     },
     {
+        "name": "analyze_filter",
+        "description": "Read the last sweep as a filter, from S21 (port 1 to port 2): its kind (band-pass, low-pass, "
+                       "high-pass, band-stop, flat), insertion loss, centre, the bands within 3, 6, 20, 40 and 60 dB of the "
+                       "peak, Q, shape factor, ripple, passband return loss and group delay; rejection_at_hz gives how far "
+                       "below the peak S21 is at those frequencies. Needs a sweep with S21 (a calibration with a through, "
+                       "or the analyser's own)." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {"rejection_at_hz": {"type": "array", "items": HZ, "maxItems": 20}}},
+    },
+    {
+        "name": "analyze_cable",
+        "description": "Read the last sweep as a cable on port 1, open or shorted at its far end: its length from the "
+                       "phase for a velocity factor (0.66 solid PE, 0.695 PTFE, 0.85 foam, 1 air), its one-way loss, and "
+                       "the reflections along it in the time domain (distance and level; how far the sweep can see). "
+                       "known_length_m gives the velocity factor instead. Wide sweeps resolve finely; more points see "
+                       "further." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {
+            "velocity_factor": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+            "known_length_m": {"type": "number", "exclusiveMinimum": 0}}},
+    },
+    {
+        "name": "analyze_component",
+        "description": "Read a component on port 1 at a frequency of the last sweep (default: the active marker, or the "
+                       "lowest SWR): what it looks like, its impedance, series and parallel equivalents (R with L or C), "
+                       "Q, and the resonances in the sweep." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {"at_hz": HZ}},
+    },
+    {
         "name": "export_touchstone",
         "description": "Write the last sweep to a file: .s1p (S11), .s2p (S11 and S21; S12 and S22 as zeros) or .csv. "
                        "Refuses to replace a file unless overwrite is true.",
@@ -273,7 +300,7 @@ APP_TOOLS += [
         "inputSchema": {"type": "object", "properties": {"rows": {"type": "integer", "minimum": 0, "maximum": 2000, "default": 0}}},
     },
 ]
-APP_ONLY = {t["name"] for t in APP_TOOLS}
+APP_ONLY = {t["name"] for t in APP_TOOLS} | {"analyze_filter", "analyze_cable", "analyze_component"}
 TOOLS += APP_TOOLS
 
 # What a server that talks to the analyser itself remembers between calls.
@@ -664,6 +691,16 @@ def call_app_tool(client, status, name, a):
         return client.call("GET", "/limits")
     if name == "set_limits":
         return client.call("POST", "/limits", {"limits": a["limits"]})
+    if name == "analyze_filter":
+        at = ",".join(f"{float(f):.0f}" for f in a.get("rejection_at_hz", []))
+        return client.call("GET", "/filter" + (f"?at={at}" if at else ""))
+    if name == "analyze_cable":
+        query = [f"vf={float(a['velocity_factor'])}"] if "velocity_factor" in a else []
+        if "known_length_m" in a:
+            query.append(f"length_m={float(a['known_length_m'])}")
+        return client.call("GET", "/cable" + ("?" + "&".join(query) if query else ""))
+    if name == "analyze_component":
+        return client.call("GET", "/component" + (f"?at={float(a['at_hz']):.0f}" if "at_hz" in a else ""))
     if name == "start_logging":
         need_connected(status)
         body = {"interval_s": float(a.get("interval_s", 0)), "narrow": bool(a.get("narrow", False))}

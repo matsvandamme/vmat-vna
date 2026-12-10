@@ -4,7 +4,7 @@ import Foundation
 
 /// A quantity a chart can show against frequency.
 enum TraceKind: String, CaseIterable, Identifiable {
-    case s11dB, swr, s21dB, phase, resistance, reactance
+    case s11dB, swr, s21dB, phase, resistance, reactance, s21Phase, groupDelay
 
     var id: String { rawValue }
 
@@ -16,6 +16,8 @@ enum TraceKind: String, CaseIterable, Identifiable {
         case .phase: return "S11 phase"
         case .resistance: return "Resistance"
         case .reactance: return "Reactance"
+        case .s21Phase: return "S21 phase"
+        case .groupDelay: return "S21 group delay"
         }
     }
 
@@ -23,13 +25,14 @@ enum TraceKind: String, CaseIterable, Identifiable {
         switch self {
         case .s11dB, .s21dB: return "dB"
         case .swr: return ""
-        case .phase: return "°"
+        case .phase, .s21Phase: return "°"
         case .resistance, .reactance: return "Ω"
+        case .groupDelay: return "ns"
         }
     }
 
     /// True for the charts that need S21, which a calibration without a through can't give.
-    var needsS21: Bool { self == .s21dB }
+    var needsS21: Bool { self == .s21dB || self == .s21Phase || self == .groupDelay }
 
     func value(_ sweep: Sweep, _ i: Int) -> Double {
         switch self {
@@ -39,6 +42,9 @@ enum TraceKind: String, CaseIterable, Identifiable {
         case .phase: return sweep.s11[i].phase * 180 / .pi
         case .resistance: return RF.impedance(sweep.s11[i]).re
         case .reactance: return RF.impedance(sweep.s11[i]).im
+        case .s21Phase: return sweep.s21[i].isZero ? .nan : sweep.s21[i].phase * 180 / .pi
+        // In nanoseconds, over two points each side: one is too noisy to read.
+        case .groupDelay: return Delay.group(sweep.freqs, sweep.s21, at: i, aperture: 2) * 1e9
         }
     }
 
@@ -47,7 +53,8 @@ enum TraceKind: String, CaseIterable, Identifiable {
         switch self {
         case .s11dB, .s21dB: return Fmt.db(v, decimals: 2) + " dB"
         case .swr: return Fmt.swr(v)
-        case .phase: return String(format: "%.1f°", v).replacingOccurrences(of: "-", with: "−")
+        case .phase, .s21Phase: return v.isFinite ? String(format: "%.1f°", v).replacingOccurrences(of: "-", with: "−") : "–"
+        case .groupDelay: return Fmt.seconds(v * 1e-9)
         case .resistance, .reactance:
             return v.isFinite ? String(format: abs(v) >= 1000 ? "%.0f Ω" : "%.1f Ω", v).replacingOccurrences(of: "-", with: "−") : "∞"
         }
@@ -93,8 +100,16 @@ enum ChartMath {
             if finite.isEmpty || hi <= 2 { return ChartAxis(lower: 1, upper: 2, step: 0.25) }
             if hi <= 3 { return ChartAxis(lower: 1, upper: 3, step: 0.5) }
             return ChartAxis(lower: 1, upper: 5, step: 1)
-        case .phase:
+        case .phase, .s21Phase:
             return ChartAxis(lower: -180, upper: 180, step: 90)
+        case .groupDelay:
+            // Where S21 is tiny the delay is noise and huge: the scale follows the middle 80 %.
+            let sorted = finite.sorted()
+            guard sorted.count >= 2 else { return ChartAxis(lower: 0, upper: 10, step: 2) }
+            let a = sorted[sorted.count / 10], b = sorted[sorted.count * 9 / 10]
+            let lower = min(0, a), top = max(b + (b - lower) * 0.2, lower + 1)
+            let step = niceStep(top - lower, target: 4)
+            return ChartAxis(lower: (lower / step).rounded(.down) * step, upper: (top / step).rounded(.up) * step, step: step)
         case .resistance:
             let top = min(max(hi, 100), 1000)
             let step = niceStep(top, target: 4)

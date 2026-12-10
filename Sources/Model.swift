@@ -893,8 +893,11 @@ final class VNAModel: ObservableObject {
                 setPoints(Self.narrowLogPoints)
             }
         }
-        logStartedContinuous = interval == 0 && !continuous
-        if interval == 0 { setContinuous(true) } else if !sweeping { runSweep() }
+        // Readings more often than a sweep takes: sweep without a break, and take them as due.
+        let sweepTime = Double(points) * (demo ? 0.004 : 0.019)
+        let nonstop = interval <= sweepTime * 1.5
+        logStartedContinuous = nonstop && !continuous
+        if nonstop { setContinuous(true) } else if !sweeping { runSweep() }
         return nil
     }
 

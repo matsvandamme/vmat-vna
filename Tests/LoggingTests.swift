@@ -1,4 +1,4 @@
-// sources: Sources/RFMath.swift Sources/Format.swift Sources/Analysis.swift Sources/Sweep.swift Sources/ChartMath.swift Sources/Logging.swift Sources/Prefs.swift Sources/Simulator.swift Sources/Device.swift Sources/Serial.swift Sources/CalibrationRun.swift Sources/Calibration.swift
+// sources: Sources/RFMath.swift Sources/Format.swift Sources/Analysis.swift Sources/Sweep.swift Sources/ChartMath.swift Sources/FilterAnalysis.swift Sources/Logging.swift Sources/Prefs.swift Sources/Simulator.swift Sources/Device.swift Sources/Serial.swift Sources/CalibrationRun.swift Sources/Calibration.swift
 
 import Foundation
 

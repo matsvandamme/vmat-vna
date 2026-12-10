@@ -168,6 +168,9 @@ final class APIServer {
         ("POST", "/calibration/save", "keep the finished calibration, and use it"),
         ("POST", "/calibration/cancel", "abandon the calibration being made"),
         ("POST", "/calibration/delete", "delete a set: name"),
+        ("GET", "/filter", "the sweep read as a filter from S21: kind, loss, bandwidths, Q, shape, ripple, delay; at=f1,f2 for rejection"),
+        ("GET", "/cable", "the sweep read as a cable on port 1: length, loss, reflections along it; vf=0.66, length_m"),
+        ("GET", "/component", "a component on port 1: series and parallel equivalents, Q, resonances; at=freq_hz"),
         ("GET", "/log", "the log: what it follows, how many readings, and their lowest, highest, mean and last"),
         ("GET", "/log/data", "the log's readings: rows=500 at most, thinned evenly, by=swr keeps each stretch's extremes"),
         ("POST", "/log/start", "start a log: freq_hz (or none for the dip), interval_s (0: every sweep), narrow"),
@@ -389,6 +392,21 @@ final class APIServer {
             }
             m.deleteCalibration(name)
             reply(200, m.calibrationDict())
+
+        case ("GET", "/filter"):
+            let at = (req.query["at"] ?? "").split(separator: ",").compactMap { Double($0) }
+            guard let d = m.filterDict(rejectionAt: at) else { return refused(FilterReading.problem(m.sweep) ?? "This sweep can't be read as a filter") }
+            reply(200, d)
+
+        case ("GET", "/cable"):
+            let vf = Double(req.query["vf"] ?? "") ?? Shared.cableSetup.velocityFactor
+            guard vf > 0, vf <= 1 else { return bad("vf must be above 0 and at most 1") }
+            guard let d = m.cableDict(velocityFactor: vf, knownLength: Double(req.query["length_m"] ?? "")) else { return refused("No sweep yet") }
+            reply(200, d)
+
+        case ("GET", "/component"):
+            guard let d = m.componentDict(at: Double(req.query["at"] ?? "")) else { return refused("No sweep yet") }
+            reply(200, d)
 
         case ("GET", "/log"):
             reply(200, m.logDict())

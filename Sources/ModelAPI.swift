@@ -251,6 +251,64 @@ extension VNAModel {
          JSONValue.hz(s.dipFreq)]
     }
 
+    /// What the sweep on the charts says about a filter; nil without S21.
+    func filterDict(rejectionAt: [Double] = []) -> [String: Any]? {
+        guard let sweep, let r = FilterReading.from(sweep) else { return nil }
+        var d: [String: Any] = ["kind": r.kind.rawValue, "peak_hz": JSONValue.hz(r.peakFreq),
+                                "insertion_loss_db": JSONValue.number(r.insertionLoss, digits: 3),
+                                "centre_hz": JSONValue.hz(r.centre), "q": JSONValue.number(r.q, digits: 2),
+                                "ripple_db": JSONValue.number(r.ripple, digits: 3),
+                                "passband_return_loss_db": JSONValue.number(r.passbandReturnLoss, digits: 2),
+                                "group_delay_at_peak_s": JSONValue.number(r.delayAtPeak, digits: 12),
+                                "group_delay_spread_s": JSONValue.number(r.delaySpread, digits: 12)]
+        for (name, s) in [("3", r.band3), ("6", r.band6), ("20", r.band20), ("40", r.band40), ("60", r.band60)] {
+            d["band_\(name)_db"] = JSONValue.stretch(s)
+        }
+        if let sf = r.shapeFactor, let over = r.shapeOver { d["shape_factor"] = ["value": JSONValue.number(sf, digits: 3), "over_db": over] }
+        if r.kind == .bandStop { d["notch"] = ["freq_hz": JSONValue.hz(r.notchFreq), "depth_db": JSONValue.number(r.notchDepth, digits: 2)] }
+        if !rejectionAt.isEmpty {
+            d["rejection_db"] = rejectionAt.map { f in ["freq_hz": f, "db": JSONValue.number(FilterReading.rejection(sweep, at: f), digits: 2)] }
+        }
+        return d
+    }
+
+    /// The sweep on the charts read as a cable on port 1.
+    func cableDict(velocityFactor vf: Double, knownLength: Double?) -> [String: Any]? {
+        guard let sweep, !sweep.allZero else { return nil }
+        var d: [String: Any] = ["velocity_factor": vf]
+        if let r = CableReading.from(sweep, velocityFactor: vf) {
+            d["round_trip_s"] = JSONValue.number(r.roundTrip, digits: 13)
+            d["length_m"] = JSONValue.number(r.length, digits: 4)
+            d["loss_one_way_db"] = ["db": JSONValue.number(r.loss, digits: 3), "at_hz": JSONValue.hz(r.lossAt)]
+            if let knownLength, let factor = CableReading.velocityFactor(roundTrip: r.roundTrip, length: knownLength) {
+                d["velocity_factor_from_known_length"] = JSONValue.number(factor, digits: 4)
+            }
+        }
+        if let td = TimeDomain.from(sweep, velocityFactor: vf) {
+            d["time_domain"] = ["range_m": JSONValue.number(td.range, digits: 3), "resolution_m": JSONValue.number(td.resolution, digits: 4),
+                                "reflections": td.peaks.map { ["distance_m": JSONValue.number($0.distance, digits: 4), "level_db": JSONValue.number($0.level, digits: 2)] }]
+        }
+        return d
+    }
+
+    /// A component on port 1, read at a frequency of the sweep on the charts (the focus if none is given).
+    func componentDict(at f: Double?) -> [String: Any]? {
+        guard let sweep, !sweep.allZero else { return nil }
+        guard let r = f.flatMap(reading(near:)) ?? focus?.reading else { return nil }
+        let c = ComponentReading.from(r.s11, at: r.freq)
+        func element(_ e: (kind: String, value: Double)?) -> Any {
+            e.map { ["kind": $0.kind == "L" ? "inductance_h" : "capacitance_f", "value": $0.value, "text": Fmt.element($0.kind, $0.value)] as [String: Any] } ?? NSNull()
+        }
+        return ["freq_hz": r.freq, "looks_like": c.kind.rawValue,
+                "impedance_ohm": ["r": JSONValue.number(c.z.re, digits: 4), "x": JSONValue.number(c.z.im, digits: 4)],
+                "magnitude_ohm": JSONValue.number(c.magnitude, digits: 4), "phase_deg": JSONValue.number(c.phase, digits: 2),
+                "series": ["r_ohm": JSONValue.number(c.z.re, digits: 4), "element": element(c.seriesElement)],
+                "parallel": ["r_ohm": JSONValue.number(c.parallelR, digits: 4), "element": element(c.parallelElement)],
+                "q": JSONValue.number(c.q, digits: 3),
+                "resonances": ComponentReading.resonances(sweep).prefix(20).map { ["freq_hz": JSONValue.hz($0.freq), "kind": $0.series ? "series" : "parallel",
+                                                                        "r_ohm": JSONValue.number($0.ohms, digits: 3)] }]
+    }
+
     func keptSweepsList() -> [[String: Any]] {
         savedSweeps.map { kept in
             ["name": kept.name, "start_hz": kept.start, "stop_hz": kept.stop, "points": kept.points, "has_s21": kept.hasS21,

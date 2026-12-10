@@ -6,7 +6,7 @@ import SwiftUI
 
 /// What the panel on the right can show.
 enum Tool: String, CaseIterable, Identifiable {
-    case markers, calibration, tune, compare, limits, log
+    case markers, calibration, tune, compare, limits, log, filter, cable, component
 
     var id: String { rawValue }
 
@@ -18,6 +18,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .compare: return "Compare"
         case .limits: return "Limits"
         case .log: return "Log"
+        case .filter: return "Filter"
+        case .cable: return "Cable"
+        case .component: return "Component"
         }
     }
 
@@ -29,6 +32,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .compare: return "square.on.square"
         case .limits: return "ruler"
         case .log: return "clock.arrow.circlepath"
+        case .filter: return "camera.filters"
+        case .cable: return "cable.connector"
+        case .component: return "memorychip"
         }
     }
 }
@@ -143,7 +149,7 @@ private struct ToolPanelToggle: View {
 
     var body: some View {
         Button { ui.showInspector.toggle() } label: { Label("Tools", systemImage: "sidebar.trailing") }
-            .help(ui.showInspector ? "Hide the tool panel" : "Show the tool panel: Markers, Calibrate, Tune, Compare, Limits, Log")
+            .help(ui.showInspector ? "Hide the tool panel" : "Show the tool panel: Markers, Calibrate, Tune, Compare, Limits, Log, Filter, Cable, Component")
     }
 }
 
@@ -285,6 +291,9 @@ struct ToolPanel: View {
                 case .compare: CompareTool(m: m, ui: ui)
                 case .limits: LimitsTool(m: m)
                 case .log: LogTool(m: m, setup: Shared.logSetup)
+                case .filter: FilterTool(m: m)
+                case .cable: CableTool(m: m, setup: Shared.cableSetup)
+                case .component: ComponentTool(m: m)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

@@ -3,7 +3,7 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration, and the antenna tools: tuning, kept sweeps to compare against, limit lines), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API. Logging over time and the filter, cable and component tools are planned; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration on the Mac or in the analyser, tuning, kept sweeps to compare against, limit lines, logging over time, and filter, cable and component read-outs), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API. A new open firmware is being written; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 
@@ -24,6 +24,9 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 - **Compare**: File › Keep Sweep to Compare (⌘S) keeps the sweep on the charts under a name. Kept sweeps are drawn behind the live one, up to four at once, each in its own colour and line pattern, and the read-out at the pointer gives their values too. They are Touchstone files in `~/Library/Application Support/VMAT VNA/sweeps`; File › Open Touchstone… (⌘O) adds files from elsewhere.
 - **Limits**: rules such as "SWR below 2 from 863 to 870 MHz" or "S21 above −3 dB from 430 to 438 MHz". Each is drawn on its chart, hatched on the side the trace has to keep out of, and every sweep passes or fails; the verdict is under the large read-outs. A limit passes only when the sweep covers its whole band.
 - **Log**: a reading over time, at one frequency or at the dip wherever it moves, from every sweep or one every so often. A timeline chart shows SWR, return loss, resistance, reactance, S21 or the dip's frequency, with the lowest, highest and mean. Every reading goes to a CSV file in `~/Library/Application Support/VMAT VNA/logs` as it comes. With one frequency the sweep can be narrowed around it for several readings a second.
+- **Filter**: a filter between port 1 and port 2, read from S21: band-pass, low-pass, high-pass or band-stop, insertion loss, centre, the bands within 3, 6, 20, 40 and 60 dB, Q, shape factor, ripple, passband return loss and group delay. The stacked charts can show S21 phase and group delay.
+- **Cable**: a cable on port 1, open or shorted at its far end: its length from the phase (for a velocity factor, or the velocity factor from a known length), its loss, and the reflections along it in the time domain.
+- **Component**: a part on port 1, read at the active marker: impedance, series and parallel equivalents with L or C, Q, and the resonances in the sweep.
 - **Bands**: 433 MHz, 868 MHz, 2.4 GHz and the full range, plus up to four of your own: the + button keeps the range being swept.
 - **More than 301 points**: up to 1601, stitched from several scans.
 - **Export**: File › Export Touchstone… (⌘E) saves the sweep on the charts as `.s1p` or `.s2p`.
@@ -41,7 +44,7 @@ When the app quits it gives the analyser back as it found it: its own sweep rang
 | ⌘E | Export Touchstone |
 | ⇧⌘K | New calibration |
 | ⌃⌘S / ⌥⌘I | Show or hide the controls / the tool panel |
-| ⌥⌘1 … ⌥⌘6 | Show Markers, Calibrate, Tune, Compare, Limits, Log |
+| ⌥⌘1 … ⌥⌘9 | Show Markers, Calibrate, Tune, Compare, Limits, Log, Filter, Cable, Component |
 
 ### Build from source
 
@@ -118,6 +121,7 @@ With the app open the server works through it, so you see every sweep it runs; w
 | `recall_device_slot`, `save_device_slot` | The analyser's seven save slots |
 | `list_kept_sweeps`, `keep_sweep`, `get_kept_sweep`, `delete_kept_sweep` | Sweeps kept to compare against |
 | `set_sweep`, `set_markers`, `show_kept_sweep`, `get_limits`, `set_limits`, `tune`, `start_logging`, `stop_logging`, `get_log` | The app's sweep, markers, reference traces, limits, tuning and log. These need the app running |
+| `analyze_filter`, `analyze_cable`, `analyze_component` | The last sweep read as a filter, a cable or a component. These need the app running |
 
 An assistant can't see your bench. `measure_standard` refuses until it is told the standard is connected, and the server's instructions tell the assistant to ask you first and wait for your answer.
 
@@ -146,6 +150,7 @@ curl -X POST -H 'Content-Type: application/json' -d '{"start_hz": 800e6, "stop_h
 | `POST /calibration/start` | `name`, and optionally `start_hz`, `stop_hz`, `points`, `through`, `replace`; or `on_device: true` and `save_slot` for the analyser's own |
 | `POST /calibration/measure` | `standard`: measures what is on the port now |
 | `POST /calibration/save`, `/calibration/cancel`, `/calibration/delete` | `name` for delete |
+| `GET /filter`, `/cable`, `/component` | The sweep read as a filter (`?at=f1,f2` for rejection), a cable (`?vf=0.66&length_m=`) or a component (`?at=`) |
 | `GET /log`, `GET /log/data` | The log and its statistics; its readings, `?rows=500` at most, thinned evenly |
 | `POST /log/start`, `/log/stop` | `freq_hz` (none: the dip), `interval_s` (0: every sweep), `narrow` |
 | `POST /device/recall`, `/device/save` | `slot`: 0 to 6 |

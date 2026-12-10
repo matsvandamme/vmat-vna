@@ -8,6 +8,7 @@ enum Shared {
     static let hover = ChartHover()
     static let wizard = CalWizard(model)
     static let logSetup = LogSetup()
+    static let cableSetup = CableSetup()
     static let api: APIServer = {
         let api = APIServer(model: model, wizard: wizard)
         api.start()

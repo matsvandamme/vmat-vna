@@ -8,7 +8,7 @@ extension TraceKind {
         switch self {
         case .s11dB, .phase: return Brand.accent
         case .swr, .resistance: return Brand.swr
-        case .s21dB, .reactance: return Brand.gain
+        case .s21dB, .reactance, .s21Phase, .groupDelay: return Brand.gain
         }
     }
 }
@@ -155,6 +155,11 @@ final class ChartPrefs: ObservableObject {
         let saved = (Prefs.store.stringArray(forKey: "chartKinds") ?? []).compactMap(TraceKind.init(rawValue:))
         kinds = saved.count == 3 ? saved : Self.defaults
         showSmith = Prefs.store.object(forKey: "showSmith") as? Bool ?? true
+    }
+
+    /// The charts a filter is read from.
+    func showFilterCharts() {
+        for (slot, kind) in [TraceKind.s21dB, .groupDelay, .s11dB].enumerated() { setKind(kind, slot: slot) }
     }
 
     func setKind(_ kind: TraceKind, slot: Int) {
