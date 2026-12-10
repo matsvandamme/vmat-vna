@@ -117,8 +117,48 @@ struct FrequencyField: View {
     }
 }
 
+/// A plain number that applies on Return or when the field is left, as a frequency does.
+struct NumberField: View {
+    let label: String
+    let value: Double
+    let range: ClosedRange<Double>
+    var decimals = 2
+    let apply: (Double) -> Void
+    @StateObject private var editing = FieldText()
+    @FocusState private var focused: Bool
+
+    private func parse(_ s: String) -> Double? {
+        // A typed minus may be the real minus sign the app writes.
+        guard let v = Fmt.parse(s.replacingOccurrences(of: "−", with: "-")), range.contains(v) else { return nil }
+        return v
+    }
+
+    private func commit() {
+        if let t = editing.text, let v = parse(t), v != value { apply(v) }
+        editing.text = nil
+    }
+
+    var body: some View {
+        let shown = Fmt.field(value, maxDecimals: decimals).replacingOccurrences(of: "-", with: "−")
+        let text = Binding<String>(get: { editing.text ?? shown }, set: { editing.text = $0 })
+        let invalid = editing.text.map { parse($0) == nil } ?? false
+        TextField("", text: text)
+            .textFieldStyle(.roundedBorder)
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .accessibilityLabel(label)
+            .foregroundStyle(invalid ? Color.red : Color.primary)
+            .help("\(Fmt.field(range.lowerBound, maxDecimals: decimals)) to \(Fmt.field(range.upperBound, maxDecimals: decimals))")
+            .focused($focused)
+            .onSubmit(commit)
+            .onExitCommand { editing.text = nil }
+            .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }
+            .onChange(of: value) { _, _ in if !focused { editing.text = nil } }
+    }
+}
+
 /// A band to jump to.
-struct Band: Identifiable, Equatable {
+struct Band: Identifiable, Equatable, Codable {
     var title: String
     var start: Double
     var stop: Double
@@ -177,8 +217,11 @@ struct ControlPanel: View {
         // The glass look keeps glass buttons 8 pt apart, so they don't melt into each other.
         let gap: CGFloat = look.glass ? 8 : 6
         VStack(alignment: .leading, spacing: 18) {
-            MetersView(m: m)
-                .opacity(m.connected ? 1 : 0.4)
+            VStack(alignment: .leading, spacing: 8) {
+                MetersView(m: m)
+                LimitsVerdict(m: m)
+            }
+            .opacity(m.connected ? 1 : 0.4)
 
             SweepSettings(m: m)
 
@@ -190,6 +233,18 @@ struct ControlPanel: View {
                             Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
                                 .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3))")
                         }
+                    }
+                    // Bands of your own, and the button that keeps the range being swept as one.
+                    HStack(spacing: gap) {
+                        ForEach(m.bands) { band in
+                            Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
+                                .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3)). Right-click to remove it.")
+                                .contextMenu { Button("Remove “\(band.title)”", role: .destructive) { m.removeBand(band) } }
+                        }
+                        Button { m.keepBand() } label: { Image(systemName: "plus") }
+                            .disabled(m.bands.count >= VNAModel.maxBands)
+                            .help("Keep the range being swept as a band of your own")
+                            .accessibilityLabel("Keep this range as a band")
                     }
                 }
                 .glassButton(look.glass)
@@ -207,6 +262,32 @@ struct ControlPanel: View {
             }
         }
         .disabled(!m.connected)
+    }
+}
+
+/// Under the read-outs while limits are switched on: whether the sweep keeps to them.
+/// A click shows the limits.
+struct LimitsVerdict: View {
+    @ObservedObject var m: VNAModel
+
+    var body: some View {
+        let on = m.limits.filter(\.enabled)
+        if !on.isEmpty {
+            let passing = on.filter { m.limitResults[$0.id]?.state == .pass }.count
+            Button { Shared.ui.show(.limits) } label: {
+                HStack(spacing: 8) {
+                    VerdictBadge(verdict: m.verdict)
+                    Text(on.count == 1 ? on[0].rule : "\(passing) of \(on.count) limits pass")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show the limits")
+        }
     }
 }
 

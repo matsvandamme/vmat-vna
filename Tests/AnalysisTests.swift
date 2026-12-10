@@ -114,6 +114,49 @@ func reflection(swr: Double) -> Complex { Complex((swr - 1) / (swr + 1)) }
         equal(TraceKind.reactance.text(-46.62), "−46.6 Ω")
         check(TraceKind.s21dB.needsS21 && !TraceKind.swr.needsS21, "which charts need S21")
 
+        // A value between points: on the line between its neighbours, and nothing outside the sweep.
+        near(Analysis.value(freqs: freqs, values: swrs, at: 115e6), 2.0, 1e-9)
+        near(Analysis.value(freqs: freqs, values: swrs, at: 100e6), 3.0, 1e-9, "the first point:")
+        near(Analysis.value(freqs: freqs, values: swrs, at: 160e6), 3.0, 1e-9, "the last point:")
+        near(Analysis.value(freqs: freqs, values: swrs, at: 130e6), 1.1, 1e-9, "on a point:")
+        check(Analysis.value(freqs: freqs, values: swrs, at: 99e6) == nil && Analysis.value(freqs: freqs, values: swrs, at: 161e6) == nil, "outside")
+        equal(Analysis.value(freqs: [1, 2], values: [1.5, .infinity], at: 1.5), .infinity, "beside a full reflection:")
+        check(Analysis.value(freqs: [1, 2], values: [1.5, .nan], at: 1.5) == nil, "beside no reading")
+        check(Analysis.value(freqs: [], values: [], at: 1) == nil, "no points")
+
+        // Tuning for 115 – 145 MHz: the highest SWR in the band is at its edges, 2 on both.
+        let tuned = Analysis.tune(dip, start: 115e6, stop: 145e6)
+        near(tuned?.worstSWR, 2.0, 1e-9)
+        equal(tuned?.covered, true)
+        near(tuned?.dipSWR, 1.1, 1e-9)
+        near(tuned?.dipFreq, 130e6, 1, "a dip with equal neighbours is on its point:")
+        near(tuned?.offset, 0, 1)
+        equal(tuned?.dipInBand, true)
+        equal(tuned?.dipAtEdge, false)
+        // The band given the other way round reads the same.
+        equal(Analysis.tune(dip, start: 145e6, stop: 115e6), tuned)
+        // A band off to one side: the dip is below its centre, and the highest SWR is a point inside it.
+        let off = Analysis.tune(dip, start: 140e6, stop: 160e6)
+        near(off?.worstSWR, 3.0, 1e-9)
+        near(off?.worstFreq, 160e6, 1)
+        near(off?.offset, -20e6, 1)
+        equal(off?.dipInBand, false)
+        // A band the sweep only half covers, and one it doesn't reach.
+        let half = Analysis.tune(dip, start: 150e6, stop: 200e6)
+        equal(half?.covered, false)
+        near(half?.worstSWR, 3.0, 1e-9, "judged on what is inside:")
+        let beyond = Analysis.tune(dip, start: 200e6, stop: 210e6)
+        check(beyond != nil && beyond?.worstSWR == nil && beyond?.covered == false, "no point in the band")
+        // The dip sits between points when its neighbours differ: a parabola through |S11| at
+        // 0.30, 0.10, 0.20 has its lowest point 1/6 of a step above the middle.
+        let skew = Sweep(freqs: [100e6, 110e6, 120e6], s11: [Complex(0.3), Complex(0.1), Complex(0.2)], s21: [.zero, .zero, .zero])
+        near(Analysis.tune(skew, start: 100e6, stop: 120e6)?.dipFreq, 110e6 + 10e6 / 6, 1)
+        // A lowest reading at the end of the sweep: the real dip may be outside.
+        equal(Analysis.tune(edge, start: 100e6, stop: 120e6)?.dipAtEdge, true)
+        near(Analysis.tune(edge, start: 100e6, stop: 120e6)?.dipFreq, 100e6, 1)
+        // Nothing to say about a sweep outside the analyser's calibration.
+        check(Analysis.tune(Sweep(freqs: freqs, s11: freqs.map { _ in .zero }, s21: freqs.map { _ in .zero }), start: 115e6, stop: 145e6) == nil, "all zero")
+
         finish("AnalysisTests")
     }
 }

@@ -153,6 +153,8 @@ Faster sweeps and more points per scan, a raw-data command that does not depend 
 
 Each milestone is checked on the real device before the next one starts.
 
+Where it stands: M0 to M4 are built. M3 was run on the real analyser. M4 (tuning, kept sweeps, limits, own bands, band-edge markers) has been run in demo mode only so far.
+
 ## 7. Open points
 
 - Menu bar item: none in the first version.

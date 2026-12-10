@@ -6,14 +6,17 @@ import SwiftUI
 
 /// What the panel on the right can show.
 enum Tool: String, CaseIterable, Identifiable {
-    case markers, calibration
+    case markers, calibration, tune, compare, limits
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .markers: return "Markers"
-        case .calibration: return "Calibration"
+        case .calibration: return "Calibrate"
+        case .tune: return "Tune"
+        case .compare: return "Compare"
+        case .limits: return "Limits"
         }
     }
 }
@@ -24,8 +27,9 @@ final class UIState: ObservableObject {
     @Published var tool: Tool { didSet { Prefs.store.set(tool.rawValue, forKey: "tool") } }
     @Published var showControls: Bool { didSet { Prefs.store.set(showControls, forKey: "showControls") } }
     @Published var showInspector: Bool { didSet { Prefs.store.set(showInspector, forKey: "showInspector") } }
-    /// The calibration set being asked about before it is deleted.
+    /// The calibration set being asked about before it is deleted, and the kept sweep.
     @Published var calToDelete: String?
+    @Published var sweepToDelete: String?
 
     init() {
         let d = Prefs.store
@@ -63,7 +67,7 @@ struct ContentView: View {
                 .background(Brand.canvas)
                 Divider()
             }
-            ChartPane(m: m, prefs: Shared.chartPrefs, hover: Shared.hover)
+            ChartPane(m: m, prefs: Shared.chartPrefs, ui: ui, hover: Shared.hover)
                 .frame(minWidth: 520)
         }
         .frame(minHeight: 640)
@@ -125,7 +129,7 @@ private struct ToolPanelToggle: View {
 
     var body: some View {
         Button { ui.showInspector.toggle() } label: { Label("Tools", systemImage: "sidebar.trailing") }
-            .help(ui.showInspector ? "Hide the tool panel" : "Show the tool panel: Markers, Calibration")
+            .help(ui.showInspector ? "Hide the tool panel" : "Show the tool panel: Markers, Calibrate, Tune, Compare, Limits")
     }
 }
 
@@ -199,6 +203,15 @@ private struct SweepToolbarButtons: View {
         }
         .disabled(!m.connected)
         .help(m.continuous ? "Sweeping continuously. Click to stop (⌘.)." : "Sweep again and again, for watching a change as you make it")
+        Toggle(isOn: Binding(get: { m.tuning }, set: { on in
+            if on { Shared.ui.show(.tune) }
+            on ? m.startTuning() : m.stopTuning()
+        })) {
+            Label("Tune", systemImage: "tuningfork")
+        }
+        .disabled(!m.connected || m.calibrating)
+        .help(m.tuning ? "Tuning: a quick sweep around the band, again and again. Click to stop (⌘.)."
+                       : "Tune an antenna: a quick sweep around \(Fmt.hz(m.tuneStart, maxDecimals: 3)) – \(Fmt.hz(m.tuneStop, maxDecimals: 3)), again and again (⌘T)")
     }
 }
 
@@ -244,6 +257,9 @@ struct ToolPanel: View {
                 switch ui.tool {
                 case .markers: MarkersTool(m: m)
                 case .calibration: CalibrationTool(m: m, ui: ui)
+                case .tune: TuneTool(m: m)
+                case .compare: CompareTool(m: m, ui: ui)
+                case .limits: LimitsTool(m: m)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

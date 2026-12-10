@@ -6,9 +6,12 @@ import SwiftUI
 struct ChartPane: View {
     @ObservedObject var m: VNAModel
     @ObservedObject var prefs: ChartPrefs
+    @ObservedObject var ui: UIState
     let hover: ChartHover
 
     var body: some View {
+        // The band tuned for shows while tuning, and while the Tune tool is open to set it.
+        let showBand = m.tuning || (ui.tool == .tune && ui.showInspector)
         VStack(spacing: 0) {
             GeometryReader { geo in
                 HStack(alignment: .top, spacing: 16) {
@@ -25,13 +28,14 @@ struct ChartPane: View {
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(0..<3, id: \.self) { slot in
-                            TraceChart(m: m, prefs: prefs, hover: hover, slot: slot)
+                            TraceChart(m: m, prefs: prefs, hover: hover, slot: slot, showBand: showBand)
                         }
                     }
                 }
             }
             .overlay { EmptyCharts(m: m) }
             .padding(12)
+            ReferenceLegend(m: m)
             StatusLine(m: m)
         }
     }

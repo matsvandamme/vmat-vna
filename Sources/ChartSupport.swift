@@ -13,6 +13,118 @@ extension TraceKind {
     }
 }
 
+/// How the kept sweeps are drawn behind the live one: each in its own colour and its own line
+/// pattern, so they can be told apart without the colour. None is green or red, which say
+/// pass and fail.
+enum ReferenceStyle {
+    static let colors = [
+        Color.dynamic(light: 0x8E44C9, dark: 0xC08CFF),  // purple
+        Color.dynamic(light: 0x0B8493, dark: 0x45C8D6),  // teal
+        Color.dynamic(light: 0xC2338B, dark: 0xFF7AC0),  // magenta
+        Color.dynamic(light: 0x6B7F12, dark: 0xB5CC4A),  // olive
+    ]
+    private static let dashes: [[CGFloat]] = [[6, 3], [2, 3], [8, 3, 2, 3], [1, 2.5]]
+
+    static func color(_ style: Int) -> Color { colors[abs(style) % colors.count] }
+
+    static func stroke(_ style: Int, width: CGFloat = 1.2) -> StrokeStyle {
+        StrokeStyle(lineWidth: width, lineJoin: .round, dash: dashes[abs(style) % dashes.count])
+    }
+}
+
+/// A short piece of a kept sweep's line, for the lists and the legend.
+struct ReferenceSwatch: View {
+    let style: Int
+
+    var body: some View {
+        Path { p in
+            p.move(to: CGPoint(x: 0, y: 5))
+            p.addLine(to: CGPoint(x: 24, y: 5))
+        }
+        .stroke(ReferenceStyle.color(style), style: ReferenceStyle.stroke(style, width: 2))
+        .frame(width: 24, height: 10)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How limits and their verdicts look: a colour, and a symbol that says the same.
+enum LimitStyle {
+    static let pass = Color.dynamic(light: 0x1B8A4B, dark: 0x4CCB7F)
+    static let fail = Color.dynamic(light: 0xC62828, dark: 0xFF6B60)
+
+    static func color(_ state: LimitResult.State?) -> Color {
+        switch state {
+        case .pass: return pass
+        case .fail: return fail
+        default: return .secondary
+        }
+    }
+
+    /// For drawing on a chart.
+    static func mark(_ state: LimitResult.State?) -> String {
+        switch state {
+        case .pass: return "✓"
+        case .fail: return "✕"
+        default: return "?"
+        }
+    }
+
+    static func symbol(_ state: LimitResult.State?) -> String {
+        switch state {
+        case .pass: return "checkmark.circle.fill"
+        case .fail: return "xmark.circle.fill"
+        default: return "questionmark.circle"
+        }
+    }
+}
+
+/// PASS or FAIL for all the limits together. Nothing when no limit is switched on.
+struct VerdictBadge: View {
+    let verdict: Verdict
+
+    var body: some View {
+        if verdict != .none {
+            let (title, symbol, color): (String, String, Color) = {
+                switch verdict {
+                case .pass: return ("PASS", "checkmark.circle.fill", LimitStyle.pass)
+                case .fail: return ("FAIL", "xmark.circle.fill", LimitStyle.fail)
+                default: return ("NOT JUDGED", "questionmark.circle", .secondary)
+                }
+            }()
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(color)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(color.opacity(0.15)))
+                .accessibilityLabel("Limits: \(title.lowercased())")
+        }
+    }
+}
+
+/// Under the charts while kept sweeps are shown: which line is which.
+struct ReferenceLegend: View {
+    @ObservedObject var m: VNAModel
+
+    var body: some View {
+        if !m.references.isEmpty {
+            HStack(spacing: 14) {
+                Text("Compared with").font(.caption).foregroundStyle(.secondary)
+                ForEach(m.references) { reference in
+                    HStack(spacing: 5) {
+                        ReferenceSwatch(style: reference.style)
+                        Text(reference.name).font(.caption).lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
 /// The point of the sweep under the pointer, on whichever chart it is over. Every chart shows
 /// it, so a dip on one can be found on the others and on the Smith chart.
 final class ChartHover: ObservableObject {
@@ -59,6 +171,8 @@ struct HoverCard: View {
     /// The value this chart plots, in its colour; nil on the Smith chart.
     var value: (text: String, color: Color)?
     let hasS21: Bool
+    /// The same quantity in the kept sweeps shown, at this frequency.
+    var others: [(name: String, text: String, style: Int)] = []
     @ObservedObject private var look = Look.shared
 
     static let width: CGFloat = 214
@@ -82,6 +196,13 @@ struct HoverCard: View {
             Text(detail(z))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+            ForEach(others, id: \.name) { other in
+                HStack(spacing: 5) {
+                    ReferenceSwatch(style: other.style)
+                    Text(other.text).font(.caption.monospacedDigit())
+                    Text(other.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
         }
         .padding(look.glass ? 10 : 8)
         .frame(width: Self.width, alignment: .leading)

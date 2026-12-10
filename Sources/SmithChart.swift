@@ -49,8 +49,11 @@ struct SmithChart: View {
                 ZStack(alignment: .topLeading) {
                     Canvas { context, size in
                         grid(&context, g)
+                        for r in m.references {
+                            trace(&context, g, r.sweep, size, ReferenceStyle.color(r.style), ReferenceStyle.stroke(r.style))
+                        }
                         if let sweep {
-                            trace(&context, g, sweep, size)
+                            trace(&context, g, sweep, size, Brand.accent, StrokeStyle(lineWidth: 1.5, lineJoin: .round))
                             markers(&context, g)
                         }
                     }
@@ -105,7 +108,8 @@ struct SmithChart: View {
         }
     }
 
-    private func trace(_ context: inout GraphicsContext, _ g: SmithGeometry, _ sweep: Sweep, _ size: CGSize) {
+    private func trace(_ context: inout GraphicsContext, _ g: SmithGeometry, _ sweep: Sweep, _ size: CGSize,
+                       _ color: Color, _ style: StrokeStyle) {
         var path = Path()
         var pen = false
         for s in sweep.s11 {
@@ -116,7 +120,7 @@ struct SmithChart: View {
         }
         var inner = context
         inner.clip(to: Path(CGRect(origin: .zero, size: size)))
-        inner.stroke(path, with: .color(Brand.accent), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        inner.stroke(path, with: .color(color), style: style)
     }
 
     private func markers(_ context: inout GraphicsContext, _ g: SmithGeometry) {

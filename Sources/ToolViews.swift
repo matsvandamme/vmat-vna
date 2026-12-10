@@ -1,4 +1,5 @@
-// The tools in the panel on the right: Markers and Calibration.
+// The tools in the panel on the right: Markers and Calibration. (Tune, Compare and Limits are
+// in AntennaTools.swift.)
 
 import SwiftUI
 
@@ -17,6 +18,9 @@ struct MarkersTool: View {
                     Button("Lowest SWR") { m.markBestMatch() }
                         .disabled(m.sweep == nil)
                         .help("Put the active marker on the lowest SWR in the sweep")
+                    Button("SWR 2 Edges") { m.markBandEdges(below: 2) }
+                        .disabled(m.sweep == nil)
+                        .help("Put markers where the SWR crosses 2 on each side of the best match: the bandwidth, marked (⌘B)")
                     Button("Add") { m.addMarker() }
                         .disabled(m.sweep == nil || m.markers.count >= VNAModel.maxMarkers)
                         .help("Add a marker at the point the large read-outs show")

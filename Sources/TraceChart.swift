@@ -43,22 +43,39 @@ struct TraceChart: View {
     @ObservedObject var prefs: ChartPrefs
     let hover: ChartHover
     let slot: Int
+    /// The band being tuned for is shaded on the chart.
+    var showBand = false
 
     var body: some View {
         let kind = prefs.kinds[slot]
         let sweep = m.sweep.flatMap { $0.allZero ? nil : $0 }
         let values = sweep.map { s in s.freqs.indices.map { kind.value(s, $0) } } ?? []
         let missing = kind.needsS21 && sweep?.hasS21 == false
-        let axis = ChartMath.axis(kind, values: missing ? [] : values)
+        let (from, to) = (sweep?.start ?? m.start, sweep?.stop ?? m.stop)
+        // The kept sweeps that have this quantity, and the limits on it that are in view.
+        let references = missing ? [] : m.references.filter { !kind.needsS21 || $0.sweep.hasS21 }.map { r in
+            TracedReference(name: r.name, style: r.style, freqs: r.sweep.freqs, values: r.sweep.freqs.indices.map { kind.value(r.sweep, $0) })
+        }
+        let limits = missing ? [] : m.limits.filter { $0.enabled && $0.quantity.kind == kind && $0.start <= to && $0.stop >= from }
+        // The axis has room for all of them.
+        let inView = references.flatMap { r in r.freqs.indices.filter { r.freqs[$0] >= from && r.freqs[$0] <= to }.map { r.values[$0] } }
+        // (A limit gets a little of the side it forbids, so its line isn't on the chart's edge.)
+        let beyond = limits.map { $0.value + ($0.side == .below ? 1 : -1) * (kind == .swr ? 0.25 : 3) }
+        let axis = ChartMath.axis(kind, values: missing ? [] : values + inView + beyond)
         VStack(alignment: .leading, spacing: 2) {
             TraceHeader(m: m, prefs: prefs, hover: hover, slot: slot)
             GeometryReader { geo in
-                let layout = TraceLayout(size: geo.size, start: sweep?.start ?? m.start, stop: sweep?.stop ?? m.stop, axis: axis)
+                let layout = TraceLayout(size: geo.size, start: from, stop: to, axis: axis)
                 ZStack(alignment: .topLeading) {
                     Canvas { context, _ in
                         grid(&context, layout, kind)
+                        if showBand { band(&context, layout) }
+                        for r in references {
+                            trace(&context, layout, r.freqs, r.values, ReferenceStyle.color(r.style), ReferenceStyle.stroke(r.style))
+                        }
+                        for limit in limits { line(&context, layout, limit) }
                         if let sweep, !missing {
-                            trace(&context, layout, sweep, values, kind.color)
+                            trace(&context, layout, sweep.freqs, values, kind.color, StrokeStyle(lineWidth: 1.5, lineJoin: .round))
                             markers(&context, layout, sweep, values, kind.color)
                         }
                     }
@@ -68,7 +85,7 @@ struct TraceChart: View {
                             .frame(width: layout.plot.width, height: layout.plot.height)
                             .offset(y: layout.plot.minY)
                     } else if let sweep {
-                        TraceHover(m: m, hover: hover, slot: slot, kind: kind, sweep: sweep, layout: layout)
+                        TraceHover(m: m, hover: hover, slot: slot, kind: kind, sweep: sweep, layout: layout, references: references)
                     }
                 }
                 .contentShape(Rectangle())
@@ -123,18 +140,69 @@ struct TraceChart: View {
         Fmt.field(v, maxDecimals: step < 1 ? 2 : 0).replacingOccurrences(of: "-", with: "−")
     }
 
-    private func trace(_ context: inout GraphicsContext, _ l: TraceLayout, _ sweep: Sweep, _ values: [Double], _ color: Color) {
+    private func trace(_ context: inout GraphicsContext, _ l: TraceLayout, _ freqs: [Double], _ values: [Double],
+                       _ color: Color, _ style: StrokeStyle) {
         var path = Path()
         var pen = false
         for i in values.indices {
-            guard !values[i].isNaN else { pen = false; continue }
-            let p = CGPoint(x: l.x(sweep.freqs[i]), y: l.y(values[i]))
+            // A kept sweep can run on far outside the range in view: only what is near it is drawn.
+            let x = l.x(freqs[i])
+            guard !values[i].isNaN, x > l.plot.minX - 2000, x < l.plot.maxX + 2000 else { pen = false; continue }
+            let p = CGPoint(x: x, y: l.y(values[i]))
             if pen { path.addLine(to: p) } else { path.move(to: p) }
             pen = true
         }
         var inner = context
         inner.clip(to: Path(l.plot))
-        inner.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        inner.stroke(path, with: .color(color), style: style)
+    }
+
+    /// The band being tuned for: a light stripe from top to bottom.
+    private func band(_ context: inout GraphicsContext, _ l: TraceLayout) {
+        let (a, b) = (l.x(m.tuneStart), l.x(m.tuneStop))
+        guard b >= l.plot.minX, a <= l.plot.maxX else { return }
+        var inner = context
+        inner.clip(to: Path(l.plot))
+        let stripe = CGRect(x: a, y: l.plot.minY, width: max(b - a, 1), height: l.plot.height)
+        inner.fill(Path(stripe), with: .color(Brand.accent.opacity(0.09)))
+        var edges = Path()
+        for x in [a, b] {
+            edges.move(to: CGPoint(x: x, y: l.plot.minY))
+            edges.addLine(to: CGPoint(x: x, y: l.plot.maxY))
+        }
+        inner.stroke(edges, with: .color(Brand.accent.opacity(0.35)), lineWidth: 1)
+    }
+
+    /// A limit: a line across its band at its value, hatched on the side the trace must keep
+    /// out of, with a flag that says whether it does.
+    private func line(_ context: inout GraphicsContext, _ l: TraceLayout, _ limit: Limit) {
+        let y = l.y(limit.value)
+        guard y >= l.plot.minY - 0.5, y <= l.plot.maxY + 0.5 else { return }  // off this chart's scale
+        let state = m.limitResults[limit.id]?.state
+        let color = LimitStyle.color(state)
+        let a = max(l.x(limit.start), l.plot.minX)
+        let b = max(min(l.x(limit.stop), l.plot.maxX), a + 3)
+        let away: CGFloat = limit.side == .below ? -1 : 1  // towards what isn't allowed
+        var inner = context
+        inner.clip(to: Path(l.plot.insetBy(dx: 0, dy: -1)))
+        var hatch = Path()
+        for x in stride(from: a, through: b - 2, by: 6) {
+            hatch.move(to: CGPoint(x: x, y: y))
+            hatch.addLine(to: CGPoint(x: x + 4, y: y + away * 5))
+        }
+        inner.stroke(hatch, with: .color(color.opacity(0.75)), lineWidth: 1)
+        var rule = Path()
+        rule.move(to: CGPoint(x: a, y: y))
+        rule.addLine(to: CGPoint(x: b, y: y))
+        inner.stroke(rule, with: .color(color), lineWidth: 2)
+        // The flag sits on the allowed side, clear of the hatching.
+        let mark = context.resolve(Text(LimitStyle.mark(state)).font(.caption2.weight(.bold)).foregroundStyle(Color.white))
+        let size = mark.measure(in: CGSize(width: 40, height: 20))
+        var flag = CGRect(x: a, y: away < 0 ? y + 3 : y - 3 - size.height - 2, width: size.width + 8, height: size.height + 2)
+        flag.origin.x = min(flag.origin.x, l.plot.maxX - flag.width)
+        flag.origin.y = min(max(flag.origin.y, l.plot.minY), l.plot.maxY - flag.height)
+        context.fill(Path(roundedRect: flag, cornerRadius: 3), with: .color(color))
+        context.draw(mark, at: CGPoint(x: flag.midX, y: flag.midY), anchor: .center)
     }
 
     private func markers(_ context: inout GraphicsContext, _ l: TraceLayout, _ sweep: Sweep, _ values: [Double], _ color: Color) {
@@ -168,6 +236,14 @@ struct TraceChart: View {
         guard let sweep = m.sweep, let focus = m.focus, sweep.freqs.indices.contains(focus.reading.index) else { return "No sweep yet" }
         return "\(kind.text(kind.value(sweep, focus.reading.index))) at \(Fmt.hz(focus.reading.freq, maxDecimals: 3))"
     }
+}
+
+/// A kept sweep as one chart draws it: the quantity the chart shows, at each of its points.
+struct TracedReference {
+    let name: String
+    let style: Int
+    let freqs: [Double]
+    let values: [Double]
 }
 
 /// The chart's title, which is also the menu that chooses what it shows, and the value at the
@@ -212,6 +288,7 @@ private struct TraceHover: View {
     let kind: TraceKind
     let sweep: Sweep
     let layout: TraceLayout
+    let references: [TracedReference]
 
     var body: some View {
         if let i = hover.index, sweep.freqs.indices.contains(i), let reading = m.reading(at: i) {
@@ -231,7 +308,11 @@ private struct TraceHover: View {
                 if hover.slot == slot {
                     // Beside the line, on whichever side has room.
                     let left = x + 12 + HoverCard.width <= l.plot.maxX ? x + 12 : max(x - 12 - HoverCard.width, l.plot.minX)
-                    HoverCard(reading: reading, value: (kind.text(v), kind.color), hasS21: sweep.hasS21)
+                    // The kept sweeps' values at the same frequency, where they reach it.
+                    let others = references.compactMap { r in
+                        Analysis.value(freqs: r.freqs, values: r.values, at: sweep.freqs[i]).map { (name: r.name, text: kind.text($0), style: r.style) }
+                    }
+                    HoverCard(reading: reading, value: (kind.text(v), kind.color), hasS21: sweep.hasS21, others: others)
                         .offset(x: left, y: l.plot.minY + 4)
                 }
             }

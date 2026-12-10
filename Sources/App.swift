@@ -49,13 +49,22 @@ struct AnalyserMenu: View {
         Button("Stop Sweeping") { m.stopSweeping() }
             .keyboardShortcut(".", modifiers: .command)
             .disabled(!m.sweeping && !m.continuous)
+        Toggle("Tune for \(Fmt.hz(m.tuneStart, maxDecimals: 3)) – \(Fmt.hz(m.tuneStop, maxDecimals: 3))",
+               isOn: Binding(get: { m.tuning }, set: { on in
+                   if on { Shared.ui.show(.tune) }
+                   on ? m.startTuning() : m.stopTuning()
+               }))
+            .keyboardShortcut("t", modifiers: .command)
+            .disabled(!m.connected || m.calibrating)
         Divider()
         // Not a submenu: SwiftUI doesn't disable items inside a submenu in the menu bar, and an
         // unavailable command has to look unavailable.
-        ForEach(Band.presets) { band in
+        ForEach(Band.presets + m.bands) { band in
             Button("Go to \(band.title == "Full" ? "the Full Band" : band.title)") { m.setRange(start: band.start, stop: band.stop) }
                 .disabled(!m.connected)
         }
+        Button("Keep This Range as a Band") { m.keepBand() }
+            .disabled(!m.connected || m.bands.count >= VNAModel.maxBands)
         Divider()
         Picker("Points", selection: Binding(get: { m.points }, set: { m.setPoints($0) })) {
             ForEach(VNAModel.pointChoices, id: \.self) { Text("\($0) Points").tag($0) }
@@ -89,6 +98,9 @@ struct MarkersMenu: View {
         Button("Mark Lowest SWR") { m.markBestMatch() }
             .keyboardShortcut("l", modifiers: .command)
             .disabled(m.sweep == nil)
+        Button("Mark the Edges of SWR 2") { m.markBandEdges(below: 2) }
+            .keyboardShortcut("b", modifiers: .command)
+            .disabled(m.sweep == nil)
         Divider()
         ForEach(m.markers) { marker in
             Toggle("Marker \(marker.number)  \(Fmt.hz(marker.freq, maxDecimals: 3))",
@@ -102,11 +114,23 @@ struct MarkersMenu: View {
     }
 }
 
-/// File menu: saving the sweep on the charts.
+/// File menu: keeping the sweep on the charts, and other sweeps to compare it with.
 struct FileMenu: View {
     @ObservedObject var m: VNAModel
 
     var body: some View {
+        Button("Keep Sweep to Compare") {
+            Shared.ui.show(.compare)
+            m.keepSweep(as: SweepStore.freeName(among: m.savedSweeps.map(\.name)))
+        }
+        .keyboardShortcut("s", modifiers: .command)
+        .disabled(m.sweep == nil || m.sweep?.allZero == true)
+        Button("Open Touchstone…") {
+            Shared.ui.show(.compare)
+            m.importTouchstone()
+        }
+        .keyboardShortcut("o", modifiers: .command)
+        Divider()
         Button("Export Touchstone…") { m.exportTouchstone() }
             .keyboardShortcut("e", modifiers: .command)
             .disabled(m.sweep == nil || m.sweep?.allZero == true)
@@ -188,6 +212,14 @@ enum Snapshot {
         let delay = Double(ProcessInfo.processInfo.environment["VMATVNA_SNAPSHOT_DELAY"] ?? "") ?? 3
         DispatchQueue.main.asyncAfter(deadline: .now() + delay - 1) {
             for f in Prefs.startMarkers { Shared.model.addMarker(at: f) }
+        }
+        // VMATVNA_TOOL=tune|compare|limits: the tool the panel shows. VMATVNA_TUNE=1, in a demo
+        // copy: tuning starts once the first sweep is in.
+        if let tool = ProcessInfo.processInfo.environment["VMATVNA_TOOL"].flatMap(Tool.init(rawValue:)) { Shared.ui.show(tool) }
+        if Prefs.testCopy, let tune = ProcessInfo.processInfo.environment["VMATVNA_TUNE"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Shared.model.startTuning() }
+            // VMATVNA_TUNE=stop: and stops again, to check that the sweep there was comes back.
+            if tune == "stop" { DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { Shared.model.stopTuning() } }
         }
         // VMATVNA_WIZARD=auto|show, in a demo copy: the calibration wizard runs by itself.
         if Prefs.testCopy, let mode = ProcessInfo.processInfo.environment["VMATVNA_WIZARD"] {

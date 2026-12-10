@@ -3,7 +3,7 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is a first version of the Mac app (sweeps, charts, markers, calibration) and the command-line tool with its Python library. Tune mode, limit lines, saved sweeps, logging, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration, and the antenna tools: tuning, kept sweeps to compare against, limit lines) and the command-line tool with its Python library. Logging, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 
@@ -17,8 +17,12 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 
 - **Controls** on the left: SWR, return loss and impedance in large read-outs, the sweep range (start and stop, or centre and span), the number of points, band buttons, the calibration to use, and the Sweep button.
 - **Charts** in the middle: a Smith chart beside three stacked charts. Each stacked chart shows return loss, SWR, S21 gain, S11 phase, resistance or reactance; click its title to choose. Under the Smith chart is a summary of the sweep: the lowest SWR, how wide the stretch below SWR 2 and 1.5 is, and for a transmission the peak and its 3 dB width.
-- **Markers**: click or drag on any chart to place the active marker; the large read-outs follow it. Up to eight, listed in the tool panel on the right with their readings.
+- **Markers**: click or drag on any chart to place the active marker; the large read-outs follow it. Up to eight, listed in the tool panel on the right with their readings. ⌘L puts one on the lowest SWR, ⌘B puts two on the edges of the stretch below SWR 2.
 - **Calibration**: the analyser's own, or a set kept on this Mac. **Analyser › New Calibration…** (⇧⌘K) walks through an open, a short and a load on port 1, and optionally a through cable to port 2 for S21. Each standard is swept twice; the app says how well the two agree, and asks when a reading doesn't look like the standard it should be. Sets are named, kept on disk and shared with the command-line tool. A sweep outside the analyser's own calibration comes back as zeros, and the app says so.
+- **Tune** (⌘T): for trimming an antenna. Give the band it has to work over; the app sweeps quickly and narrowly around it, again and again, and reads out the highest SWR in the band, where the dip is, how far that is from the band's centre and which way it has moved since you started. Stopping brings back the sweep there was before.
+- **Compare**: File › Keep Sweep to Compare (⌘S) keeps the sweep on the charts under a name. Kept sweeps are drawn behind the live one, up to four at once, each in its own colour and line pattern, and the read-out at the pointer gives their values too. They are Touchstone files in `~/Library/Application Support/VMAT VNA/sweeps`; File › Open Touchstone… (⌘O) adds files from elsewhere.
+- **Limits**: rules such as "SWR below 2 from 863 to 870 MHz" or "S21 above −3 dB from 430 to 438 MHz". Each is drawn on its chart, hatched on the side the trace has to keep out of, and every sweep passes or fails; the verdict is under the large read-outs. A limit passes only when the sweep covers its whole band.
+- **Bands**: 433 MHz, 868 MHz, 2.4 GHz and the full range, plus up to four of your own: the + button keeps the range being swept.
 - **More than 301 points**: up to 1601, stitched from several scans.
 - **Export**: File › Export Touchstone… (⌘E) saves the sweep on the charts as `.s1p` or `.s2p`.
 - **Demo mode**: no analyser at hand? Analyser › Demo Mode runs a simulated one, connected to an antenna, a filter, a cable, a load or nothing.
@@ -28,12 +32,14 @@ When the app quits it gives the analyser back as it found it: its own sweep rang
 | Shortcut | Action |
 |---|---|
 | ⌘R / ⇧⌘R | Sweep once / sweep continuously |
-| ⌘. | Stop sweeping |
-| ⇧⌘M / ⌘L | Add a marker / put the active marker on the lowest SWR |
+| ⌘. | Stop sweeping, or tuning |
+| ⌘T | Tune: start or stop |
+| ⇧⌘M / ⌘L / ⌘B | Add a marker / mark the lowest SWR / mark the edges of SWR 2 |
+| ⌘S / ⌘O | Keep the sweep to compare / open Touchstone files to compare |
 | ⌘E | Export Touchstone |
 | ⇧⌘K | New calibration |
 | ⌃⌘S / ⌥⌘I | Show or hide the controls / the tool panel |
-| ⌥⌘1 / ⌥⌘2 | Show Markers / Calibration |
+| ⌥⌘1 … ⌥⌘5 | Show Markers, Calibrate, Tune, Compare, Limits |
 
 ### Build from source
 

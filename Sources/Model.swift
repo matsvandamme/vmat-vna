@@ -46,6 +46,16 @@ struct Marker: Identifiable, Equatable {
     var freq: Double
 }
 
+/// A kept sweep on the charts, behind the live one.
+struct Reference: Identifiable, Equatable {
+    var name: String
+    var sweep: Sweep
+    /// Which of the reference colours and line patterns it is drawn in.
+    var style: Int
+
+    var id: String { name }
+}
+
 /// One point of a sweep, with what it says.
 struct PointReading: Equatable {
     var index: Int
@@ -61,6 +71,10 @@ struct PointReading: Equatable {
 final class VNAModel: ObservableObject {
     static let pointChoices = [51, 101, 201, 401, 801, 1601]
     static let maxMarkers = 8
+    static let maxReferences = 4
+    static let maxLimits = 12
+    static let maxBands = 4
+    static let tunePointChoices = [51, 101, 201]
 
     // Demo mode: a simulated analyser (Simulator.swift) stands in for the real one. Never
     // remembered between launches, and no serial port is opened while it's on.
@@ -85,7 +99,7 @@ final class VNAModel: ObservableObject {
     // The sweep that ran
     @Published private(set) var sweeping = false
     @Published private(set) var progress = 0.0
-    @Published private(set) var sweep: Sweep?
+    @Published private(set) var sweep: Sweep? { didSet { judge() } }
 
     // Calibration
     @Published private(set) var calSource: CalSource
@@ -98,6 +112,27 @@ final class VNAModel: ObservableObject {
     // Markers
     @Published private(set) var markers: [Marker] = []
     @Published var activeMarker: UUID?
+
+    // Tuning: a narrow, quick, continuous sweep around the band an antenna is trimmed for.
+    @Published private(set) var tuning = false
+    @Published private(set) var tuneStart: Double
+    @Published private(set) var tuneStop: Double
+    /// How wide the sweep is while tuning, and how many points it has.
+    @Published private(set) var tuneSpan: Double
+    @Published private(set) var tunePoints: Int
+    /// Where the dip was at each sweep since tuning started.
+    @Published private(set) var tuneTrail: [Double] = []
+
+    // Kept sweeps, and the ones shown on the charts to compare against.
+    @Published private(set) var savedSweeps: [SavedSweepInfo] = []
+    @Published private(set) var references: [Reference] = []
+
+    // Limits, and what the sweep on the charts says about each one that is switched on.
+    @Published private(set) var limits: [Limit]
+    @Published private(set) var limitResults: [UUID: LimitResult] = [:]
+
+    /// Bands of your own, beside the built-in ones.
+    @Published private(set) var bands: [Band]
 
     /// What the app has to tell you: a warning or a refusal, or word that something was done.
     /// Shown in the status line under the charts.
@@ -142,6 +177,11 @@ final class VNAModel: ObservableObject {
     private var calCancelled = false
     /// The calibration set in use and its error terms, loaded once per file.
     private var loadedSet: (set: CalibrationSet, terms: CalibrationSet.Terms, modified: Date?)?
+    /// The sweep to go back to when tuning stops.
+    private var beforeTuning: (start: Double, stop: Double, points: Int)?
+    /// Several settings are changing together: one sweep afterwards, not one for each.
+    private var batching = false
+    private var changedWhileBatching = false
 
     init() {
         let d = Prefs.store
@@ -156,7 +196,19 @@ final class VNAModel: ObservableObject {
         }
         points = Self.pointChoices.contains(d.integer(forKey: "points")) ? d.integer(forKey: "points") : 201
         calSource = (d.string(forKey: "calSource")).flatMap { $0.isEmpty ? nil : CalSource.set($0) } ?? .device
+        // The band tuned for: the European 868 MHz band until another is chosen.
+        let band = (d.object(forKey: "tuneStart") as? Double ?? 863e6, d.object(forKey: "tuneStop") as? Double ?? 870e6)
+        tuneStart = band.0
+        tuneStop = band.1
+        tuneSpan = d.object(forKey: "tuneSpan") as? Double ?? Self.tuneSpan(for: band.0, band.1)
+        tunePoints = Self.tunePointChoices.contains(d.integer(forKey: "tunePoints")) ? d.integer(forKey: "tunePoints") : 101
+        limits = LimitCheck.decode(d.string(forKey: "limits"))
+        bands = (d.string(forKey: "bands")?.data(using: .utf8)).flatMap { try? JSONDecoder().decode([Band].self, from: $0) } ?? []
         refreshCalSets()
+        refreshSavedSweeps()
+        for name in d.stringArray(forKey: "shownSweeps") ?? [] where savedSweeps.contains(where: { $0.name == name }) {
+            showReference(name, true)
+        }
         // A set that has gone since last time: back to the analyser's own calibration.
         if case let .set(name) = calSource, !calSets.contains(where: { $0.name == name }) { calSource = .device }
         // Never chosen yet: the newest set kept on this Mac, if there is one. It was made on
@@ -255,6 +307,7 @@ final class VNAModel: ObservableObject {
         error = why
         nextRetry = Date().addingTimeInterval(2)
         queue.async { self.device = nil }
+        if tuning { stopTuning() }  // nothing sweeps now; this puts the range back
     }
 
 
@@ -293,6 +346,9 @@ final class VNAModel: ObservableObject {
         activeMarker = nil
         error = nil
         notice = nil
+        tuning = false
+        beforeTuning = nil
+        tuneTrail = []
         demo = on
         queue.async { self.device = nil }
         if on {
@@ -328,7 +384,8 @@ final class VNAModel: ObservableObject {
         guard a != start || b != stop else { return }
         start = a
         stop = b
-        if !demo {
+        // The sweep used for tuning is a visit: what is remembered is where it came from.
+        if !demo, !tuning {
             Prefs.store.set(a, forKey: "start")
             Prefs.store.set(b, forKey: "stop")
         }
@@ -338,13 +395,14 @@ final class VNAModel: ObservableObject {
     func setPoints(_ n: Int) {
         guard n != points, n >= SweepPlan.minPoints else { return }
         points = n
-        Prefs.store.set(n, forKey: "points")
+        if !tuning { Prefs.store.set(n, forKey: "points") }
         settingsChanged()
     }
 
     /// What is on the charts no longer matches what was asked for: sweep again, abandoning a
     /// sweep that is under way.
     private func settingsChanged() {
+        if batching { changedWhileBatching = true; return }
         guard connected, !calibrating else { return }
         if sweeping {
             rerun = true
@@ -373,12 +431,14 @@ final class VNAModel: ObservableObject {
 
     func setContinuous(_ on: Bool) {
         guard on != continuous else { return }
+        if !on, tuning { return stopTuning() }
         continuous = on
         if on { if connected, !sweeping { runSweep() } } else { requestCancel(true) }
     }
 
-    /// Stops what is running: the sweep in progress and continuous sweeping.
+    /// Stops what is running: the sweep in progress, continuous sweeping, and tuning.
     func stopSweeping() {
+        if tuning { return stopTuning() }
         continuous = false
         if sweeping { requestCancel(true) }
     }
@@ -387,8 +447,7 @@ final class VNAModel: ObservableObject {
     func runSweep() {
         guard connected, !sweeping, !calibrating else { return }
         if let problem = SweepPlan.problem(start: start, stop: stop, points: points) {
-            message = problem
-            continuous = false
+            refuse(problem)
             return
         }
         var correction: (set: CalibrationSet, terms: CalibrationSet.Terms)?
@@ -401,8 +460,7 @@ final class VNAModel: ObservableObject {
                 }
                 correction = (loaded.set, loaded.terms)
             } catch {
-                message = error.localizedDescription
-                continuous = false
+                refuse(error.localizedDescription)
                 return
             }
         }
@@ -440,6 +498,13 @@ final class VNAModel: ObservableObject {
         }
     }
 
+    /// A sweep that can't be run as asked: nothing goes on by itself after that.
+    private func refuse(_ why: String) {
+        continuous = false
+        if tuning { stopTuning() }
+        message = why
+    }
+
     private func finish(_ result: Sweep?, interpolated: Bool) {
         sweeping = false
         if rerun {
@@ -451,11 +516,14 @@ final class VNAModel: ObservableObject {
         guard let result else { return }
         sweep = result
         if result.allZero {
-            message = "Every reading is zero: \(Fmt.hz(start, maxDecimals: 3)) to \(Fmt.hz(stop, maxDecimals: 3)) is outside "
-                + "the analyser's own calibration. Choose a calibration kept on this Mac, or calibrate the analyser for this range."
-            continuous = false
+            refuse("Every reading is zero: \(Fmt.hz(start, maxDecimals: 3)) to \(Fmt.hz(stop, maxDecimals: 3)) is outside "
+                + "the analyser's own calibration. Choose a calibration kept on this Mac, or calibrate the analyser for this range.")
         } else if notice?.kind == .warning, notice?.text.hasPrefix("Every reading is zero") == true {
             notice = nil
+        }
+        if tuning, let reading = tuneReading {
+            tuneTrail.append(reading.dipFreq)
+            if tuneTrail.count > 240 { tuneTrail.removeFirst(tuneTrail.count - 240) }
         }
         if continuous { runSweep() }
     }
@@ -466,7 +534,7 @@ final class VNAModel: ObservableObject {
         rerun = false
         // A calibration that doesn't fit is a refusal; anything else means the link is gone.
         if error is CalError {
-            message = error.localizedDescription
+            refuse(error.localizedDescription)
         } else {
             dropConnection(error.localizedDescription)
         }
@@ -593,6 +661,282 @@ final class VNAModel: ObservableObject {
         return (set, terms)
     }
 
+    // MARK: Tuning
+
+    /// The sweep width that suits a band: wide enough to find a dip that is well off.
+    static func tuneSpan(for start: Double, _ stop: Double) -> Double {
+        min(max(4 * abs(stop - start), 0.1 * (start + stop) / 2), SweepPlan.maxHz - SweepPlan.minHz).rounded()
+    }
+
+    /// What the sweep on the charts says about the band being tuned for.
+    var tuneReading: TuneReading? { sweep.flatMap { Analysis.tune($0, start: tuneStart, stop: tuneStop) } }
+
+    /// Sets the band tuned for. The sweep width follows it.
+    func setTuneBand(start newStart: Double, stop newStop: Double) {
+        var a = min(max(newStart.rounded(), SweepPlan.minHz), SweepPlan.maxHz)
+        var b = min(max(newStop.rounded(), SweepPlan.minHz), SweepPlan.maxHz)
+        if a > b { swap(&a, &b) }
+        if b - a < 1000 {
+            b = min(a + 1000, SweepPlan.maxHz)
+            a = b - 1000
+        }
+        guard a != tuneStart || b != tuneStop else { return }
+        tuneStart = a
+        tuneStop = b
+        tuneSpan = Self.tuneSpan(for: a, b)
+        tuneTrail = []
+        Prefs.store.set(a, forKey: "tuneStart")
+        Prefs.store.set(b, forKey: "tuneStop")
+        Prefs.store.set(tuneSpan, forKey: "tuneSpan")
+        if tuning { applyTuneSweep() }
+    }
+
+    /// The sweep is never narrower than the band itself.
+    func setTuneSpan(_ span: Double) {
+        let s = min(max(span.rounded(), tuneStop - tuneStart), SweepPlan.maxHz - SweepPlan.minHz)
+        guard s != tuneSpan else { return }
+        tuneSpan = s
+        Prefs.store.set(s, forKey: "tuneSpan")
+        if tuning { applyTuneSweep() }
+    }
+
+    func setTunePoints(_ n: Int) {
+        guard n != tunePoints, Self.tunePointChoices.contains(n) else { return }
+        tunePoints = n
+        Prefs.store.set(n, forKey: "tunePoints")
+        if tuning { applyTuneSweep() }
+    }
+
+    /// Sweeps around the band again and again, until stopped. The range and points there
+    /// were come back then.
+    func startTuning() {
+        guard connected, !calibrating, !tuning else { return }
+        beforeTuning = (start, stop, points)
+        tuning = true
+        tuneTrail = []
+        applyTuneSweep()
+        // (A sweep that was refused has already ended the tuning.)
+        if tuning { setContinuous(true) }
+    }
+
+    func stopTuning() {
+        guard tuning else { return }
+        tuning = false
+        continuous = false
+        if sweeping { requestCancel(true) }
+        if let before = beforeTuning {
+            beforeTuning = nil
+            together {
+                setRange(start: before.start, stop: before.stop)
+                setPoints(before.points)
+            }
+        }
+    }
+
+    /// The tuning sweep: the band in the middle, moved inside the analyser's range if it has to be.
+    private func applyTuneSweep() {
+        var a = (tuneStart + tuneStop) / 2 - tuneSpan / 2
+        var b = a + tuneSpan
+        if a < SweepPlan.minHz { (a, b) = (SweepPlan.minHz, b + SweepPlan.minHz - a) }
+        if b > SweepPlan.maxHz { (a, b) = (a - (b - SweepPlan.maxHz), SweepPlan.maxHz) }
+        together {
+            setRange(start: a, stop: b)
+            setPoints(tunePoints)
+        }
+    }
+
+    /// Several settings at once, and one sweep for all of them.
+    private func together(_ changes: () -> Void) {
+        batching = true
+        changedWhileBatching = false
+        changes()
+        batching = false
+        if changedWhileBatching { settingsChanged() }
+    }
+
+    // MARK: Kept sweeps
+
+    /// Looks at the sweeps kept on disk (the app's own, or Touchstone files put there).
+    func refreshSavedSweeps() {
+        let found = SweepStore.names().compactMap(SweepStore.info)
+        if found != savedSweeps { savedSweeps = found }
+        // One that has gone from the folder goes from the charts.
+        if references.contains(where: { r in !found.contains { $0.name == r.name } }) {
+            references.removeAll { r in !found.contains { $0.name == r.name } }
+            rememberShown()
+        }
+    }
+
+    private func rememberShown() {
+        Prefs.store.set(references.map(\.name), forKey: "shownSweeps")
+    }
+
+    /// Keeps the sweep on the charts under a name, and shows it to compare against.
+    @discardableResult
+    func keepSweep(as name: String) -> Bool {
+        guard let sweep, !sweep.isEmpty, !sweep.allZero else { message = "There is no sweep to keep"; return false }
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if let problem = SweepStore.nameProblem(n) { message = problem; return false }
+        if savedSweeps.contains(where: { $0.name == n }) {
+            message = "A sweep is already kept as “\(n)”. Choose another name, or delete that one first."
+            return false
+        }
+        do {
+            try SweepStore.save(sweep, as: n)
+            refreshSavedSweeps()
+            if references.count < Self.maxReferences { showReference(n, true) }
+            note("Kept this sweep as “\(n)”")
+            return true
+        } catch {
+            message = "Couldn't keep the sweep: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Shows a kept sweep on the charts, or takes it off them.
+    func showReference(_ name: String, _ on: Bool) {
+        if !on {
+            references.removeAll { $0.name == name }
+            return rememberShown()
+        }
+        guard !references.contains(where: { $0.name == name }) else { return }
+        guard references.count < Self.maxReferences else {
+            message = "\(Self.maxReferences) kept sweeps can be shown at once. Hide one first."
+            return
+        }
+        do {
+            let kept = try SweepStore.load(name)
+            let style = (0..<Self.maxReferences).first { s in !references.contains { $0.style == s } } ?? 0
+            references.append(Reference(name: name, sweep: kept, style: style))
+            rememberShown()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func deleteSavedSweep(_ name: String) {
+        do {
+            try SweepStore.delete(name)
+            refreshSavedSweeps()
+            note("Deleted the kept sweep “\(name)”")
+        } catch {
+            message = "Couldn't delete “\(name)”: \(error.localizedDescription)"
+        }
+    }
+
+    /// Sweeps the range a kept sweep was taken over, so the two can be laid over each other.
+    func sweepRange(of kept: SavedSweepInfo) {
+        setRange(start: max(kept.start, SweepPlan.minHz), stop: min(kept.stop, SweepPlan.maxHz))
+    }
+
+    /// Copies Touchstone files into the kept sweeps, and shows them.
+    func importTouchstone() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = "Choose Touchstone files (.s1p or .s2p) to compare against"
+        guard panel.runModal() == .OK else { return }
+        var added: [String] = []
+        for url in panel.urls {
+            guard let text = try? String(contentsOf: url, encoding: .utf8), let read = Touchstone.read(text), read.count >= 2,
+                  zip(read.freqs, read.freqs.dropFirst()).allSatisfy({ $0 < $1 }) else {
+                message = "\(url.lastPathComponent) isn't a Touchstone file this app can read"
+                continue
+            }
+            // Under its own name, or that name with a number when it is taken.
+            let base = String(url.deletingPathExtension().lastPathComponent.prefix(50))
+            let taken = SweepStore.names()
+            let name = ([base] + (2...99).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base
+            guard SweepStore.nameProblem(name) == nil, (try? SweepStore.save(read, as: name)) != nil else {
+                message = "Couldn't keep \(url.lastPathComponent)"
+                continue
+            }
+            added.append(name)
+        }
+        refreshSavedSweeps()
+        for name in added where references.count < Self.maxReferences { showReference(name, true) }
+        if !added.isEmpty { note(added.count == 1 ? "Kept “\(added[0])”" : "Kept \(added.count) sweeps") }
+    }
+
+    // MARK: Limits
+
+    /// All the limits that are switched on, taken together.
+    var verdict: Verdict { LimitCheck.verdict(limits.filter(\.enabled).compactMap { limitResults[$0.id] }) }
+
+    /// Adds a limit over the band being tuned for: SWR below 2 until it is changed.
+    func addLimit() {
+        guard limits.count < Self.maxLimits else {
+            message = "There can be \(Self.maxLimits) limits. Remove one first."
+            return
+        }
+        limits.append(Limit(start: tuneStart, stop: tuneStop))
+        limitsChanged()
+    }
+
+    /// Replaces the limit with the same id, kept within what a limit can be.
+    func updateLimit(_ changed: Limit) {
+        guard let i = limits.firstIndex(where: { $0.id == changed.id }) else { return }
+        var l = changed
+        l.value = min(max(l.value, l.quantity.range.lowerBound), l.quantity.range.upperBound)
+        l.start = min(max(l.start, SweepPlan.minHz), SweepPlan.maxHz)
+        l.stop = min(max(l.stop, SweepPlan.minHz), SweepPlan.maxHz)
+        if l.start > l.stop { swap(&l.start, &l.stop) }
+        guard l != limits[i] else { return }
+        limits[i] = l
+        limitsChanged()
+    }
+
+    func removeLimit(_ id: UUID) {
+        limits.removeAll { $0.id == id }
+        limitsChanged()
+    }
+
+    private func limitsChanged() {
+        Prefs.store.set(LimitCheck.encode(limits), forKey: "limits")
+        judge()
+    }
+
+    /// Holds the sweep on the charts against the limits that are switched on.
+    private func judge() {
+        var results: [UUID: LimitResult] = [:]
+        if let sweep {
+            for limit in limits where limit.enabled { results[limit.id] = LimitCheck.check(limit, sweep) }
+        }
+        if results != limitResults { limitResults = results }
+    }
+
+    // MARK: Bands
+
+    /// Keeps the range being swept as a band of your own, named after its centre.
+    func keepBand() {
+        let all = Band.presets + bands
+        if let same = all.first(where: { $0.start == start && $0.stop == stop }) {
+            message = "This range is already the band “\(same.title)”"
+            return
+        }
+        guard bands.count < Self.maxBands else {
+            message = "There can be \(Self.maxBands) bands of your own. Remove one first: right-click it."
+            return
+        }
+        let centred = Fmt.hz(centre, maxDecimals: 1)
+        let (scale, unit) = Fmt.unit(for: stop)
+        let ranged = "\(Fmt.field(start / scale, maxDecimals: 1))–\(Fmt.field(stop / scale, maxDecimals: 1)) \(unit)"
+        let title = [centred, ranged].first { t in !all.contains { $0.title == t } } ?? "\(ranged) (\(bands.count + 1))"
+        bands.append(Band(title: title, start: start, stop: stop))
+        rememberBands()
+        note("Kept \(Fmt.hz(start, maxDecimals: 3)) – \(Fmt.hz(stop, maxDecimals: 3)) as the band “\(title)”")
+    }
+
+    func removeBand(_ band: Band) {
+        bands.removeAll { $0 == band }
+        rememberBands()
+    }
+
+    private func rememberBands() {
+        let text = (try? JSONEncoder().encode(bands)).flatMap { String(data: $0, encoding: .utf8) }
+        Prefs.store.set(text, forKey: "bands")
+    }
+
     // MARK: Markers and readings
 
     func reading(at index: Int) -> PointReading? {
@@ -662,6 +1006,33 @@ final class VNAModel: ObservableObject {
     func markBestMatch() {
         guard let best = sweep?.bestMatch.flatMap(reading(at:)) else { return }
         placeMarker(at: best.freq)
+    }
+
+    /// Puts markers on the two edges of the stretch around the best match where the SWR
+    /// stays below `limit`: the bandwidth, marked.
+    func markBandEdges(below limit: Double = 2) {
+        guard let sweep, !sweep.allZero else { return }
+        let name = Fmt.field(limit, maxDecimals: 2)
+        guard let band = Analysis.matchBand(sweep, below: limit) else {
+            message = "The SWR doesn't go below \(name) anywhere in this sweep"
+            return
+        }
+        let edges = [band.lower, band.upper].compactMap { $0 }
+        if edges.isEmpty {
+            message = "The SWR is below \(name) across the whole sweep: both edges are outside it. Widen the sweep."
+            return
+        }
+        for edge in edges {
+            // Not twice on the same point.
+            let index = sweep.index(nearest: edge)
+            if markers.contains(where: { sweep.index(nearest: $0.freq) == index }) { continue }
+            if addMarker(at: edge) == nil { return }
+        }
+        if edges.count == 1 {
+            message = "Only one edge of the SWR \(name) band is inside this sweep. Widen the sweep to see the other."
+        } else if let width = band.width {
+            note("SWR below \(name) over \(Fmt.hz(width, maxDecimals: 3))")
+        }
     }
 
     // MARK: Files
