@@ -229,9 +229,7 @@ struct CalibrationPicker: View {
             }
         }
         .labelsHidden()
-        .disabled(m.demo)
-        .help(m.demo ? "The simulated analyser is calibrated already"
-                     : "The analyser's own calibration is applied inside the analyser. A set kept on this Mac is applied here, to raw readings.")
+        .help("The analyser's own calibration is applied inside the analyser. A set kept on this Mac is applied here, to raw readings.")
     }
 }
 

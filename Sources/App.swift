@@ -6,6 +6,7 @@ enum Shared {
     static let ui = UIState()
     static let chartPrefs = ChartPrefs()
     static let hover = ChartHover()
+    static let wizard = CalWizard(model)
 
     /// SwiftUI's openWindow, captured from a view (the AppDelegate has no environment).
     static var openWindow: OpenWindowAction?
@@ -59,6 +60,10 @@ struct AnalyserMenu: View {
         Picker("Points", selection: Binding(get: { m.points }, set: { m.setPoints($0) })) {
             ForEach(VNAModel.pointChoices, id: \.self) { Text("\($0) Points").tag($0) }
         }
+        Divider()
+        Button("New Calibration…") { Shared.wizard.open() }
+            .keyboardShortcut("k", modifiers: [.command, .shift])
+            .disabled(!m.connected || m.calibrating)
         Divider()
         // A simulated analyser, for trying the app without one. Not offered while a real one
         // is connected.
@@ -140,7 +145,7 @@ struct VMATVNAApp: App {
 
     var body: some Scene {
         Window("VMAT VNA", id: "main") {
-            ContentView(m: Shared.model, ui: Shared.ui)
+            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard)
         }
         .defaultSize(width: 1380, height: 800)
         .windowToolbarStyle(.unified)
@@ -184,17 +189,26 @@ enum Snapshot {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay - 1) {
             for f in Prefs.startMarkers { Shared.model.addMarker(at: f) }
         }
+        // VMATVNA_WIZARD=auto|show, in a demo copy: the calibration wizard runs by itself.
+        if Prefs.testCopy, let mode = ProcessInfo.processInfo.environment["VMATVNA_WIZARD"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Shared.wizard.autoRun(stopEarly: mode == "show") }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { take(to: path) }
     }
 
     private static func take(to path: String) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
-              let view = window.contentView?.superview ?? window.contentView,
+        // A sheet is a window of its own: when one is up, it is what there is to see.
+        guard let main = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !$0.isSheet }),
+              let view = (main.attachedSheet ?? main).contentView.map({ $0.superview ?? $0 }),
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         if let data = rep.representation(using: .png, properties: [:]) {
             try? data.write(to: URL(fileURLWithPath: path))
         }
-        if ProcessInfo.processInfo.environment["VMATVNA_SNAPSHOT_QUIT"] == "1" { NSApp.terminate(nil) }
+        if ProcessInfo.processInfo.environment["VMATVNA_SNAPSHOT_QUIT"] == "1" {
+            // An open sheet holds the app back from quitting: close it first.
+            if Shared.wizard.showing { Shared.wizard.cancel() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
+        }
     }
 }

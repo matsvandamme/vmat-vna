@@ -24,6 +24,8 @@ final class UIState: ObservableObject {
     @Published var tool: Tool { didSet { Prefs.store.set(tool.rawValue, forKey: "tool") } }
     @Published var showControls: Bool { didSet { Prefs.store.set(showControls, forKey: "showControls") } }
     @Published var showInspector: Bool { didSet { Prefs.store.set(showInspector, forKey: "showInspector") } }
+    /// The calibration set being asked about before it is deleted.
+    @Published var calToDelete: String?
 
     init() {
         let d = Prefs.store
@@ -42,6 +44,7 @@ final class UIState: ObservableObject {
 struct ContentView: View {
     @ObservedObject var m: VNAModel
     @ObservedObject var ui: UIState
+    @ObservedObject var wizard: CalWizard
 
     static let controlsWidth: CGFloat = 370
 
@@ -70,6 +73,7 @@ struct ContentView: View {
         }
         .toolbar { MainToolbar(m: m, ui: ui, prefs: Shared.chartPrefs) }
         .modifier(NoTitleInToolbar())
+        .sheet(isPresented: $wizard.showing) { CalibrationWizardView(w: wizard, m: m).tint(Brand.accent) }
         .tint(Brand.accent)
     }
 }
@@ -239,7 +243,7 @@ struct ToolPanel: View {
             Group {
                 switch ui.tool {
                 case .markers: MarkersTool(m: m)
-                case .calibration: CalibrationTool(m: m)
+                case .calibration: CalibrationTool(m: m, ui: ui)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

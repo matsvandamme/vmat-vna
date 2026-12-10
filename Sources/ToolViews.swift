@@ -104,6 +104,7 @@ private struct MarkerRow: View {
 
 struct CalibrationTool: View {
     @ObservedObject var m: VNAModel
+    @ObservedObject var ui: UIState
     @ObservedObject private var look = Look.shared
 
     var body: some View {
@@ -121,39 +122,49 @@ struct CalibrationTool: View {
                 HStack {
                     Text("Kept on this Mac").font(.headline)
                     Spacer()
-                    Button("Refresh") { m.refreshCalSets() }
+                    Button("New…") { Shared.wizard.open() }
                         .glassButton(look.glass)
                         .controlSize(.small)
-                        .help("Look again for calibration sets in the calibrations folder")
+                        .disabled(!m.connected)
+                        .help("Make a calibration: measure an open, a short and a load on port 1 (⇧⌘K)")
                 }
                 if m.calSets.isEmpty {
-                    Text("None yet.").font(.callout).foregroundStyle(.secondary)
+                    Text("None yet. A calibration made here corrects on this Mac, over any range and number of points, and leaves the analyser's own calibration alone.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     ForEach(m.calSets) { set in
-                        CalSetRow(m: m, set: set)
+                        CalSetRow(m: m, ui: ui, set: set)
                     }
                 }
-                Text("For now, sets are made with the command-line tool that comes with the app:")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("python3 vna.py cal measure NAME")
-                    .font(.callout.monospaced())
-                    .textSelection(.enabled)
-                Button("Show the Calibrations Folder") {
-                    try? FileManager.default.createDirectory(at: CalibrationStore.directory, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(CalibrationStore.directory)
+                HStack(spacing: 8) {
+                    Button("Show in Finder") {
+                        try? FileManager.default.createDirectory(at: CalibrationStore.directory, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(CalibrationStore.directory)
+                    }
+                    Button("Refresh") { m.refreshCalSets() }
+                        .help("Look again for calibration sets in the folder, for example ones made with vna.py")
                 }
                 .controlSize(.small)
             }
             .padding(12)
+        }
+        .confirmationDialog("Delete the calibration “\(ui.calToDelete ?? "")”?",
+                            isPresented: Binding(get: { ui.calToDelete != nil }, set: { if !$0 { ui.calToDelete = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let name = ui.calToDelete { m.deleteCalibration(name) }
+                ui.calToDelete = nil
+            }
+        } message: {
+            Text("Its file is removed from this Mac. This can't be undone.")
         }
     }
 
     private var inUse: String {
         switch m.calSource {
         case .device:
-            if m.demo { return "The simulated analyser is calibrated already." }
+            if m.demo { return "The simulated analyser's own calibration is perfect." }
             let done = m.deviceCal.isEmpty ? "nothing measured" : m.deviceCal.joined(separator: ", ")
             return "Applied inside the analyser (\(done)). It only holds for the range it was made for: outside it, the analyser answers zeros."
         case let .set(name):
@@ -165,6 +176,7 @@ struct CalibrationTool: View {
 
 private struct CalSetRow: View {
     @ObservedObject var m: VNAModel
+    @ObservedObject var ui: UIState
     let set: CalInfo
 
     var body: some View {
@@ -189,8 +201,14 @@ private struct CalSetRow: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(active ? Brand.accent.opacity(0.10) : Color.primary.opacity(0.04)))
         .contentShape(Rectangle())
-        .onTapGesture { if !m.demo { m.setCalSource(.set(set.name)) } }
-        .help(m.demo ? "Calibration sets are for a real analyser" : "Use this calibration")
+        .onTapGesture { m.setCalSource(.set(set.name)) }
+        .contextMenu {
+            Button("Use This Calibration") { m.setCalSource(.set(set.name)) }
+                .disabled(active)
+            Divider()
+            Button("Delete…", role: .destructive) { ui.calToDelete = set.name }
+        }
+        .help("Click to use this calibration. Right-click to delete it.")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }

@@ -271,6 +271,15 @@ enum CalibrationStore {
         return files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
     }
 
+    static func save(_ set: CalibrationSet) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try set.json().write(to: directory.appendingPathComponent(set.name + ".json"), options: .atomic)
+    }
+
+    static func delete(_ name: String) throws {
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(name + ".json"))
+    }
+
     static func load(_ name: String) throws -> CalibrationSet {
         let url = directory.appendingPathComponent(name + ".json")
         guard let data = try? Data(contentsOf: url) else { throw CalError.file("There is no calibration named “\(name)”") }

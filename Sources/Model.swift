@@ -91,6 +91,10 @@ final class VNAModel: ObservableObject {
     @Published private(set) var calSource: CalSource
     @Published private(set) var calSets: [CalInfo] = []
 
+    /// A calibration is being made: ordinary sweeps wait, the analyser belongs to the wizard.
+    @Published private(set) var calibrating = false
+    @Published private(set) var calProgress = 0.0
+
     // Markers
     @Published private(set) var markers: [Marker] = []
     @Published var activeMarker: UUID?
@@ -134,6 +138,8 @@ final class VNAModel: ObservableObject {
     private var cancelRequested = false
     /// The range, points or calibration changed during a sweep: drop it and sweep again.
     private var rerun = false
+    /// Set to stop the measurement of a calibration standard part-way.
+    private var calCancelled = false
     /// The calibration set in use and its error terms, loaded once per file.
     private var loadedSet: (set: CalibrationSet, terms: CalibrationSet.Terms, modified: Date?)?
 
@@ -251,6 +257,7 @@ final class VNAModel: ObservableObject {
         queue.async { self.device = nil }
     }
 
+
     private func readBattery() {
         nextBattery = Date().addingTimeInterval(30)
         guard !demo else { return }
@@ -338,7 +345,7 @@ final class VNAModel: ObservableObject {
     /// What is on the charts no longer matches what was asked for: sweep again, abandoning a
     /// sweep that is under way.
     private func settingsChanged() {
-        guard connected else { return }
+        guard connected, !calibrating else { return }
         if sweeping {
             rerun = true
             requestCancel(true)
@@ -378,7 +385,7 @@ final class VNAModel: ObservableObject {
 
     /// Runs one sweep with the current range, points and calibration.
     func runSweep() {
-        guard connected, !sweeping else { return }
+        guard connected, !sweeping, !calibrating else { return }
         if let problem = SweepPlan.problem(start: start, stop: stop, points: points) {
             message = problem
             continuous = false
@@ -462,6 +469,99 @@ final class VNAModel: ObservableObject {
             message = error.localizedDescription
         } else {
             dropConnection(error.localizedDescription)
+        }
+    }
+
+    // MARK: Making a calibration
+
+    /// From here until endCalibration the analyser measures standards, not sweeps.
+    func beginCalibration() {
+        stopSweeping()
+        calibrating = true
+        calProgress = 0
+    }
+
+    func endCalibration() {
+        cancelMeasurement()
+        calibrating = false
+        queue.async { (self.device as? SimulatedVNA)?.standard = nil }
+        runSweep()
+    }
+
+    func cancelMeasurement() {
+        cancelLock.lock()
+        calCancelled = true
+        cancelLock.unlock()
+    }
+
+    /// Measures one standard: `sweeps` raw sweeps over the run's points, averaged. In demo
+    /// mode the simulated analyser gets that standard on its ports first. The result arrives
+    /// on the main thread; nil for a measurement that was cancelled.
+    func measure(_ standard: CalStandard, for run: CalibrationRun, sweeps: Int = 2,
+                 completion: @escaping (Result<CalMeasurement?, Error>) -> Void) {
+        guard connected, calibrating else { return completion(.failure(VNAError.io("The analyser isn't connected"))) }
+        let plan = SweepPlan.segments(start: run.start, stop: run.stop, points: run.points)
+        let epoch = deviceEpoch
+        calProgress = 0
+        cancelLock.lock()
+        calCancelled = false
+        cancelLock.unlock()
+        queue.async {
+            let sim = self.device as? SimulatedVNA
+            sim?.standard = standard
+            defer { sim?.standard = nil }
+            do {
+                guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
+                var taken: [Sweep] = []
+                for n in 0..<sweeps {
+                    var whole = Sweep(freqs: [], s11: [], s21: [], raw: true)
+                    for (k, segment) in plan.enumerated() {
+                        self.cancelLock.lock()
+                        let stop = self.calCancelled
+                        self.cancelLock.unlock()
+                        if stop { return DispatchQueue.main.async { completion(.success(nil)) } }
+                        let part = try device.scan(segment, raw: true)
+                        whole.freqs += part.freqs
+                        whole.s11 += part.s11
+                        whole.s21 += part.s21
+                        let done = Double(n * plan.count + k + 1) / Double(sweeps * plan.count)
+                        DispatchQueue.main.async { if epoch == self.deviceEpoch { self.calProgress = done } }
+                    }
+                    taken.append(whole)
+                }
+                let result = CalMeasurement.average(taken, of: standard)
+                DispatchQueue.main.async {
+                    guard epoch == self.deviceEpoch else { return completion(.failure(VNAError.io("The analyser was disconnected"))) }
+                    completion(result.map { .success($0) } ?? .failure(VNAError.io("The sweeps didn't cover the same points")))
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    if epoch == self.deviceEpoch { self.dropConnection(error.localizedDescription) }
+                    completion(.failure(error))
+                }
+            }
+        }
+    }
+
+    /// Keeps a finished set, and uses it.
+    func saveCalibration(_ set: CalibrationSet) throws {
+        try CalibrationStore.save(set)
+        loadedSet = nil
+        refreshCalSets()
+        calSource = .set(set.name)
+        if !demo { Prefs.store.set(set.name, forKey: "calSource") }
+        note("Saved calibration “\(set.name)”. It is now in use.")
+    }
+
+    func deleteCalibration(_ name: String) {
+        do {
+            try CalibrationStore.delete(name)
+            if calSource == .set(name) { setCalSource(.device) }
+            if loadedSet?.set.name == name { loadedSet = nil }
+            refreshCalSets()
+            note("Deleted calibration “\(name)”")
+        } catch {
+            message = "Couldn't delete “\(name)”: \(error.localizedDescription)"
         }
     }
 

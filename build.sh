@@ -5,6 +5,9 @@
 #   ./build.sh               build, install, relaunch if it was running
 #   ./build.sh --no-install  build only (build/VMAT VNA.app)
 #   ./build.sh --release     universal (Apple silicon + Intel) build, zipped for a GitHub release
+#
+# BUILD_DIR=build/dev ./build.sh --no-install builds somewhere else, leaving a copy that is
+# running from build/ alone.
 set -e
 cd "$(dirname "$0")"
 
@@ -22,30 +25,31 @@ for arg in "$@"; do
 done
 
 NAME="VMAT VNA"
-APP="build/$NAME.app"
+BUILD=${BUILD_DIR:-build}
+APP="$BUILD/$NAME.app"
 DEST="/Applications/$NAME.app"
-mkdir -p build
+mkdir -p "$BUILD"
 
 # Icon: render once, then reuse until make_icon.swift changes.
-if [ ! -f build/AppIcon.icns ] || [ Tools/make_icon.swift -nt build/AppIcon.icns ]; then
-    swiftc -O Tools/make_icon.swift -o build/make_icon
-    rm -rf build/AppIcon.iconset
-    build/make_icon build/AppIcon.iconset
-    iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
+if [ ! -f "$BUILD/AppIcon.icns" ] || [ Tools/make_icon.swift -nt "$BUILD/AppIcon.icns" ]; then
+    swiftc -O Tools/make_icon.swift -o "$BUILD/make_icon"
+    rm -rf "$BUILD/AppIcon.iconset"
+    "$BUILD/make_icon" "$BUILD/AppIcon.iconset"
+    iconutil -c icns "$BUILD/AppIcon.iconset" -o "$BUILD/AppIcon.icns"
 fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 if [ "$RELEASE" = 1 ]; then
     for arch in arm64 x86_64; do
-        swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos14.0" Sources/*.swift -o "build/VMATVNA-$arch"
+        swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos14.0" Sources/*.swift -o "$BUILD/VMATVNA-$arch"
     done
-    lipo -create build/VMATVNA-arm64 build/VMATVNA-x86_64 -output "$APP/Contents/MacOS/$NAME"
+    lipo -create "$BUILD/VMATVNA-arm64" "$BUILD/VMATVNA-x86_64" -output "$APP/Contents/MacOS/$NAME"
 else
     # The same minimum macOS as the release build, so a call that needs a newer macOS fails here too.
     swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos14.0" Sources/*.swift -o "$APP/Contents/MacOS/$NAME"
 fi
-cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # The command-line tool ships inside the app: it makes the calibration sets the app uses.
 cp vna.py vnacal.py "$APP/Contents/Resources/"
 # Shown by the standard About window.
@@ -74,7 +78,7 @@ codesign --force -s - "$APP"
 echo "Built $APP"
 
 if [ "$RELEASE" = 1 ]; then
-    ZIP="build/VMAT-VNA-$VERSION.zip"
+    ZIP="$BUILD/VMAT-VNA-$VERSION.zip"
     rm -f "$ZIP"
     ditto -c -k --keepParent "$APP" "$ZIP"  # ditto keeps the signature intact
     echo "Release archive $ZIP ($(lipo -archs "$APP/Contents/MacOS/$NAME"))"

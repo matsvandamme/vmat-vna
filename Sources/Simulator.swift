@@ -80,7 +80,30 @@ final class SimulatedVNA: VNADevice {
     /// Readings wobble by about this much, as real ones do.
     var noise = 0.0015
 
+    /// While a calibration is made in demo mode: the standard on the ports, in place of the device.
+    var standard: CalStandard?
+
     private var random = SystemRandomNumberGenerator()
+
+    /// The analyser's own errors, smooth in frequency: what a raw reading has in it and a
+    /// calibration takes out. (The same shapes as the stand-in the Python tests use.)
+    static func errors(_ f: Double) -> (e00: Complex, e11: Complex, tracking: Complex, et: Complex, ex: Complex) {
+        let x = f / 3e9
+        return (Complex.polar(0.05 + 0.03 * x, 2 * .pi * 1.3 * x), Complex.polar(0.08 + 0.05 * x, 2 * .pi * 0.7 * x + 1),
+                Complex.polar(0.95 - 0.1 * x, -2 * .pi * 4 * x), Complex.polar(0.9 - 0.2 * x, -2 * .pi * 5 * x),
+                Complex.polar(1e-4, 2 * .pi * x))
+    }
+
+    /// What is really on the ports at a frequency.
+    func truth(_ f: Double) -> (s11: Complex, s21: Complex) {
+        switch standard {
+        case .open: return (.one, .zero)
+        case .short: return (Complex(-1), .zero)
+        case .load, .isolation: return (.zero, .zero)
+        case .through: return (.zero, .one)
+        case nil: return dut.response(f)
+        }
+    }
 
     func batteryVolts() throws -> Double { 3.9 }
 
@@ -89,7 +112,13 @@ final class SimulatedVNA: VNADevice {
     func scan(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
         var sweep = Sweep(freqs: [], s11: [], s21: [], raw: raw)
         for f in SweepPlan.frequencies(start: Double(s.start), stop: Double(s.stop), points: s.points) {
-            let r = dut.response(Double(f))
+            var r = truth(Double(f))
+            if raw {
+                // Uncorrected: the analyser's own errors are still in the reading.
+                let e = Self.errors(Double(f))
+                let seen = Complex.one - e.e11 * r.s11
+                r = (e.e00 + e.tracking * r.s11 / seen, e.ex + e.et * r.s21 / seen)
+            }
             sweep.freqs.append(Double(f))
             sweep.s11.append(r.s11 + jitter())
             sweep.s21.append(r.s21 + jitter() * 0.05)

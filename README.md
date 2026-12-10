@@ -3,7 +3,7 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is a first version of the Mac app (sweeps, charts, markers) and the command-line tool with its Python library. The calibration wizard, tune mode, limit lines, logging, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is a first version of the Mac app (sweeps, charts, markers, calibration) and the command-line tool with its Python library. Tune mode, limit lines, saved sweeps, logging, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 
@@ -18,7 +18,7 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 - **Controls** on the left: SWR, return loss and impedance in large read-outs, the sweep range (start and stop, or centre and span), the number of points, band buttons, the calibration to use, and the Sweep button.
 - **Charts** in the middle: a Smith chart beside three stacked charts. Each stacked chart shows return loss, SWR, S21 gain, S11 phase, resistance or reactance; click its title to choose. Under the Smith chart is a summary of the sweep: the lowest SWR, how wide the stretch below SWR 2 and 1.5 is, and for a transmission the peak and its 3 dB width.
 - **Markers**: click or drag on any chart to place the active marker; the large read-outs follow it. Up to eight, listed in the tool panel on the right with their readings.
-- **Calibration**: the analyser's own, or a set kept on this Mac. Sets are made with the command-line tool for now (`vna.py cal measure`, below). A sweep outside the analyser's own calibration comes back as zeros, and the app says so.
+- **Calibration**: the analyser's own, or a set kept on this Mac. **Analyser › New Calibration…** (⇧⌘K) walks through an open, a short and a load on port 1, and optionally a through cable to port 2 for S21. Each standard is swept twice; the app says how well the two agree, and asks when a reading doesn't look like the standard it should be. Sets are named, kept on disk and shared with the command-line tool. A sweep outside the analyser's own calibration comes back as zeros, and the app says so.
 - **More than 301 points**: up to 1601, stitched from several scans.
 - **Export**: File › Export Touchstone… (⌘E) saves the sweep on the charts as `.s1p` or `.s2p`.
 - **Demo mode**: no analyser at hand? Analyser › Demo Mode runs a simulated one, connected to an antenna, a filter, a cable, a load or nothing.
@@ -31,6 +31,7 @@ When the app quits it gives the analyser back as it found it: its own sweep rang
 | ⌘. | Stop sweeping |
 | ⇧⌘M / ⌘L | Add a marker / put the active marker on the lowest SWR |
 | ⌘E | Export Touchstone |
+| ⇧⌘K | New calibration |
 | ⌃⌘S / ⌥⌘I | Show or hide the controls / the tool panel |
 | ⌥⌘1 / ⌥⌘2 | Show Markers / Calibration |
 
