@@ -13,7 +13,7 @@ Run the NanoVNA-F V2 from a Mac Studio with a native app that looks and behaves 
 | Device | SYSJOINT NanoVNA-F V2 only, recognised by its USB identity. Other models are refused. |
 | Name | VMAT VNA |
 | Order of work | Mac software first on stock firmware 0.6.0. Firmware feasibility study alongside. |
-| Firmware approach | Decided after the study: a new open firmware, or patches to the stock binary. |
+| Firmware approach | A new open firmware, chosen after the study ([firmware-study.md](firmware-study.md)). Not patches to the stock binary. |
 | Opening the device | No. USB only. |
 | Publishing | App and firmware public on GitHub. App MIT. New firmware GPL. SYSJOINT's binary, and patches to it, stay out of the repository. |
 | Mac software | Native app, CLI and Python library, MCP server, local JSON API. |
