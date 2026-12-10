@@ -1,0 +1,88 @@
+# NanoVNA-F V2 serial protocol, as measured
+
+Measured on 2026-12-10 on one SYSJOINT NanoVNA-F V2 with stock firmware 0.6.0 (build `Jun 18 2025 - 13:48:38 CST`). Where the vendor's guide and the device disagree, this file records what the device did.
+
+## Link
+
+- USB CDC, full speed. Product `NanoVnaPro Virtual ComPort`, vendor `SYSJOINT`, VID `0x0483`, PID `0x5740`.
+- Text shell. Commands end with `\r`. The device echoes the command, sends the reply with `\r\n` line ends, then the prompt `ch> ` with no line end.
+- The baud rate is ignored.
+
+## Identity
+
+| Command | Reply |
+|---|---|
+| `version` | `0.6.0` |
+| `info` | `Model: NanoVNA-F_V2`, `Frequency: 50k ~ 3GHz`, `Build time: …` |
+| `SN` | 16 hex digits |
+| `resolution` | `800,480` |
+| `LCD_ID` | `008000` |
+| `vbat` | `3730 mV` |
+
+## Sweeps
+
+- `sweep` without arguments replies `start stop points` in Hz, e.g. `700000000 1000000000 101`.
+- `frequencies` lists the current sweep, one frequency in Hz per line.
+- `scan {start} {stop} [points] [outmask]` runs one sweep and prints one line per point.
+  - `outmask` bits: `1` frequency, `2` S11 as `re im`, `4` S21 as `re im`. `7` gives `freq s11re s11im s21re s21im`. Each line ends with a space.
+  - Without `outmask`, or with only bit `8`, nothing is printed; read the result with `data`.
+  - Bit `8` had no visible effect on the values.
+- Points must be 11 to 301. Outside that the reply is `sweep points exceeds range 11 -201` (the message says 201; 301 is accepted).
+- `scan` leaves the device's own sweep range and point count changed to what was scanned.
+- `start == stop` is accepted and gives repeated readings at one frequency.
+
+### Timing
+
+| Sweep | Points | Time |
+|---|---|---|
+| 700 MHz – 1 GHz | 11 | 0.18 s |
+| 700 MHz – 1 GHz | 101 | 1.56 s |
+| 700 MHz – 1 GHz | 201 | 3.1 s |
+| 700 MHz – 1 GHz | 301 | 7.6 s |
+| 50 kHz – 100 MHz | 101 | 1.97 s |
+| 100 – 200 MHz | 101 | 1.89 s |
+| 2 – 3 GHz | 101 | 1.48 s |
+| 868 MHz, single frequency, first scan after a range change | 11 | 0.46 s |
+| 868 MHz, single frequency, repeated | 11 | 0.18 s |
+
+About 15 ms per point up to 201 points, slightly slower below 200 MHz. 301 points costs about 25 ms per point, so two 151-point or three 101-point scans are faster than one 301-point scan.
+
+A raw sweep of 1001 points over 50 kHz – 3 GHz, stitched from five scans by `vna.py`, took 19.4 s (19 ms per point including the `sweep` and `cal off` before each scan). The frequency steps were uniform and the readings showed no step at the joins.
+
+## Data arrays
+
+`data [n]` prints `re im` per point for the current sweep. `data 7` and above reply `usage: data [array]`.
+
+| n | Content | Seen |
+|---|---|---|
+| 0 | S11, as measured and corrected | magnitude near 1 with port 1 open |
+| 1 | S21, as measured and corrected | noise, see calibration |
+| 2 | raw reading of the open | established, see below |
+| 3 | raw reading of the short | established |
+| 4 | raw reading of the load | established |
+| 5 | all zero | consistent with through, not calibrated on this unit |
+| 6 | about 0.0001 | consistent with isolation |
+
+The calibration arrays come back resampled to the current sweep's points.
+
+Arrays 2 to 4 hold the raw readings of the standards, not derived error terms. Check: a raw sweep corrected by `vnacal` with open = `data 2`, short = `data 3`, load = `data 4` (ideal standards) matches the device's own corrected S11 to within 0.012 over 700 MHz – 1 GHz, which is also how much two of the device's corrected sweeps differ from each other. Every other assignment, and reading them as error terms, is off by 0.88 or more.
+
+## Calibration behaviour
+
+- `scan` and `data 0/1` always return data with the device's calibration applied. No raw output was found among `scan`, `data` and `frequencies`.
+- The unit under test held an open/short/load calibration for 700 MHz – 1 GHz, unsaved (status line `O S L c*`), no through.
+- Below the calibrated range the calibration arrays repeat the first calibrated point.
+- Above the calibrated range the calibration arrays are zero and **every S11 and S21 value comes back as exactly `0.000000`**. A sweep that returns only zeros means "outside the device's calibration", not "no signal".
+- `cal` without arguments lists what has been measured, e.g. `load open short cal'ed`. It reads the same whether the correction is on or off.
+- `cal off` switches the correction off without discarding it. `scan` then returns raw values over the whole band, including 2 – 3 GHz. `cal on` switches it back on and the corrected readings return unchanged.
+- **Any change of sweep range or point count switches the correction back on.** To get raw data for a new range: `sweep {start} {stop} {points}`, then `cal off`, then `scan` with the same start, stop and points. Repeating a `scan` with identical arguments stays raw.
+- Raw readings with port 1 open: S11 magnitude about 1 at 700 MHz – 1 GHz, rising to about 1.7 near 3 GHz. Raw S21 with nothing connected is about 0.00005 at 700 MHz – 1 GHz and up to about 0.005 near 3 GHz.
+- Not yet tested: `cal reset`, the `cal` measurement steps, `cal done`, `save`, `recall`.
+
+## Screenshot
+
+`capture` replies with the echoed command and a line end, then 800 × 480 pixels as 16-bit RGB565, little-endian, row by row (768 000 bytes), then `ch> `. It took 3.7 s. The pixel data can contain the bytes of the prompt, so read by length.
+
+## Not yet exercised
+
+`reset`, `cwfreq`, `saveconfig`, `clearconfig`, `touchcal`, `touchtest`, `pause`, `resume`, `save`, `recall`, `trace`, `marker`, `edelay`, `pwm`, `beep`, `lcd`. `sweep` with arguments sets the range and point count and prints nothing.
