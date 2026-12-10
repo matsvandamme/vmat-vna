@@ -1,0 +1,98 @@
+/* The open firmware's start: display, USB serial port with the shell, and in image 2 the receiver.
+ * Licensed GPL-3.0-or-later (firmware/LICENSE). */
+
+#include <string.h>
+
+#include "../common/commands.h"
+#include "../common/engine.h"
+#include "../common/out.h"
+#include "../common/shell.h"
+#include "../common/version.h"
+#include "board.h"
+#include "lcd.h"
+#include "usb_cdc.h"
+#if IMAGE >= 2
+#include "receiver.h"
+#endif
+
+#define FG RGB565(240, 240, 240)
+#define DIM RGB565(150, 150, 150)
+#define ACCENT RGB565(124, 155, 255)
+#define BG 0
+#define SCALE 2
+#define ROW(n) ((uint16_t)(16 + (n) * 24))
+
+static void line(int row, const char *label, const char *value, uint16_t color)
+{
+    uint16_t x = lcd_text(16, ROW(row), label, DIM, BG, SCALE);
+    x = lcd_text(x, ROW(row), value, color, BG, SCALE);
+    lcd_fill(x, ROW(row), (uint16_t)(LCD_WIDTH - x), 16, BG);  /* clears what a longer value left */
+}
+
+static void hex_line(int row, const char *label, uint32_t v, int digits)
+{
+    char b[12];
+    b[fmt_hex(b, v, digits)] = 0;
+    line(row, label, b, FG);
+}
+
+static void status(void)
+{
+    char b[48];
+    size_t n = fmt_u32(b, millis() / 1000);
+    memcpy(b + n, " s", 3);
+    line(8, "Running:   ", b, FG);
+    line(9, "USB:       ", usb_cdc_configured() ? "connected" : "waiting for the host", usb_cdc_configured() ? ACCENT : DIM);
+#if IMAGE >= 2
+    n = fmt_u32(b, receiver_last_freq());
+    memcpy(b + n, " Hz", 4);
+    line(11, "Last point:", b, FG);
+#endif
+}
+
+int main(void)
+{
+    board_init();
+    backlight_init();
+    uint32_t id = lcd_init();
+
+    lcd_text(16, ROW(0), "NanoVNA-F V2 open firmware", ACCENT, BG, 3);
+    line(2, "Version:   ", FW_VERSION_STRING, FG);
+#if IMAGE == 1
+    line(3, "Image:     ", "1, display and USB only", FG);
+#else
+    line(3, "Image:     ", "2, receiver diagnostics (raw, no calibration)", FG);
+#endif
+    hex_line(4, "Panel ID:  ", id, 6);
+    hex_line(5, "MCU ID:    ", engine_mcu_idcode(), 8);
+    char uid[25];
+    engine_uid(uid);
+    line(6, "Unique ID: ", uid, FG);
+    line(7, "Clock:     ", board_has_crystal() ? "72 MHz from the 12 MHz crystal" : "NO CRYSTAL: 8 MHz internal, no USB",
+         board_has_crystal() ? FG : RGB565(255, 90, 80));
+    line(13, "", "GPL-3.0-or-later. Serial: help, info, version.", DIM);
+
+#if IMAGE >= 2
+    bool synth = receiver_init();
+    line(10, "Si5351:    ", synth ? "answers on I2C" : "NO ANSWER on I2C", synth ? FG : RGB565(255, 90, 80));
+    double g[4];
+    engine_gains(g, true);
+#endif
+
+    usb_cdc_init();
+    out_set(usb_cdc_write);
+    shell_init(commands);
+
+    uint32_t next = 0;
+    for (;;) {
+        int c = usb_cdc_getc();
+        if (c >= 0) {
+            shell_input((char)c);
+            continue;
+        }
+        if (millis() >= next) {
+            next = millis() + 500;
+            status();
+        }
+    }
+}
