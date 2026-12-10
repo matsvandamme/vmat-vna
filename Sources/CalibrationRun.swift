@@ -68,9 +68,14 @@ struct CalibrationRun {
     var stop = SweepPlan.maxHz
     var points = 1001
     var withThrough = false
+    /// Made in the analyser, as its own calibration, rather than kept on this Mac. The
+    /// analyser has no isolation step.
+    var onDevice = false
     private(set) var measurements: [CalStandard: CalMeasurement] = [:]
 
-    var steps: [CalStandard] { withThrough ? CalStandard.allCases : [.open, .short, .load] }
+    var steps: [CalStandard] {
+        withThrough ? (onDevice ? [.open, .short, .load, .through] : CalStandard.allCases) : [.open, .short, .load]
+    }
     /// The standard to measure now: the first one not measured yet.
     var next: CalStandard? { steps.first { measurements[$0] == nil } }
     var complete: Bool { next == nil }

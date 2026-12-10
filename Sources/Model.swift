@@ -604,7 +604,12 @@ final class VNAModel: ObservableObject {
     func measure(_ standard: CalStandard, for run: CalibrationRun, sweeps: Int = 2,
                  completion: @escaping (Result<CalMeasurement?, Error>) -> Void) {
         guard connected, calibrating else { return completion(.failure(VNAError.io("The analyser isn't connected"))) }
-        let plan = SweepPlan.segments(start: run.start, stop: run.stop, points: run.points)
+        // In the analyser: one scan of the whole range, which its step then copies; the first
+        // standard empties its old calibration.
+        let onDevice = run.onDevice
+        let startsOver = onDevice && run.measurements.isEmpty
+        let plan = onDevice ? [SweepPlan.Segment(start: Int(run.start.rounded()), stop: Int(run.stop.rounded()), points: run.points)]
+                            : SweepPlan.segments(start: run.start, stop: run.stop, points: run.points)
         let epoch = deviceEpoch
         calProgress = 0
         cancelLock.lock()
@@ -616,6 +621,7 @@ final class VNAModel: ObservableObject {
             defer { sim?.standard = nil }
             do {
                 guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
+                if startsOver { try device.resetCalibration() }
                 var taken: [Sweep] = []
                 for n in 0..<sweeps {
                     var whole = Sweep(freqs: [], s11: [], s21: [], raw: true)
@@ -634,6 +640,8 @@ final class VNAModel: ObservableObject {
                     taken.append(whole)
                 }
                 let result = CalMeasurement.average(taken, of: standard)
+                // The analyser copies its last scan, which was of this standard.
+                if onDevice, result != nil { try device.takeStandard(standard) }
                 DispatchQueue.main.async {
                     guard epoch == self.deviceEpoch else { return completion(.failure(VNAError.io("The analyser was disconnected"))) }
                     completion(result.map { .success($0) } ?? .failure(VNAError.io("The sweeps didn't cover the same points")))
@@ -642,6 +650,102 @@ final class VNAModel: ObservableObject {
                 DispatchQueue.main.async {
                     if epoch == self.deviceEpoch { self.dropConnection(error.localizedDescription) }
                     completion(.failure(error))
+                }
+            }
+        }
+    }
+
+    /// Finishes a calibration made in the analyser, keeps it in a save slot if one is given,
+    /// and uses it: the app then sweeps the range it was made for. The result arrives on the
+    /// main thread; nil when it worked.
+    func finishDeviceCalibration(_ run: CalibrationRun, slot: Int?, completion: @escaping (String?) -> Void) {
+        guard connected, calibrating else { return completion("The analyser isn't connected") }
+        let range = SweepPlan.Segment(start: Int(run.start.rounded()), stop: Int(run.stop.rounded()), points: run.points)
+        let epoch = deviceEpoch
+        queue.async {
+            let result = Result { () throws -> [String] in
+                guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
+                try device.finishCalibration(range)
+                if let slot { try device.save(slot: slot) }
+                return try device.deviceCalibration()
+            }
+            DispatchQueue.main.async {
+                guard epoch == self.deviceEpoch else { return completion("The analyser was disconnected") }
+                switch result {
+                case let .success(list):
+                    self.deviceCal = list
+                    self.useDeviceRange(range)
+                    self.note("The analyser's own calibration is made" + (slot.map { " and kept in slot \($0)" } ?? "") + ". It is now in use.")
+                    completion(nil)
+                case let .failure(error):
+                    completion(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// The analyser's own calibration over its range, in use, with the app sweeping that range.
+    private func useDeviceRange(_ range: SweepPlan.Segment) {
+        calSource = .device
+        if !demo { Prefs.store.set("", forKey: "calSource") }
+        loadedSet = nil
+        together {
+            setRange(start: Double(range.start), stop: Double(range.stop))
+            // The analyser's calibration has its own points; the app's choices are near enough.
+            setPoints(Self.pointChoices.min { abs($0 - range.points) < abs($1 - range.points) } ?? points)
+            changedWhileBatching = true  // the correction changed, even if the range didn't
+        }
+    }
+
+    /// Loads one of the analyser's save slots and uses its calibration. The result arrives on
+    /// the main thread: what happened, in words, and whether it worked.
+    func recallSlot(_ slot: Int, completion: ((Bool, String) -> Void)? = nil) {
+        func done(_ ok: Bool, _ text: String) {
+            if ok { note(text) } else { message = text }
+            completion?(ok, text)
+        }
+        guard connected, !calibrating, !tuning else { return done(false, "The analyser isn't free for that now") }
+        guard DeviceCal.slots.contains(slot) else { return done(false, "The analyser has slots 0 to 6") }
+        stopSweeping()
+        let epoch = deviceEpoch
+        queue.async {
+            let result = Result { () throws -> ((range: SweepPlan.Segment, changed: Bool), [String]) in
+                guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
+                let r = try device.recall(slot: slot)
+                return (r, try device.deviceCalibration())
+            }
+            DispatchQueue.main.async {
+                guard epoch == self.deviceEpoch else { return done(false, "The analyser was disconnected") }
+                switch result {
+                case let .success((r, list)):
+                    self.deviceCal = list
+                    self.useDeviceRange(r.range)
+                    let range = "\(Fmt.hz(Double(r.range.start), maxDecimals: 3)) – \(Fmt.hz(Double(r.range.stop), maxDecimals: 3))"
+                    done(true, r.changed ? "Recalled slot \(slot): the analyser's own calibration over \(range), now in use."
+                                         : "Slot \(slot) is empty, or holds what was loaded already: the analyser's calibration over \(range) is in use.")
+                case let .failure(error):
+                    done(false, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Keeps the analyser's own calibration in one of its save slots, replacing what it held.
+    func saveSlot(_ slot: Int, completion: ((Bool, String) -> Void)? = nil) {
+        func done(_ ok: Bool, _ text: String) {
+            if ok { note(text) } else { message = text }
+            completion?(ok, text)
+        }
+        guard connected, !calibrating else { return done(false, "The analyser isn't free for that now") }
+        guard DeviceCal.slots.contains(slot) else { return done(false, "The analyser has slots 0 to 6") }
+        let epoch = deviceEpoch
+        queue.async {
+            let result = Result { try self.device?.save(slot: slot) }
+            DispatchQueue.main.async {
+                guard epoch == self.deviceEpoch else { return done(false, "The analyser was disconnected") }
+                switch result {
+                case .success: done(true, "The analyser's own calibration is kept in slot \(slot)")
+                case let .failure(error): done(false, error.localizedDescription)
                 }
             }
         }
@@ -684,6 +788,16 @@ final class VNAModel: ObservableObject {
         guard source != calSource else { return }
         calSource = source
         if !demo { Prefs.store.set(source.stored, forKey: "calSource") }
+        if tuning {
+            // The tuning sweep has to fit the new calibration's range, or tuning stops.
+            if tuneStart < tuneRoom.lowerBound || tuneStop > tuneRoom.upperBound {
+                stopTuning()
+                message = "Tuning stopped: the band is outside the calibration now in use"
+            } else {
+                applyTuneSweep()
+            }
+            return
+        }
         settingsChanged()
     }
 
@@ -747,6 +861,13 @@ final class VNAModel: ObservableObject {
     /// were come back then.
     func startTuning() {
         guard connected, !calibrating, !tuning else { return }
+        // A calibration kept on this Mac holds for its own range only: the band has to be inside it.
+        let room = tuneRoom
+        if tuneStart < room.lowerBound || tuneStop > room.upperBound, case let .set(name) = calSource {
+            message = "The band \(Fmt.hz(tuneStart, maxDecimals: 3)) – \(Fmt.hz(tuneStop, maxDecimals: 3)) is outside calibration “\(name)”, "
+                + "which covers \(Fmt.hz(room.lowerBound, maxDecimals: 3)) – \(Fmt.hz(room.upperBound, maxDecimals: 3)). Choose another band or calibration."
+            return
+        }
         beforeTuning = (start, stop, points)
         tuning = true
         tuneTrail = []
@@ -769,12 +890,21 @@ final class VNAModel: ObservableObject {
         }
     }
 
-    /// The tuning sweep: the band in the middle, moved inside the analyser's range if it has to be.
+    /// Where a tuning sweep may go: the analyser's range, or the range of the calibration in use.
+    private var tuneRoom: ClosedRange<Double> {
+        if case let .set(name) = calSource, let set = calSets.first(where: { $0.name == name }) { return set.start...set.stop }
+        return SweepPlan.minHz...SweepPlan.maxHz
+    }
+
+    /// The tuning sweep: the band in the middle, moved inside the analyser's range, or the
+    /// calibration's, if it has to be, and cut to fit.
     private func applyTuneSweep() {
-        var a = (tuneStart + tuneStop) / 2 - tuneSpan / 2
-        var b = a + tuneSpan
-        if a < SweepPlan.minHz { (a, b) = (SweepPlan.minHz, b + SweepPlan.minHz - a) }
-        if b > SweepPlan.maxHz { (a, b) = (a - (b - SweepPlan.maxHz), SweepPlan.maxHz) }
+        let room = tuneRoom
+        let width = min(tuneSpan, room.upperBound - room.lowerBound)
+        var a = (tuneStart + tuneStop) / 2 - width / 2
+        var b = a + width
+        if a < room.lowerBound { (a, b) = (room.lowerBound, b + room.lowerBound - a) }
+        if b > room.upperBound { (a, b) = (a - (b - room.upperBound), room.upperBound) }
         together {
             setRange(start: a, stop: b)
             setPoints(tunePoints)

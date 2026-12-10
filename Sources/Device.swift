@@ -34,6 +34,24 @@ struct Screenshot {
     }
 }
 
+/// The analyser's own calibration and its seven save slots (docs/device-protocol.md).
+enum DeviceCal {
+    static let slots = 0...6
+    /// Its arrays hold one scan: at most this many points.
+    static let maxPoints = SweepPlan.maxScanPoints
+
+    /// The word the analyser's `cal` command takes for a standard; nil for one it has no step for.
+    static func step(_ standard: CalStandard) -> String? {
+        switch standard {
+        case .open: return "open"
+        case .short: return "short"
+        case .load: return "load"
+        case .through: return "thru"
+        case .isolation: return nil
+        }
+    }
+}
+
 /// The real analyser over its serial port, or the simulated one of demo mode (Simulator.swift).
 /// Called on the serial queue only.
 protocol VNADevice: AnyObject {
@@ -47,6 +65,21 @@ protocol VNADevice: AnyObject {
     func restore() throws
     /// What the analyser's screen shows.
     func screenshot() throws -> Screenshot
+
+    /// Empties the analyser's own calibration: its scans are raw until `finishCalibration`.
+    func resetCalibration() throws
+    /// Takes a standard into the analyser's own calibration. The analyser measures nothing for
+    /// it: it copies its last scan, so scan the calibration's range with the standard on first.
+    func takeStandard(_ standard: CalStandard) throws
+    /// Works out the analyser's own calibration from the standards taken, and switches it on.
+    /// From then on the analyser is left on this range when the app lets it go.
+    func finishCalibration(_ range: SweepPlan.Segment) throws
+    /// Loads a save slot: its calibration and its sweep. Returns the analyser's sweep after it,
+    /// and whether anything changed: an empty slot loads nothing (nor does one holding what is
+    /// loaded already; the two can't be told apart).
+    func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool)
+    /// Keeps the analyser's own calibration and sweep in a save slot, replacing what it held.
+    func save(slot: Int) throws
 }
 
 final class NanoVNAF2: VNADevice {
@@ -55,7 +88,7 @@ final class NanoVNAF2: VNADevice {
     let identity: DeviceIdentity
     private let shell: Shell
     /// The analyser's own sweep when the app connected, put back on restore: scans leave it changed.
-    private let home: (start: Int, stop: Int, points: Int)
+    private var home: (start: Int, stop: Int, points: Int)
     private var moved = false
     private var correctionOff = false
 
@@ -118,6 +151,50 @@ final class NanoVNAF2: VNADevice {
     func screenshot() throws -> Screenshot {
         let (w, h) = Screenshot.size
         return Screenshot(rgb565: try shell.bytes("capture", count: w * h * 2, timeout: 30))
+    }
+
+    func resetCalibration() throws {
+        _ = try shell.command("cal reset", timeout: 3)
+    }
+
+    func takeStandard(_ standard: CalStandard) throws {
+        guard let step = DeviceCal.step(standard) else { throw VNAError.refused("The analyser has no \(standard.rawValue) step") }
+        _ = try shell.command("cal \(step)", timeout: 5)
+    }
+
+    func finishCalibration(_ range: SweepPlan.Segment) throws {
+        // The analyser works the calibration out for its current sweep: make sure that is the one.
+        _ = try shell.command("sweep \(range.start) \(range.stop) \(range.points)", timeout: 3)
+        _ = try shell.command("cal done", timeout: 10)
+        _ = try shell.command("cal on", timeout: 3)
+        correctionOff = false
+        // The analyser's own calibration holds for this range: that is where it stays.
+        home = (range.start, range.stop, range.points)
+        if (range.start, range.stop, range.points) != current() { moved = true }
+    }
+
+    func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool) {
+        // A slot that isn't a number recalls slot 0 on this firmware: check it here.
+        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        let before = (current(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
+        _ = try shell.command("recall \(slot)", timeout: 5)
+        let after = (current(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
+        let changed = after.0 != before.0 || after.1 != before.1 || after.2 != before.2
+        // The analyser now holds this calibration and its range: that is where it stays.
+        home = after.0
+        moved = false
+        return (SweepPlan.Segment(start: home.start, stop: home.stop, points: home.points), changed)
+    }
+
+    func save(slot: Int) throws {
+        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        _ = try shell.command("save \(slot)", timeout: 10)
+    }
+
+    /// The analyser's own sweep now.
+    private func current() -> (start: Int, stop: Int, points: Int) {
+        let words = ((try? shell.command("sweep", timeout: 3))?.first ?? "").split(separator: " ").compactMap { Int($0) }
+        return words.count == 3 ? (words[0], words[1], words[2]) : home
     }
 
     func restore() throws {

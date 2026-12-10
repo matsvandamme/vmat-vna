@@ -111,13 +111,19 @@ TOOLS = [
         "description": "Start making a calibration set: open, short and load on port 1, and with through=true an "
                        "isolation and a through measurement for S21. Nothing is measured yet: this returns the first "
                        "standard to ask the person for. Then call measure_standard once per standard, and "
-                       "save_calibration at the end. A set over the whole band (the default) serves any narrower sweep.",
+                       "save_calibration at the end. A set over the whole band (the default) serves any narrower sweep. "
+                       "on_device=true makes the analyser's own calibration instead (no name; at most 301 points; no "
+                       "isolation step): it corrects inside the analyser, on its own screen too, but only over that "
+                       "range, and it replaces the analyser's calibration as soon as the first standard is measured. "
+                       "save_slot keeps it in one of the analyser's slots 0-6, overwriting what the slot held: only on "
+                       "the person's say-so.",
         "inputSchema": {"type": "object", "properties": {
             "name": {"type": "string"}, "start_hz": HZ, "stop_hz": HZ,
             "points": {"type": "integer", "minimum": 11, "maximum": 4001, "default": 1001},
             "through": {"type": "boolean", "default": False},
-            "replace": {"type": "boolean", "default": False, "description": "Replace a set of the same name"}},
-            "required": ["name"]},
+            "replace": {"type": "boolean", "default": False, "description": "Replace a set of the same name"},
+            "on_device": {"type": "boolean", "default": False},
+            "save_slot": {"type": "integer", "minimum": 0, "maximum": 6}}},
     },
     {
         "name": "measure_standard",
@@ -140,6 +146,22 @@ TOOLS = [
         "name": "cancel_calibration",
         "description": "Abandon the calibration being made. Nothing is kept.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "recall_device_slot",
+        "description": "Load one of the analyser's save slots 0-6: its own calibration and the range it holds for, "
+                       "which then becomes the sweep and the calibration in use. An empty slot changes nothing; the "
+                       "reply says whether anything changed. Slot 0 is the one the analyser starts with.",
+        "inputSchema": {"type": "object", "properties": {"slot": {"type": "integer", "minimum": 0, "maximum": 6}},
+                        "required": ["slot"]},
+    },
+    {
+        "name": "save_device_slot",
+        "description": "Keep the analyser's own calibration in save slot 0-6, replacing what it held. The analyser "
+                       "can't show what a slot holds without loading it, so this can overwrite something the person "
+                       "wanted: only on their say-so.",
+        "inputSchema": {"type": "object", "properties": {"slot": {"type": "integer", "minimum": 0, "maximum": 6}},
+                        "required": ["slot"]},
     },
     {
         "name": "delete_calibration",
@@ -365,11 +387,18 @@ def last_sweep(client):
 
 # Making a calibration without the app: one raw sweep for each standard
 
+def run_steps(run):
+    """The standards of a calibration being made: the analyser's own has no isolation step."""
+    if not run["through"]:
+        return STANDARDS[:3]
+    return ["open", "short", "load", "through"] if run.get("on_device") else STANDARDS
+
+
 def making_state(run):
-    steps = STANDARDS if run["through"] else STANDARDS[:3]
+    steps = run_steps(run)
     nxt = next((s for s in steps if s not in run["raw"]), None)
     return {"active": True, "name": run["name"], "start_hz": run["start"], "stop_hz": run["stop"], "points": run["points"],
-            "through": run["through"], "next": nxt, "complete": nxt is None,
+            "through": run["through"], "next": nxt, "complete": nxt is None, "on_device": bool(run.get("on_device")),
             "standards": [{"standard": s, "measured": s in run["raw"]} for s in steps]}
 
 
@@ -456,12 +485,25 @@ def call_tool(name, a):
         return {"in_use": "set" if STATE["calibration"] else "device", "set": STATE["calibration"]}
 
     if name == "start_calibration":
+        on_device = bool(a.get("on_device", False))
+        if not on_device and not a.get("name"):
+            raise ValueError("give the calibration a name (or on_device=true for the analyser's own)")
+        if on_device and int(a.get("points", 101)) > V.MAX_POINTS:
+            raise ValueError(f"the analyser's own calibration has at most {V.MAX_POINTS} points")
         if client:
             need_connected(status)
-            body = {"name": a["name"], "points": int(a.get("points", 1001)), "through": bool(a.get("through", False)),
-                    "replace": bool(a.get("replace", False))}
-            body.update({k: a[k] for k in ("start_hz", "stop_hz") if k in a})
+            body = {"name": a.get("name", ""), "points": int(a.get("points", 101 if on_device else 1001)),
+                    "through": bool(a.get("through", False)), "replace": bool(a.get("replace", False)), "on_device": on_device}
+            body.update({k: a[k] for k in ("start_hz", "stop_hz", "save_slot") if k in a})
             state = client.call("POST", "/calibration/start", body)
+        elif on_device:
+            slot = a.get("save_slot")
+            if slot is not None and slot not in V.SLOTS:
+                raise ValueError("the analyser has slots 0 to 6")
+            STATE["making"] = {"name": "the analyser's own", "start": int(a.get("start_hz", V.MIN_HZ)),
+                               "stop": int(a.get("stop_hz", V.MAX_HZ)), "points": int(a.get("points", 101)),
+                               "through": bool(a.get("through", False)), "raw": {}, "on_device": True, "slot": slot}
+            state = making_state(STATE["making"])
         else:
             cname = a["name"].strip()
             V.calibration_path(cname)
@@ -484,7 +526,7 @@ def call_tool(name, a):
             run = STATE["making"]
             if run is None:
                 raise RuntimeError("no calibration is being made: call start_calibration first")
-            steps = STANDARDS if run["through"] else STANDARDS[:3]
+            steps = run_steps(run)
             if standard not in steps:
                 raise RuntimeError(f"this calibration has no {standard} step")
             for later in steps[steps.index(standard):]:
@@ -493,7 +535,11 @@ def call_tool(name, a):
             if standard != expected:
                 raise RuntimeError(f"the next standard is {expected}, not {standard}")
             with V.NanoVNA() as vna:
-                run["raw"][standard] = vna.sweep(run["start"], run["stop"], run["points"], raw=True)
+                if run.get("on_device"):
+                    run["raw"][standard] = vna.device_calibration_step(standard, run["start"], run["stop"], run["points"],
+                                                                       first=not run["raw"])
+                else:
+                    run["raw"][standard] = vna.sweep(run["start"], run["stop"], run["points"], raw=True)
             state = making_state(run)
         done = next((s for s in state["standards"] if s["standard"] == standard), {})
         state["do_next"] = (f"The reading raises a doubt, pass it on to the person: {done['doubt']} " if done.get("doubt") else "") + next_step(state)
@@ -505,6 +551,12 @@ def call_tool(name, a):
         run = STATE["making"]
         if run is None or not making_state(run)["complete"]:
             raise RuntimeError("the calibration isn't complete: " + (next_step(making_state(run)) if run else "start one first"))
+        if run.get("on_device"):
+            with V.NanoVNA() as vna:
+                vna.finish_device_calibration(run["start"], run["stop"], run["points"], run["slot"])
+            STATE["making"], STATE["calibration"] = None, None
+            return {"saved": "the analyser's own", "slot": run["slot"], "in_use": "device",
+                    "range": {"start_hz": run["start"], "stop_hz": run["stop"], "points": run["points"]}}
         raw = run["raw"]
         extra = {"isolation": raw["isolation"].s21, "through": raw["through"].s21} if run["through"] else {}
         cal = Calibration(run["name"], raw["open"].freqs, raw["open"].s11, raw["short"].s11, raw["load"].s11, **extra)
@@ -518,6 +570,23 @@ def call_tool(name, a):
             return client.call("POST", "/calibration/cancel", {})
         STATE["making"] = None
         return {"active": False}
+
+    if name in ("recall_device_slot", "save_device_slot"):
+        slot = int(a["slot"])
+        if slot not in V.SLOTS:
+            raise ValueError("the analyser has slots 0 to 6")
+        verb = "recall" if name == "recall_device_slot" else "save"
+        if client:
+            need_connected(status)
+            return client.call("POST", f"/device/{verb}", {"slot": slot})
+        with V.NanoVNA() as vna:
+            if verb == "save":
+                vna.save(slot)
+                return {"done": f"The analyser's own calibration is kept in slot {slot}"}
+            (start, stop, points), changed = vna.recall(slot)
+            STATE["calibration"] = None
+        return {"done": f"Recalled slot {slot}" if changed else f"Slot {slot} is empty, or holds what was loaded already",
+                "changed": changed, "sweep": {"start_hz": start, "stop_hz": stop, "points": points}, "in_use": "device"}
 
     if name == "delete_calibration":
         if client:

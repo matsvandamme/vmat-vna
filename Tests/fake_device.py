@@ -5,6 +5,10 @@ the echo and prompt, the 11 to 301 point limit, exact zeros above the device's o
 calibrated range, `cal off` giving raw readings, and any change of range switching
 the correction back on. Raw readings come from a three-term error model, so a
 calibration made through the driver can be checked against the true values.
+
+Its own calibration and slots too: `cal reset` empties the list, a step copies the
+last scan, `cal done` moves the calibrated range to the current sweep, and seven slots
+of which an empty one loads nothing and a word that isn't a number means slot 0.
 """
 
 import cmath
@@ -40,6 +44,10 @@ class FakeDevice:
         self.sweep = (700_000_000, 1_000_000_000, 101)
         self.correction = True
         self.log = []
+        self.taken = ["load", "open", "short"]
+        self.arrays = {}
+        self.last_scan = []
+        self.slots = {0: (["load", "open", "short"], (100_000_000, 200_000_000, 101), (100_000_000, 200_000_000))}
         # What is on the ports: functions of frequency giving the true S11 and S21.
         self.s11 = lambda f: 1 + 0j
         self.s21 = lambda f: 0j
@@ -113,11 +121,35 @@ class FakeDevice:
             text = "3730 mV\r\n"
         elif name == "cal":
             if not args:
-                text = "load open short cal'ed \r\n"
+                text = (" ".join(self.taken) + " cal'ed \r\n") if self.taken else ""
             elif args[0] == "off":
                 self.correction = False
             elif args[0] == "on":
                 self.correction = True
+            elif args[0] == "reset":
+                self.taken, self.arrays, self.correction = [], {}, False
+            elif args[0] in ("open", "short", "load", "thru"):
+                # Nothing is measured: the last scan is copied.
+                self.arrays[args[0]] = list(self.last_scan)
+                self.taken = sorted(set(self.taken) | {args[0]})
+            elif args[0] == "done":
+                self.cal_range = (self.sweep[0], self.sweep[1])
+                self.correction = True
+        elif name in ("save", "recall"):
+            try:
+                slot = int(args[0]) if args else -1
+            except ValueError:
+                slot = 0  # a word that isn't a number reads as 0
+            if not 0 <= slot <= 6:
+                return f"usage: {name} {{id}}\r\n".encode("ascii")
+            if name == "save":
+                self.slots[slot] = (list(self.taken), self.sweep, self.cal_range)
+            elif slot in self.slots:
+                self.taken, self.sweep, self.cal_range = list(self.slots[slot][0]), self.slots[slot][1], self.slots[slot][2]
+        elif name == "data":
+            key = {2: "open", 3: "short", 4: "load", 5: "thru"}.get(int(args[0]) if args else 0)
+            rows = self.arrays.get(key, []) if key else self.last_scan
+            text = "".join(f"{a.real:.6f} {a.imag:.6f}\r\n" for a, _ in rows)
         elif name == "sweep":
             if not args:
                 text = "%d %d %d\r\n" % self.sweep
@@ -138,6 +170,7 @@ class FakeDevice:
                 else:
                     a, b = self.s11(f), self.s21(f)
                 rows.append(f"{f} {a.real:.6f} {a.imag:.6f} {b.real:.6f} {b.imag:.6f} \r\n")
+                self.last_scan = self.last_scan[:n] + [(a, b)]
             text = "".join(rows) if len(args) > 3 and int(args[3]) & 7 else ""
         elif name == "capture":
             return bytes(800 * 480 * 2)

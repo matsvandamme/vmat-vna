@@ -8,6 +8,8 @@ final class CalWizard: ObservableObject {
     enum Range: Hashable { case whole, swept }
 
     static let pointChoices = [201, 401, 1001, 2001]
+    /// In the analyser: one scan, at most 301 points.
+    static let devicePointChoices = [51, 101, 201, 301]
 
     @Published var showing = false
     @Published private(set) var stage = Stage.setup
@@ -16,6 +18,10 @@ final class CalWizard: ObservableObject {
     @Published var range = Range.whole
     @Published var points = 1001
     @Published var withThrough = false
+    /// Made in the analyser, as its own calibration, instead of kept on this Mac.
+    @Published var onDevice = false { didSet { if onDevice != oldValue { points = onDevice ? 101 : 1001 } } }
+    /// The analyser's save slot to keep it in; nil keeps it only until the analyser is switched off.
+    @Published var saveSlot: Int?
     /// A standard is being measured.
     @Published private(set) var busy = false
     /// Why it can't go on: a name that won't do, or the analyser not answering.
@@ -45,15 +51,18 @@ final class CalWizard: ObservableObject {
 
     /// From the questions to the standards.
     func start(replacing: Bool = false) {
-        if let p = CalibrationRun.nameProblem(name) { problem = p; return }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if !replacing, m.calSets.contains(where: { $0.name == trimmed }) { confirmReplace = true; return }
+        if !onDevice {
+            if let p = CalibrationRun.nameProblem(name) { problem = p; return }
+            if !replacing, m.calSets.contains(where: { $0.name == trimmed }) { confirmReplace = true; return }
+        }
         problem = nil
         var r = CalibrationRun()
-        r.name = trimmed
+        r.name = onDevice ? "the analyser's own" : trimmed
         (r.start, r.stop) = range == .whole ? (SweepPlan.minHz, SweepPlan.maxHz) : (m.start, m.stop)
-        r.points = points
+        r.points = onDevice ? min(points, DeviceCal.maxPoints) : points
         r.withThrough = withThrough
+        r.onDevice = onDevice
         run = r
         stage = .standards
     }
@@ -84,25 +93,34 @@ final class CalWizard: ObservableObject {
     /// Starts a calibration with everything given, as the sheet's questions would: the sheet
     /// opens at the standards, so whoever is at the bench sees which one is wanted. Returns
     /// why it can't, or nil.
-    func begin(name: String, start: Double, stop: Double, points: Int, through: Bool, replacing: Bool) -> String? {
+    func begin(name: String, start: Double, stop: Double, points: Int, through: Bool, replacing: Bool,
+               onDevice device: Bool = false, slot: Int? = nil) -> String? {
         guard m.connected else { return "The analyser isn't connected" }
         guard !showing else { return "A calibration is already being made in the app. Finish or cancel it first." }
-        if let p = CalibrationRun.nameProblem(name) { return p }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if !replacing, m.calSets.contains(where: { $0.name == trimmed }) {
-            return "There is already a calibration named “\(trimmed)”. Choose another name, or ask for it to be replaced."
+        if device {
+            guard points <= DeviceCal.maxPoints else { return "The analyser's own calibration has at most \(DeviceCal.maxPoints) points" }
+            if let slot, !DeviceCal.slots.contains(slot) { return "The analyser has slots 0 to 6" }
+        } else {
+            if let p = CalibrationRun.nameProblem(name) { return p }
+            if !replacing, m.calSets.contains(where: { $0.name == trimmed }) {
+                return "There is already a calibration named “\(trimmed)”. Choose another name, or ask for it to be replaced."
+            }
         }
         if let p = SweepPlan.problem(start: start, stop: stop, points: points) { return p }
         guard points <= 4001, stop - start >= 1000 else { return "A calibration has at most 4001 points, over at least 1 kHz" }
         open()
         guard showing else { return "The calibration couldn't be started" }
-        self.name = trimmed
+        if !device { self.name = trimmed }
+        onDevice = device
+        saveSlot = slot
         withThrough = through
         var r = CalibrationRun()
-        r.name = trimmed
+        r.name = device ? "the analyser's own" : trimmed
         (r.start, r.stop) = (start, stop)
         r.points = points
         r.withThrough = through
+        r.onDevice = device
         run = r
         stage = .standards
         return nil
@@ -113,7 +131,8 @@ final class CalWizard: ObservableObject {
         guard showing, stage == .standards else { return ["active": false] }
         return [
             "active": true, "name": run.name, "start_hz": run.start, "stop_hz": run.stop, "points": run.points,
-            "through": run.withThrough, "busy": busy, "complete": run.complete,
+            "through": run.withThrough, "busy": busy, "complete": run.complete, "on_device": run.onDevice,
+            "save_slot": run.onDevice ? (saveSlot.map { $0 as Any } ?? NSNull()) : NSNull(),
             "next": run.next.map { $0.rawValue as Any } ?? NSNull(),
             "next_instruction": run.next.map { $0.instruction as Any } ?? NSNull(),
             "problem": problem.map { $0 as Any } ?? NSNull(),
@@ -131,7 +150,21 @@ final class CalWizard: ObservableObject {
         run.redo(from: standard)
     }
 
-    func save() {
+    /// Keeps the finished calibration. `done` hears why it couldn't, or nil when it could.
+    func save(then done: ((String?) -> Void)? = nil) {
+        if run.onDevice {
+            guard run.complete, !busy else { done?(busy ? "The calibration is being finished" : "Not every standard is measured"); return }
+            busy = true
+            problem = nil
+            m.finishDeviceCalibration(run, slot: saveSlot) { [weak self] problem in
+                guard let self else { return }
+                self.busy = false
+                if let problem { self.problem = problem } else { self.close() }
+                done?(problem)
+            }
+            return
+        }
+        defer { done?(showing ? problem ?? "The calibration couldn't be saved" : nil) }
         do {
             let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime, .withColonSeparatorInTime])
             try m.saveCalibration(try run.build(created: stamp))
@@ -209,13 +242,33 @@ struct CalibrationWizardView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Picker("Where", selection: $w.onDevice) {
+                Text("Kept on this Mac").tag(false)
+                Text("In the analyser").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 300)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
-                GridRow {
-                    Text("Name")
-                    TextField("bench", text: $w.name)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
-                        .onSubmit { w.start() }
+                if w.onDevice {
+                    GridRow {
+                        Text("Keep in")
+                        Picker("Keep in", selection: $w.saveSlot) {
+                            Text("No slot, until switched off").tag(Int?.none)
+                            Divider()
+                            ForEach(Array(DeviceCal.slots), id: \.self) { Text("Slot \($0)").tag(Int?.some($0)) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                } else {
+                    GridRow {
+                        Text("Name")
+                        TextField("bench", text: $w.name)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 240)
+                            .onSubmit { w.start() }
+                    }
                 }
                 GridRow {
                     Text("Range")
@@ -230,7 +283,7 @@ struct CalibrationWizardView: View {
                     Text("Points")
                     HStack(spacing: 10) {
                         Picker("Points", selection: $w.points) {
-                            ForEach(CalWizard.pointChoices, id: \.self) { Text("\($0)").tag($0) }
+                            ForEach(w.onDevice ? CalWizard.devicePointChoices : CalWizard.pointChoices, id: \.self) { Text("\($0)").tag($0) }
                         }
                         .labelsHidden()
                         .fixedSize()
@@ -243,9 +296,11 @@ struct CalibrationWizardView: View {
                     Toggle("Also calibrate S21, with a through cable to port 2", isOn: $w.withThrough)
                 }
             }
-            Text("More points leave less to interpolate when a sweep falls between them. A set over the whole band serves any narrower sweep.")
+            Text(w.onDevice
+                 ? "The analyser's own calibration corrects inside the analyser, on its screen too, but only over this range and these points. It replaces the one it has as soon as the first standard is measured\(w.saveSlot.map { "; slot \($0) is overwritten at the end" } ?? "")."
+                 : "More points leave less to interpolate when a sweep falls between them. A set over the whole band serves any narrower sweep.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(w.onDevice ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -281,8 +336,9 @@ struct CalibrationWizardView: View {
                     .keyboardShortcut(.defaultAction)
             case .standards:
                 if w.run.complete {
-                    Button("Save Calibration") { w.save() }
+                    Button(w.run.onDevice ? (w.busy ? "Finishing…" : "Finish") : "Save Calibration") { w.save() }
                         .keyboardShortcut(.defaultAction)
+                        .disabled(w.busy)
                 } else {
                     Button(w.busy ? "Measuring…" : "Measure \(w.run.next?.title ?? "")") { w.measureNext() }
                         .keyboardShortcut(.defaultAction)

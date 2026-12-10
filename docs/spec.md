@@ -155,7 +155,7 @@ Each milestone is checked on the real device before the next one starts.
 
 Where it stands: M0 to M5 are built. M3 was run on the real analyser. M4 (tuning, kept sweeps, limits, own bands, band-edge markers) and M5 (local API, MCP server, command line through the app, assistant setup in Settings) have been run in demo mode only so far.
 
-Not in M5 yet, from 4.6: the device's own calibration steps and its save and recall slots (`cal …`, `save`, `recall`). Those commands write the analyser's memory and have never been sent to it, so what they do on firmware 0.6.0 has to be measured first. Starting and stopping logging belongs to M6.
+The device's own calibration and its save slots were measured on the unit on 2026-12-11 (docs/device-protocol.md) and are in the app, the API, the MCP server and `vna.py`. A device calibration with real standards has not been made yet: the flow was run with the open port for every standard. Starting and stopping logging belongs to M6.
 
 ## 7. Open points
 

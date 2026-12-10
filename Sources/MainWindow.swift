@@ -30,6 +30,8 @@ final class UIState: ObservableObject {
     /// The calibration set being asked about before it is deleted, and the kept sweep.
     @Published var calToDelete: String?
     @Published var sweepToDelete: String?
+    /// The analyser's save slot being asked about before it is overwritten.
+    @Published var slotToSave: Int?
 
     init() {
         let d = Prefs.store

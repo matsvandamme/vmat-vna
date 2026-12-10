@@ -195,6 +195,39 @@ class Direct(unittest.TestCase):
         cancelled, _ = call("cancel_calibration")
         self.assertEqual(cancelled, {"active": False})
 
+    def test_the_analysers_own_calibration(self):
+        state, err = call("start_calibration", on_device=True, start_hz=400e6, stop_hz=500e6, points=51, through=True, save_slot=6)
+        self.assertFalse(err, state)
+        self.assertTrue(state["on_device"])
+        self.assertEqual([s["standard"] for s in state["standards"]], ["open", "short", "load", "through"], "no isolation step")
+        text, err = call("start_calibration", on_device=True, points=401)
+        self.assertTrue(err)
+        self.assertIn("301", text)
+        for standard, g in (("open", 1), ("short", -1), ("load", 0), ("through", 0)):
+            self.device.connect(s11=complex(g))
+            state, err = call("measure_standard", standard=standard, connected=True)
+            self.assertFalse(err, state)
+        self.assertEqual(self.device.log.count("cal reset"), 1)
+        self.assertEqual(self.device.taken, ["load", "open", "short", "thru"])
+        saved, err = call("save_calibration")
+        self.assertFalse(err, saved)
+        self.assertEqual(saved["slot"], 6)
+        self.assertIn(6, self.device.slots)
+        self.assertEqual(self.device.cal_range, (400_000_000, 500_000_000))
+
+        back, err = call("recall_device_slot", slot=0)
+        self.assertFalse(err, back)
+        self.assertTrue(back["changed"])
+        self.assertEqual(back["sweep"]["start_hz"], 100_000_000)
+        empty, _ = call("recall_device_slot", slot=3)
+        self.assertFalse(empty["changed"])
+        done, err = call("save_device_slot", slot=2)
+        self.assertFalse(err, done)
+        self.assertIn("save 2", self.device.log)
+        self.assertIn(2, self.device.slots)
+        text, err = call("recall_device_slot", slot=9)
+        self.assertTrue(err)
+
     def test_keeping_and_exporting(self):
         call("sweep", start_hz=800e6, stop_hz=940e6, points=71)
         kept, err = call("keep_sweep", name="before")
@@ -329,7 +362,7 @@ class ThroughTheApp(unittest.TestCase):
         StubApp.replies[("POST", "/calibration/start")] = (200, making)
         state, err = call("start_calibration", name="jig", through=True)
         self.assertFalse(err, state)
-        self.assertEqual(self.asked("POST", "/calibration/start"), [{"name": "jig", "points": 1001, "through": True, "replace": False}])
+        self.assertEqual(self.asked("POST", "/calibration/start"), [{"name": "jig", "points": 1001, "through": True, "replace": False, "on_device": False}])
         self.assertIn("standard='open'", state["do_next"])
 
         text, err = call("measure_standard", standard="open", connected=False)

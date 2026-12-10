@@ -12,7 +12,12 @@ final class FakeShell: Shell {
     var correction = true
     var log: [String] = []
     var s11 = Complex.one
-    let calStop = 1_000_000_000
+    var calStop = 1_000_000_000
+    /// The analyser's own calibration: what has been taken, and the arrays the steps copied.
+    var taken = ["load", "open", "short"]
+    var arrays: [String: [Complex]] = [:]
+    var lastScan: [Complex] = []
+    var slots: [Int: (taken: [String], sweep: (Int, Int, Int))] = [0: (["load", "open", "short"], (100_000_000, 200_000_000, 101))]
 
     /// What an uncorrected reading of g looks like.
     static func raw(_ g: Complex) -> Complex { Complex(0.05, 0.01) + Complex.polar(0.9, -0.4) * g / (Complex.one - Complex(0.1) * g) }
@@ -40,9 +45,30 @@ final class FakeShell: Shell {
         case "SN": return ["573638384510488E"]
         case "vbat": return ["3730 mV"]
         case "cal":
-            if words.count == 1 { return ["load open short cal'ed"] }
-            correction = words[1] == "on"
+            if words.count == 1 { return taken.isEmpty ? [] : [taken.joined(separator: " ") + " cal'ed"] }
+            switch words[1] {
+            case "on", "off": correction = words[1] == "on"
+            case "reset": taken = []; arrays = [:]; correction = false
+            case "open", "short", "load", "thru":
+                // Nothing is measured: the last scan is copied.
+                arrays[words[1]] = lastScan
+                if !taken.contains(words[1]) { taken = (taken + [words[1]]).sorted() }
+            case "done": calStop = sweep.1; correction = true
+            default: return ["usage: cal [load|open|short|thru|done|reset|on|off]"]
+            }
             return []
+        case "save", "recall":
+            // A word that isn't a number reads as 0, as on the real firmware.
+            let slot = words.count > 1 ? (Int(words[1]) ?? 0) : -1
+            guard (0...6).contains(slot) else { return ["usage: \(words[0]) {id}"] }
+            if words[0] == "save" {
+                slots[slot] = (taken, sweep)
+            } else if let held = slots[slot] {
+                (taken, sweep) = held
+            }
+            return []
+        case "data":
+            return (arrays["open"] ?? []).map { String(format: "%.6f %.6f", $0.re, $0.im) }
         case "sweep":
             if args.isEmpty { return ["\(sweep.0) \(sweep.1) \(sweep.2)"] }
             setSweep(args[0], args[1], args[2])
@@ -50,10 +76,10 @@ final class FakeShell: Shell {
         case "scan":
             guard (11...301).contains(args[2]) else { return ["sweep points exceeds range 11 -201"] }
             setSweep(args[0], args[1], args[2])
-            return SweepPlan.frequencies(start: Double(args[0]), stop: Double(args[1]), points: args[2]).map { f in
-                let g = !correction ? Self.raw(s11) : (f > calStop ? .zero : s11)
-                return String(format: "%d %.6f %.6f %.6f %.6f", f, g.re, g.im, 0.0, 0.0)
-            }
+            let freqs = SweepPlan.frequencies(start: Double(args[0]), stop: Double(args[1]), points: args[2])
+            let readings = freqs.map { f in !correction ? Self.raw(s11) : (f > calStop ? .zero : s11) }
+            lastScan = readings
+            return zip(freqs, readings).map { f, g in String(format: "%d %.6f %.6f %.6f %.6f", f, g.re, g.im, 0.0, 0.0) }
         default: return ["\(words.first ?? "")?"]
         }
     }
@@ -199,6 +225,73 @@ final class FakeShell: Shell {
             let s = try sim.scan(.init(start: 50_000, stop: 3_000_000_000, points: 201), raw: false)
             check(s.s11.allSatisfy { $0.magnitude <= 1.0001 && $0.re.isFinite && $0.im.isFinite }, "\(dut.rawValue): a passive reflection")
         }
+
+        // The analyser's own calibration: reset, a scan with each standard then its step, done.
+        let own = FakeShell()
+        let analyser = try NanoVNAF2(shell: own)
+        let range = SweepPlan.Segment(start: 400_000_000, stop: 500_000_000, points: 51)
+        try analyser.resetCalibration()
+        equal(try analyser.deviceCalibration(), [], "nothing taken after a reset:")
+        own.s11 = Complex.one
+        _ = try analyser.scan(range, raw: true)
+        own.log = []
+        try analyser.takeStandard(.open)
+        equal(own.log, ["cal open"], "a step measures nothing itself:")
+        equal(own.arrays["open"]?.count, 51, "it copies the last scan:")
+        for (standard, g) in [(CalStandard.short, Complex(-1)), (.load, .zero), (.through, .zero)] {
+            own.s11 = g
+            _ = try analyser.scan(range, raw: true)
+            try analyser.takeStandard(standard)
+        }
+        equal(try analyser.deviceCalibration(), ["load", "open", "short", "thru"])
+        do {
+            try analyser.takeStandard(.isolation)
+            check(false, "the analyser has no isolation step")
+        } catch {}
+        own.log = []
+        try analyser.finishCalibration(range)
+        equal(Array(own.log.prefix(3)), ["sweep 400000000 500000000 51", "cal done", "cal on"])
+        check(own.correction, "its correction is on")
+        own.log = []
+        try analyser.restore()
+        check(!own.log.contains { $0.hasPrefix("sweep 700000000") }, "it is left on the calibrated range, not the one found: \(own.log)")
+        equal(own.sweep.0, 400_000_000)
+
+        // Slots: saving, recalling, an empty one, and numbers out of range.
+        try analyser.save(slot: 6)
+        equal(own.log.last, "save 6")
+        let fromZero = try analyser.recall(slot: 0)
+        check(fromZero.changed && fromZero.range == .init(start: 100_000_000, stop: 200_000_000, points: 101), "slot 0: \(fromZero)")
+        let fromSix = try analyser.recall(slot: 6)
+        check(fromSix.changed && fromSix.range.start == 400_000_000, "slot 6 holds what was saved: \(fromSix)")
+        let empty = try analyser.recall(slot: 3)
+        check(!empty.changed && empty.range.start == 400_000_000, "an empty slot changes nothing: \(empty)")
+        for bad in [-1, 7] {
+            do {
+                _ = try analyser.recall(slot: bad)
+                check(false, "slot \(bad) is refused before it reaches the analyser")
+            } catch {}
+            do {
+                try analyser.save(slot: bad)
+                check(false, "saving to slot \(bad) is refused")
+            } catch {}
+        }
+        check(!own.log.contains("recall -1") && !own.log.contains("save 7"), "nothing out of range was sent")
+
+        // The simulated analyser keeps track the same way.
+        try sim.resetCalibration()
+        equal(try sim.deviceCalibration(), [])
+        try sim.takeStandard(.open)
+        try sim.takeStandard(.short)
+        try sim.takeStandard(.load)
+        try sim.finishCalibration(range)
+        try sim.save(slot: 2)
+        _ = try sim.recall(slot: 0)
+        equal(try sim.deviceCalibration(), ["load", "open", "short", "thru"])
+        let back = try sim.recall(slot: 2)
+        check(back.changed && back.range == range, "the simulated slot 2")
+        equal(try sim.deviceCalibration(), ["load", "open", "short"])
+        check(!(try sim.recall(slot: 5)).changed, "an empty simulated slot")
 
         // The screen: read by length, 800 × 480 pixels of 16 bits, unpacked to red, green, blue.
         let shot = try vna.screenshot()

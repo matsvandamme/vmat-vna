@@ -56,6 +56,9 @@ MIN_POINTS, MAX_POINTS = 11, 301
 # One 301-point scan takes longer than two shorter ones, so longer sweeps are stitched from these.
 SEGMENT_POINTS = 201
 SCREEN = (800, 480)
+# The device's own calibration: seven save slots, and the word its `cal` command takes per standard.
+SLOTS = range(7)
+DEVICE_STEPS = {"open": "open", "short": "short", "load": "load", "through": "thru"}
 # Where VMAT VNA.app answers while it is running.
 API_URL = os.environ.get("VNA_API_URL", "http://127.0.0.1:53006")
 
@@ -442,6 +445,70 @@ class NanoVNA:
         zeros = not raw and not any(s11) and not any(s21)
         return Sweep(freqs, s11, s21, raw=raw, outside_device_cal=zeros)
 
+    # The device's own calibration and its save slots (docs/device-protocol.md)
+
+    def _range_now(self):
+        start, stop, points = self.sweep_range()
+        return start, stop, points
+
+    def recall(self, slot):
+        """Load save slot 0-6: its calibration and its sweep. Returns ((start, stop, points), changed).
+
+        An empty slot loads nothing, and neither does one holding what is loaded already; the
+        two can't be told apart, so `changed` is False for both.
+        """
+        if slot not in SLOTS:  # the firmware reads a word that isn't a number as slot 0
+            raise ValueError("the device has slots 0 to 6")
+        before = (self._range_now(), self.device_calibration(), self.command("data 2"))
+        self.command(f"recall {slot:d}")
+        after = (self._range_now(), self.device_calibration(), self.command("data 2"))
+        self.home, self._moved = after[0], False  # the device keeps this range now
+        return after[0], after != before
+
+    def save(self, slot):
+        """Keep the device's own calibration and sweep in save slot 0-6, replacing what it held."""
+        if slot not in SLOTS:
+            raise ValueError("the device has slots 0 to 6")
+        self.command(f"save {slot:d}", timeout=10)
+
+    def device_calibration_step(self, standard, start, stop, points, first=False):
+        """Take one standard into the device's own calibration; returns the scan it copied.
+
+        The device measures nothing for a step: it copies its last scan. So: the range, the
+        correction off (first=True empties the old calibration instead), one scan, the step.
+        """
+        if standard not in DEVICE_STEPS:
+            raise ValueError("the device's own calibration takes open, short, load and through")
+        if not MIN_POINTS <= points <= MAX_POINTS:
+            raise ValueError(f"the device's own calibration has {MIN_POINTS} to {MAX_POINTS} points")
+        self._moved = True
+        self.command(f"sweep {int(start):d} {int(stop):d} {int(points):d}")
+        self.command("cal reset" if first else "cal off")
+        self._correction_off = not first
+        freqs, s11, s21 = self.scan(int(start), int(stop), int(points))
+        self.command(f"cal {DEVICE_STEPS[standard]}")
+        # Between steps (and after them) the device stays on the calibration's range: closing
+        # the port must not move it back.
+        self.home = (int(start), int(stop), int(points))
+        return Sweep(freqs, s11, s21, raw=True)
+
+    def finish_device_calibration(self, start, stop, points, slot=None):
+        """Work out the device's own calibration, switch it on and keep it in `slot` if given.
+
+        The device is left on this range afterwards: its calibration holds only there.
+        """
+        if slot is not None and slot not in SLOTS:
+            raise ValueError("the device has slots 0 to 6")
+        # The device works the calibration out for its current sweep: make sure that is the one.
+        self.home = (int(start), int(stop), int(points))
+        self.command("sweep %d %d %d" % self.home)
+        self.command("cal done", timeout=10)
+        self.command("cal on")
+        self._correction_off = False
+        self._moved = False
+        if slot is not None:
+            self.save(slot)
+
     def watch(self, freq, raw=False):
         """One averaged reading at a single frequency: (s11, s21)."""
         sweep = self.sweep(freq, freq, MIN_POINTS, raw=raw)
@@ -737,8 +804,38 @@ def write_sweep(sweep, path):
         f.write(text)
 
 
+def measure_device_calibration(vna, start, stop, points, through=False, slot=None, prompt=input):
+    """Walk through the standards on port 1 (and a through) for the device's own calibration."""
+    steps = ["open", "short", "load"] + (["through"] if through else [])
+    words = {"open": "the OPEN on port 1", "short": "the SHORT on port 1", "load": "the LOAD on port 1",
+             "through": "port 1 to port 2 with the through cable"}
+    for k, standard in enumerate(steps):
+        prompt(f"Connect {words[standard]}, then press Return. ")
+        vna.device_calibration_step(standard, start, stop, points, first=k == 0)
+    vna.finish_device_calibration(start, stop, points, slot)
+
+
 def main_through_app(app, args):
     """The commands while VMAT VNA.app is running and holds the analyser."""
+    if args.cmd in ("recall", "save"):
+        print(app.call("POST", f"/device/{args.cmd}", {"slot": args.slot})["done"])
+        return 0
+    if args.cmd == "cal" and args.action == "device":
+        state = app.call("POST", "/calibration/start", {"on_device": True, "start_hz": args.start, "stop_hz": args.stop,
+                                                        "points": args.points, "through": args.through, "save_slot": args.save})
+        words = {"open": "the OPEN on port 1", "short": "the SHORT on port 1", "load": "the LOAD on port 1",
+                 "through": "port 1 to port 2 with the through cable"}
+        try:
+            while state["next"]:
+                input(f"Connect {words[state['next']]}, then press Return. ")
+                state = app.call("POST", "/calibration/measure", {"standard": state["next"]}, timeout=120)
+            app.call("POST", "/calibration/save", {}, timeout=60)
+        except BaseException:
+            app.call("POST", "/calibration/cancel", {})
+            raise
+        print("The device's own calibration is made" + (f" and kept in slot {args.save}" if args.save is not None else "")
+              + "; VMAT VNA.app now uses it")
+        return 0
     if args.cmd == "id":
         ident = app.identity
         print(f"{ident['model']} {ident['firmware']} {ident['serial']}")
@@ -803,6 +900,15 @@ def main(argv=None):
     m.add_argument("--stop", type=parse_hz, default=MAX_HZ)
     m.add_argument("--points", type=int, default=401)
     m.add_argument("--through", action="store_true", help="also calibrate S21")
+    d = cal.add_parser("device", help="make the device's own calibration (open, short, load, and a through)")
+    d.add_argument("--start", type=parse_hz, default=MIN_HZ)
+    d.add_argument("--stop", type=parse_hz, default=MAX_HZ)
+    d.add_argument("--points", type=int, default=101, help=f"{MIN_POINTS} to {MAX_POINTS}")
+    d.add_argument("--through", action="store_true", help="also calibrate S21")
+    d.add_argument("--save", type=int, choices=SLOTS, metavar="SLOT", help="keep it in save slot 0-6")
+
+    for name, what in (("recall", "load one of the device's save slots"), ("save", "keep the device's own calibration in a save slot")):
+        sub.add_parser(name, help=what).add_argument("slot", type=int, choices=SLOTS, help="0 to 6")
     args = ap.parse_args(argv)
 
     try:
@@ -861,6 +967,17 @@ def main(argv=None):
                 with open(args.file, "wb") as f:
                     f.write(vna.capture())
                 print(f"Wrote {args.file}")
+            elif args.cmd == "recall":
+                (start, stop, points), changed = vna.recall(args.slot)
+                print(f"Recalled slot {args.slot}: {format_hz(start)} to {format_hz(stop)}, {points} points" if changed else
+                      f"Slot {args.slot} is empty, or holds what was loaded already: nothing changed")
+            elif args.cmd == "save":
+                vna.save(args.slot)
+                print(f"Saved the device's own calibration in slot {args.slot}")
+            elif args.cmd == "cal" and args.action == "device":
+                measure_device_calibration(vna, args.start, args.stop, args.points, args.through, args.save)
+                print("The device's own calibration is made and switched on"
+                      + (f"; kept in slot {args.save}" if args.save is not None else "; not kept in a slot, so it is lost at power-off"))
             elif args.cmd == "cal":
                 c = measure_calibration(vna, args.name, args.start, args.stop, args.points, args.through)
                 print(f"Saved {save_calibration(c)}")

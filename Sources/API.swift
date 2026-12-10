@@ -163,11 +163,13 @@ final class APIServer {
         ("POST", "/sweeps/show", "show a kept sweep on the charts, or hide it: name, on"),
         ("POST", "/sweeps/delete", "delete a kept sweep: name"),
         ("GET", "/calibration", "the sets, the one in use, and the calibration being made"),
-        ("POST", "/calibration/start", "start making one: name, start_hz, stop_hz, points, through, replace"),
+        ("POST", "/calibration/start", "start making one: name, start_hz, stop_hz, points, through, replace; or on_device, save_slot"),
         ("POST", "/calibration/measure", "measure the standard that is on the port now: standard"),
         ("POST", "/calibration/save", "keep the finished calibration, and use it"),
         ("POST", "/calibration/cancel", "abandon the calibration being made"),
         ("POST", "/calibration/delete", "delete a set: name"),
+        ("POST", "/device/recall", "load one of the analyser's save slots and use its calibration: slot 0 to 6"),
+        ("POST", "/device/save", "keep the analyser's own calibration in a save slot: slot 0 to 6"),
         ("GET", "/screenshot", "the analyser's own screen: PNG, base64"),
     ]
 
@@ -248,7 +250,7 @@ final class APIServer {
                 m.setMarkers([best])
             } else if let limit = number("swr_edges") {
                 guard let sweep = m.sweep else { return refused("No sweep yet") }
-                guard let band = Analysis.matchBand(sweep, below: limit) else { return refused("The SWR doesn't go below \(limit) in this sweep") }
+                guard let band = Analysis.matchBand(sweep, below: limit) else { return refused("The SWR doesn't go below \(Fmt.field(limit, maxDecimals: 2)) in this sweep") }
                 m.setMarkers([band.lower, band.upper].compactMap { $0 })
             } else {
                 return bad("Give freqs_hz: [...], or lowest_swr: true, or swr_edges: 2")
@@ -331,10 +333,14 @@ final class APIServer {
             reply(200, d)
 
         case ("POST", "/calibration/start"):
-            guard let name = json["name"] as? String else { return bad("Give name, and optionally start_hz, stop_hz, points, through, replace") }
+            let onDevice = json["on_device"] as? Bool ?? false
+            guard let name = (json["name"] as? String) ?? (onDevice ? "" : nil) else {
+                return bad("Give name, and optionally start_hz, stop_hz, points, through, replace; or on_device: true and save_slot")
+            }
+            let slot = number("save_slot").map { Int($0) }
             let problem = wizard.begin(name: name, start: number("start_hz") ?? SweepPlan.minHz, stop: number("stop_hz") ?? SweepPlan.maxHz,
-                                       points: number("points").map { Int($0) } ?? 1001, through: json["through"] as? Bool ?? false,
-                                       replacing: json["replace"] as? Bool ?? false)
+                                       points: number("points").map { Int($0) } ?? (onDevice ? 101 : 1001), through: json["through"] as? Bool ?? false,
+                                       replacing: json["replace"] as? Bool ?? false, onDevice: onDevice, slot: slot)
             if let problem { return refused(problem) }
             reply(200, wizard.stateDict())
 
@@ -356,6 +362,14 @@ final class APIServer {
         case ("POST", "/calibration/save"):
             guard wizard.showing, wizard.stage == .standards else { return refused("No calibration is being made") }
             guard wizard.run.complete else { return refused("Not every standard is measured: next is \(wizard.run.next?.rawValue ?? "?")") }
+            if wizard.run.onDevice {
+                let slot = wizard.saveSlot
+                wizard.save { problem in
+                    if let problem { return refused(problem) }
+                    reply(200, ["saved": "the analyser's own", "slot": slot.map { $0 as Any } ?? NSNull(), "calibration": m.calibrationDict()])
+                }
+                return
+            }
             let name = wizard.run.name
             wizard.save()
             if wizard.showing { return refused(wizard.problem ?? "The calibration couldn't be saved") }
@@ -371,6 +385,13 @@ final class APIServer {
             }
             m.deleteCalibration(name)
             reply(200, m.calibrationDict())
+
+        case ("POST", "/device/recall"), ("POST", "/device/save"):
+            guard let slot = number("slot").map({ Int($0) }), DeviceCal.slots.contains(slot) else { return bad("Give slot: 0 to 6") }
+            let done: (Bool, String) -> Void = { ok, text in
+                ok ? reply(200, ["done": text, "calibration": m.calibrationDict(), "sweep": m.statusDict()["sweep"] ?? NSNull()]) : refused(text)
+            }
+            if req.path == "/device/recall" { m.recallSlot(slot, completion: done) } else { m.saveSlot(slot, completion: done) }
 
         case ("GET", "/screenshot"):
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { reply(504, ["error": "The screen wasn't read in 60 s"]) }

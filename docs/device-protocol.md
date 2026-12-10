@@ -47,6 +47,20 @@ Measured on 2026-12-10 on one SYSJOINT NanoVNA-F V2 with stock firmware 0.6.0 (b
 
 About 15 ms per point up to 201 points, slightly slower below 200 MHz. 301 points costs about 25 ms per point, so two 151-point or three 101-point scans are faster than one 301-point scan.
 
+Measured again on 2026-12-11, per point, device-corrected scans:
+
+| Range | 51 | 101 | 151 | 201 |
+|---|---|---|---|---|
+| 858 – 878 MHz | 19.5 ms | 15.4 | 15.3 | 15.1 |
+| 2240 – 2260 MHz | 17.3 | 13.6 | **23.3** | 13.3 |
+| 118 – 138 MHz | 22.3 | 18.6 | 18.5 | 18.5 |
+| 400 – 500 MHz | 29.7 | 15.8 | **25.2** | **25.0** |
+| 1 – 2 GHz | 17.5 | 13.6 | 13.4 | 13.4 |
+| 50 kHz – 3 GHz | 27.8 | 14.3 | 14.1 | 14.0 |
+| 700 MHz – 1 GHz | 28.8 | 15.4 | 15.2 | 15.4 |
+
+Over 700 MHz – 1 GHz: 202, 205, 220 and 240 points run at 15 ms a point, 210, 230, 250, 275, 290 and 301 at 25 ms. So the slow case is not the point count itself but some combination of range and step that was not worked out; 51-point scans carry about 0.3 s of fixed overhead.
+
 A raw sweep of 1001 points over 50 kHz – 3 GHz, stitched from five scans by `vna.py`, took 19.4 s (19 ms per point including the `sweep` and `cal off` before each scan). The frequency steps were uniform and the readings showed no step at the joins.
 
 ## Data arrays
@@ -77,7 +91,23 @@ Arrays 2 to 4 hold the raw readings of the standards, not derived error terms. C
 - `cal off` switches the correction off without discarding it. `scan` then returns raw values over the whole band, including 2 – 3 GHz. `cal on` switches it back on and the corrected readings return unchanged.
 - **Any change of sweep range or point count switches the correction back on.** To get raw data for a new range: `sweep {start} {stop} {points}`, then `cal off`, then `scan` with the same start, stop and points. Repeating a `scan` with identical arguments stays raw.
 - Raw readings with port 1 open: S11 magnitude about 1 at 700 MHz – 1 GHz, rising to about 1.7 near 3 GHz. Raw S21 with nothing connected is about 0.00005 at 700 MHz – 1 GHz and up to about 0.005 near 3 GHz.
-- Not yet tested: `cal reset`, the `cal` measurement steps, `cal done`, `save`, `recall`.
+- The command list (`help`): `cal [load|open|short|thru|done|reset|on|off]`, `save {id}`, `recall {id}`. There is no isolation step.
+
+### Making the device's own calibration (measured 2026-12-11)
+
+- `cal reset` empties the list: `cal` then prints nothing, and `scan` returns raw readings.
+- `cal open`, `cal short`, `cal load` and `cal thru` **measure nothing**. Each returns at once and copies the readings of the last sweep into its array: after a `scan` with the standard on the port, `data 2` (open), `data 3` (short), `data 4` (load) equal that scan's S11 exactly, and `data 5` (through) its S21. `cal` then lists what has been taken, e.g. `open short cal'ed`. So over the shell the order is: put the standard on, `scan` the calibration's range, then the step.
+- `data 6` (isolation) held S21 of the open port without a step of its own; which step fills it was not settled.
+- `cal done` returns after 0.09 s and keeps the list. It sends the standards to the companion chip, which returns the error terms (firmware study). With three identical "standards" (the same open on the port for all three, as in this test) every corrected scan afterwards was exactly zero. Whether that is the firmware's answer to an unsolvable set or something else was not settled; it needs a real open, short and load.
+- The calibration holds for the device's sweep range and point count at the time, at most 301 points.
+
+### Save slots (measured 2026-12-11)
+
+- Seven slots, `0` to `6`. `save {id}` takes 0.53 s. `recall {id}` loads the calibration and its sweep range and point count, in about 0.1 s.
+- On this unit slot 0 held 100 – 200 MHz and slot 1 700 MHz – 1 GHz, both open/short/load, 101 points; slots 2 to 6 were empty. Slot 6 now holds a copy of slot 1, written to test `save`.
+- **Recalling an empty slot does nothing** and prints nothing: the live calibration and sweep stay as they were.
+- `recall 7` and `save 7` print `usage: …` and do nothing. **`recall x` recalls slot 0**: a word that is not a number reads as 0. Software must check the slot number itself.
+- There is no command that reads a slot without recalling it, and none that empties one (only `clearconfig`, which erases all settings).
 
 ## Screenshot
 
@@ -85,4 +115,4 @@ Arrays 2 to 4 hold the raw readings of the standards, not derived error terms. C
 
 ## Not yet exercised
 
-`reset`, `cwfreq`, `saveconfig`, `clearconfig`, `touchcal`, `touchtest`, `pause`, `resume`, `save`, `recall`, `trace`, `marker`, `edelay`, `pwm`, `beep`, `lcd`. `sweep` with arguments sets the range and point count and prints nothing.
+`reset`, `cwfreq`, `saveconfig`, `clearconfig`, `touchcal`, `touchtest`, `pause`, `resume`, `trace`, `marker`, `edelay`, `pwm`, `beep`, `lcd`. `sweep` with arguments sets the range and point count and prints nothing.

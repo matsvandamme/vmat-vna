@@ -152,6 +152,50 @@ class Driver(unittest.TestCase):
         self.assertEqual(data[16:24], (800).to_bytes(4, "big") + (480).to_bytes(4, "big"))
 
 
+    def test_device_calibration_steps(self):
+        v = self.open()
+        self.device.connect(s11=1 + 0j)
+        sweep = v.device_calibration_step("open", 400e6, 500e6, 51, first=True)
+        self.assertEqual(len(sweep), 51)
+        self.assertIn("cal reset", self.device.log)
+        self.assertEqual(self.device.log[-1], "cal open", "the step comes after the scan it copies")
+        copied = [a for a, _ in self.device.arrays["open"]]
+        self.assertLess(max(abs(a - b) for a, b in zip(copied, sweep.s11)), 1e-6, "the scan is what was copied")
+        for standard, g in (("short", -1 + 0j), ("load", 0j), ("through", 0j)):
+            self.device.connect(s11=g)
+            v.device_calibration_step(standard, 400e6, 500e6, 51)
+        self.assertEqual(self.device.taken, ["load", "open", "short", "thru"])
+        self.assertEqual(self.device.log.count("cal reset"), 1, "only the first step empties the old calibration")
+        with self.assertRaises(ValueError):
+            v.device_calibration_step("isolation", 400e6, 500e6, 51)
+        with self.assertRaises(ValueError):
+            v.device_calibration_step("open", 400e6, 500e6, 401)
+        v.finish_device_calibration(400e6, 500e6, 51, slot=5)
+        self.assertEqual(self.device.cal_range, (400_000_000, 500_000_000))
+        self.assertTrue(self.device.correction)
+        self.assertIn(5, self.device.slots)
+        v.close()
+        self.assertEqual(self.device.sweep, (400_000_000, 500_000_000, 51), "left on the calibrated range")
+
+    def test_slots(self):
+        v = self.open()
+        (start, stop, points), changed = v.recall(0)
+        self.assertTrue(changed)
+        self.assertEqual((start, stop, points), (100_000_000, 200_000_000, 101))
+        _, changed = v.recall(4)
+        self.assertFalse(changed, "an empty slot changes nothing")
+        v.save(4)
+        self.assertEqual(self.device.log[-1], "save 4")
+        for bad in (-1, 7, "1"):
+            with self.assertRaises(ValueError):
+                v.recall(bad)
+            with self.assertRaises(ValueError):
+                v.save(bad)
+        self.assertFalse(any(c.startswith(("recall 7", "save 7", "recall -1")) for c in self.device.log))
+        v.close()
+        self.assertEqual(self.device.sweep, (100_000_000, 200_000_000, 101), "left where the recalled slot put it")
+
+
 class Helpers(unittest.TestCase):
     def test_parse_hz(self):
         self.assertEqual(vna.parse_hz("868M"), 868_000_000)

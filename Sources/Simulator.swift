@@ -107,7 +107,34 @@ final class SimulatedVNA: VNADevice {
 
     func batteryVolts() throws -> Double { 3.9 }
 
-    func deviceCalibration() throws -> [String] { ["load", "open", "short", "thru"] }
+    // The simulated analyser's own calibration is perfect; these only keep track of it.
+    private var calTaken = ["load", "open", "short", "thru"]
+    private var calRange = SweepPlan.Segment(start: 50_000, stop: 3_000_000_000, points: 101)
+    private var slots: [Int: (taken: [String], range: SweepPlan.Segment)] = [0: (["load", "open", "short", "thru"], .init(start: 50_000, stop: 3_000_000_000, points: 101))]
+
+    func deviceCalibration() throws -> [String] { calTaken }
+
+    func resetCalibration() throws { calTaken = [] }
+
+    func takeStandard(_ standard: CalStandard) throws {
+        guard let step = DeviceCal.step(standard) else { throw VNAError.refused("The analyser has no \(standard.rawValue) step") }
+        if !calTaken.contains(step) { calTaken = (calTaken + [step]).sorted() }
+    }
+
+    func finishCalibration(_ range: SweepPlan.Segment) throws { calRange = range }
+
+    func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool) {
+        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        guard let held = slots[slot] else { return (calRange, false) }
+        let changed = held.taken != calTaken || held.range != calRange
+        (calTaken, calRange) = held
+        return (calRange, changed)
+    }
+
+    func save(slot: Int) throws {
+        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        slots[slot] = (calTaken, calRange)
+    }
 
     func scan(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
         var sweep = Sweep(freqs: [], s11: [], s21: [], raw: raw)

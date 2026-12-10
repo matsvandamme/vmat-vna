@@ -19,6 +19,7 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 - **Charts** in the middle: a Smith chart beside three stacked charts. Each stacked chart shows return loss, SWR, S21 gain, S11 phase, resistance or reactance; click its title to choose. Under the Smith chart is a summary of the sweep: the lowest SWR, how wide the stretch below SWR 2 and 1.5 is, and for a transmission the peak and its 3 dB width.
 - **Markers**: click or drag on any chart to place the active marker; the large read-outs follow it. Up to eight, listed in the tool panel on the right with their readings. ⌘L puts one on the lowest SWR, ⌘B puts two on the edges of the stretch below SWR 2.
 - **Calibration**: the analyser's own, or a set kept on this Mac. **Analyser › New Calibration…** (⇧⌘K) walks through an open, a short and a load on port 1, and optionally a through cable to port 2 for S21. Each standard is swept twice; the app says how well the two agree, and asks when a reading doesn't look like the standard it should be. Sets are named, kept on disk and shared with the command-line tool. A sweep outside the analyser's own calibration comes back as zeros, and the app says so.
+  The same sheet can make **the analyser's own calibration** instead ("In the analyser"): it then corrects inside the analyser, on its own screen too, over one range of up to 301 points, and can be kept in one of the analyser's seven save slots. The Calibrate tool recalls and saves slots.
 - **Tune** (⌘T): for trimming an antenna. Give the band it has to work over; the app sweeps quickly and narrowly around it, again and again, and reads out the highest SWR in the band, where the dip is, how far that is from the band's centre and which way it has moved since you started. Stopping brings back the sweep there was before.
 - **Compare**: File › Keep Sweep to Compare (⌘S) keeps the sweep on the charts under a name. Kept sweeps are drawn behind the live one, up to four at once, each in its own colour and line pattern, and the read-out at the pointer gives their values too. They are Touchstone files in `~/Library/Application Support/VMAT VNA/sweeps`; File › Open Touchstone… (⌘O) adds files from elsewhere.
 - **Limits**: rules such as "SWR below 2 from 863 to 870 MHz" or "S21 above −3 dB from 430 to 438 MHz". Each is drawn on its chart, hatched on the side the trace has to keep out of, and every sweep passes or fails; the verdict is under the large read-outs. A limit passes only when the sweep covers its whole band.
@@ -68,6 +69,8 @@ python3 vna.py cal measure bench --start 50k --stop 3G --points 401    # open, s
 python3 vna.py sweep --start 800M --stop 900M --cal bench -o antenna.s1p
 python3 vna.py watch --freq 868M --cal bench                           # live readings until Ctrl-C
 python3 vna.py capture screen.png                                      # screenshot of the device
+python3 vna.py cal device --start 860M --stop 876M --points 101 --save 2  # the device's own calibration, kept in slot 2
+python3 vna.py recall 2                                                # load save slot 2 (0 to 6)
 ```
 
 - **More than 301 points.** The device takes at most 301 points per scan; longer sweeps are stitched from several scans.
@@ -110,7 +113,8 @@ With the app open the server works through it, so you see every sweep it runs; w
 | `export_touchstone` | Write the last sweep as `.s1p`, `.s2p` or `.csv` |
 | `screenshot` | A picture of the analyser's own screen |
 | `list_calibrations`, `use_calibration`, `delete_calibration` | The calibration sets on this Mac |
-| `start_calibration`, `measure_standard`, `save_calibration`, `cancel_calibration` | Make a calibration, one standard at a time |
+| `start_calibration`, `measure_standard`, `save_calibration`, `cancel_calibration` | Make a calibration, one standard at a time: kept on this Mac, or with `on_device` the analyser's own |
+| `recall_device_slot`, `save_device_slot` | The analyser's seven save slots |
 | `list_kept_sweeps`, `keep_sweep`, `get_kept_sweep`, `delete_kept_sweep` | Sweeps kept to compare against |
 | `set_sweep`, `set_markers`, `show_kept_sweep`, `get_limits`, `set_limits`, `tune` | The app's sweep, markers, reference traces, limits and tuning. These need the app running |
 
@@ -138,9 +142,10 @@ curl -X POST -H 'Content-Type: application/json' -d '{"start_hz": 800e6, "stop_h
 | `GET /sweeps`, `GET /sweeps/data?name=` | The kept sweeps; one's points |
 | `POST /sweeps/keep`, `/sweeps/show`, `/sweeps/delete` | `name` (and `on` for show) |
 | `GET /calibration` | The sets, the one in use, the calibration being made |
-| `POST /calibration/start` | `name`, and optionally `start_hz`, `stop_hz`, `points`, `through`, `replace` |
+| `POST /calibration/start` | `name`, and optionally `start_hz`, `stop_hz`, `points`, `through`, `replace`; or `on_device: true` and `save_slot` for the analyser's own |
 | `POST /calibration/measure` | `standard`: measures what is on the port now |
 | `POST /calibration/save`, `/calibration/cancel`, `/calibration/delete` | `name` for delete |
+| `POST /device/recall`, `/device/save` | `slot`: 0 to 6 |
 | `GET /screenshot` | The analyser's own screen: `png_base64` |
 
 A refusal comes back as `{"error": "…"}` with status 409 (400 for a malformed request). SWR and other readings that have no finite value are `null`.

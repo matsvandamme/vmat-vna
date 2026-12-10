@@ -126,11 +126,14 @@ struct CalibrationTool: View {
                 HStack {
                     Text("Kept on this Mac").font(.headline)
                     Spacer()
-                    Button("New…") { Shared.wizard.open() }
-                        .glassButton(look.glass)
-                        .controlSize(.small)
-                        .disabled(!m.connected)
-                        .help("Make a calibration: measure an open, a short and a load on port 1 (⇧⌘K)")
+                    Button("New…") {
+                        Shared.wizard.onDevice = false
+                        Shared.wizard.open()
+                    }
+                    .glassButton(look.glass)
+                    .controlSize(.small)
+                    .disabled(!m.connected)
+                    .help("Make a calibration: measure an open, a short and a load on port 1 (⇧⌘K)")
                 }
                 if m.calSets.isEmpty {
                     Text("None yet. A calibration made here corrects on this Mac, over any range and number of points, and leaves the analyser's own calibration alone.")
@@ -151,8 +154,55 @@ struct CalibrationTool: View {
                         .help("Look again for calibration sets in the folder, for example ones made with vna.py")
                 }
                 .controlSize(.small)
+
+                Divider()
+
+                HStack {
+                    Text("In the analyser").font(.headline)
+                    Spacer()
+                    Button("New…") {
+                        Shared.wizard.onDevice = true
+                        Shared.wizard.open()
+                    }
+                    .glassButton(look.glass)
+                    .controlSize(.small)
+                    .disabled(!m.connected)
+                    .help("Make the analyser's own calibration: it then corrects inside the analyser, on its screen too, over one range of up to 301 points")
+                }
+                Text(m.deviceCal.isEmpty ? "The analyser has no calibration of its own loaded."
+                                         : "Loaded: \(m.deviceCal.joined(separator: ", ")). Slots keep it when the analyser is switched off; slot 0 is the one it starts with.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Menu("Recall Slot") {
+                        ForEach(Array(DeviceCal.slots), id: \.self) { slot in
+                            Button("Slot \(slot)") { m.recallSlot(slot) }
+                        }
+                    }
+                    .fixedSize()
+                    .help("Load one of the analyser's save slots: its calibration and the range it holds for. The app then uses it.")
+                    Menu("Save to Slot") {
+                        ForEach(Array(DeviceCal.slots), id: \.self) { slot in
+                            Button("Slot \(slot)…") { ui.slotToSave = slot }
+                        }
+                    }
+                    .fixedSize()
+                    .help("Keep the analyser's own calibration in one of its save slots")
+                }
+                .controlSize(.small)
+                .disabled(!m.connected || m.calibrating || m.tuning)
             }
             .padding(12)
+        }
+        .confirmationDialog("Save the analyser's calibration in slot \(ui.slotToSave ?? 0)?",
+                            isPresented: Binding(get: { ui.slotToSave != nil }, set: { if !$0 { ui.slotToSave = nil } })) {
+            Button("Save in Slot \(ui.slotToSave ?? 0)", role: .destructive) {
+                if let slot = ui.slotToSave { m.saveSlot(slot) }
+                ui.slotToSave = nil
+            }
+        } message: {
+            Text("Whatever the slot holds now is replaced. The analyser can't show what a slot holds without loading it.")
         }
         .confirmationDialog("Delete the calibration “\(ui.calToDelete ?? "")”?",
                             isPresented: Binding(get: { ui.calToDelete != nil }, set: { if !$0 { ui.calToDelete = nil } })) {
