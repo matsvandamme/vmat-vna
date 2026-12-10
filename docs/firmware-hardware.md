@@ -1,0 +1,353 @@
+# Hardware reference for a new firmware (F1b)
+
+2026-12-10. Second pass of static analysis, after [firmware-study.md](firmware-study.md). Nothing was flashed and nothing was sent to the device. Sources: SYSJOINT's 0.6.0 app image (the build on the unit), the bootloader inside the 0.2.0 full-flash image ("Bootloader V2.0"), the chips' public datasheets, and the open ancestors for names.
+
+Status words: **Established** (read in the code, address given), **Inferred** (follows from the code or a datasheet but not traced end to end), **Not determined**. Addresses are in the 0.6.0 app unless they start with `0x0800`, which is the bootloader.
+
+## What is solid, what is open
+
+Solid enough to code against:
+
+- Clocks, and the sample timing of the receiver: 300 kS/s ADC, 12 kHz IF, Hann-windowed correlation over two IF cycles.
+- The four receiver states, their pin patterns, and the arithmetic that turns them into S11 and S21.
+- Both synthesizer paths: every ADF4350 register value and the frequency arithmetic; the Si5351 driver, which is the published one with a 24 MHz reference.
+- The display: bus, timing, ID read and the complete init sequence for the unit's panel.
+- Touch, buttons, backlight, beeper, battery sense.
+- Storage: a FAT volume on the raw SPI flash from offset 0 with 512-byte sectors; where the stock settings, touch calibration and calibration slots live.
+- USB descriptors, and how the bootloader hands over to the app.
+
+Open, in order of how much they matter:
+
+1. What the third port-1 receiver state physically is (the arithmetic is known; see section 1).
+2. What the four positions of the gain select (PC1, PC2) are in dB.
+3. Which of PB8/PB9 is the I2C clock, and the Si5351's start-up register table.
+4. Why 301 points is slower per point in the stock firmware.
+5. Whether the receiver needs the low-frequency fudge factors the stock firmware applies below 7.5 MHz.
+
+Three corrections to the first study:
+
+- The ADC runs at 300 kS/s, not faster: PCLK2 is 36 MHz and the ADC clock is 6 MHz.
+- The revision label on the boot screen is not a hardware detection (section 3).
+- Touch calibration is stored in the settings page (section 6), and update mode does expose the raw SPI flash (section 6).
+
+## 0. Clocks and start-up
+
+| Item | Value | Status |
+|---|---|---|
+| Crystal, PLL | 12 MHz HSE, PLL × 6, SYSCLK 72 MHz | Established (`0x0801B200`) |
+| AHB / APB1 / APB2 | 72 / 36 / 36 MHz; timers on both APB buses run at 72 MHz | Established |
+| ADC clock | PCLK2 / 6 = 6 MHz | Established |
+| USB clock | PLL / 1.5 = 48 MHz | Established |
+| RTOS tick | 1 kHz (SysTick reload = core clock / 1000) | Established (`0x0802F390`) |
+| Delay wrapper | The app's delay call `0x0802A2E8(n)` waits `max(1, n / 4)` ticks, so "2" means one tick and "400" means 100 ms | Established |
+| Watchdog | None, in the bootloader or the app | Established (no IWDG access in either) |
+
+Hand-over from Bootloader V2.0 (`0x0800E074`, end): it checks `(word at 0x08010000 & 0x2FFE0000) == 0x20000000`, **masks interrupts**, loads the stack pointer from `0x08010000` and jumps to the address at `0x08010004`. **Established.** A new firmware therefore starts with interrupts masked, the vector table register still pointing at the bootloader, the PLL already running and the bootloader's peripherals (LCD bus, SPI1, timers) still configured. It must set the vector table to `0x08010000`, bring peripherals to a known state and unmask interrupts itself; the stock app sets the vector table at `0x0801B2E8`.
+
+## 1. One measurement point
+
+### Receiver states
+
+One IF signal reaches ADC1 on PA6. Four switch states are measured one after another (`0x0802C994`, `0x0801A0B4`). The state number is the firmware's own.
+
+| State, in order of measurement | PC3 | PC4 | PB0 | PA5 | Accumulator | Role |
+|---|---|---|---|---|---|---|
+| 3 | 1 | 0 | 0 | 1 | A3 | Port 1, subtracted from A1 (see below) |
+| 2 | 0 | 1 | 0 | 1 | A2 | Reference: every result is divided by it |
+| 1 | 0 | 0 | 0 | 1 | A1 | Port 1 reflection |
+| 4 | 0 | 0 | 1 | 0 | A4 | Port 2 (through); only when S21 is wanted |
+
+**Established:** the patterns, the order, and the combination (`0x0801F99C`):
+
+- `S11 raw = A1 / A2 − A3 / A2`
+- `S21 raw = A4 / A2`, then scaled by the gain step in use (below) and by a fixed factor (0.5 below 1.9 GHz, a slope above; `0x0801E59C`).
+
+**Inferred:** PC3 and PC4 are the two control bits of one SP4T switch (the teardown shows several "8641" SP4T parts) that selects the coupler's outputs, and PB0/PA5 choose between the port-1 side and port 2. **Not determined:** whether state 3 is the second tap of a bridge, so that the difference is the reflected wave, or a leakage reading with the input parked. Either way the arithmetic above is what the stock firmware feeds into calibration, and a new firmware can use the same three ratios.
+
+Below 5 MHz and below 7.5 MHz the stock firmware also applies real-valued polynomial factors to `A1/A2` and `A3/A2` before subtracting (`0x0801F99C`). **Not determined** whether a new firmware needs them: they are fixed functions of frequency, so an open/short/load calibration made afterwards should absorb them, but that is to be verified on hardware.
+
+### Sampling and detection
+
+| Item | Value | Status |
+|---|---|---|
+| ADC | ADC1, channel 6 (PA6), continuous, software start, 7.5-cycle sample time: 20 ADC clocks per conversion = **300 kS/s** | Established (`0x0801A280`) |
+| Buffer | DMA1 channel 1, circular, 300 samples (1 ms). Stopped and restarted before every repetition of a point (`0x08020C24`) | Established |
+| IF | 12 kHz: the LO is programmed 12 kHz above the stimulus. 25 samples per IF cycle | Established |
+| Detector clock | TIM6, prescaler 1, period 2999: 12 kHz, one interrupt per IF cycle (`0x0801A784`) | Established |
+| Per interrupt | Reads the DMA counter, copies the newest 50 samples (two IF cycles; successive blocks overlap by half) and correlates them with a 50-entry table of int16 pairs at `0x08030970` (`0x0801B2F8`, `0x0802B6C0`) | Established |
+| Table | A **Hann-windowed** sine and cosine with two cycles in 50 samples, peak about 32 000. Its DC term is zero, so the ADC offset drops out | Established (computed from the table) |
+| Arithmetic | Each product is shifted right 4 bits, summed as int32 per block, converted to float and added to the state's accumulator | Established |
+| Per state | A counter starts at −4: four interrupts are skipped (0.33 ms settling), then 14 blocks are summed (1.17 ms). **1.5 ms per state** | Established |
+| Waiting | The task spins on a flag set by the interrupt | Established |
+| Averaging | The whole four-state measurement is repeated for the averaging count and the ratios are averaged | Established |
+
+A second mode (6 kHz IF, 100-sample blocks, TIM7 at 2 kHz, 100-entry plain sine table at `0x080307E0`) is selected only below 17 kHz, so it never runs in the 50 kHz to 3 GHz range. **Established** (`0x08020C24`, `0x08020CC4`).
+
+### Gain select (PC1, PC2)
+
+| Index | PC1 | PC2 | Set as the starting value when |
+|---|---|---|---|
+| 0 | 0 | 0 | below 135 MHz |
+| 1 | 0 | 1 | 135 MHz to 2.5 GHz |
+| 2 | 1 | 0 | above 2.5 GHz |
+| 3 | 1 | 1 | only reached by the automatic step |
+
+- **Established** (`0x08011DE8`, `0x08011D10`): the table, and that states 1 to 3 always run at the band's starting index.
+- **Established** (`0x0801B2F8`): during state 4 only, if any sample equals 4095 or is below 101 the index is stepped down and the state restarts; if the finished state's magnitude is below a threshold (about 1.3 × 10⁸ in accumulator units) the index is stepped up, to at most 3, and the state restarts.
+- **Established** (`0x0802A778`): at start-up the firmware tunes both synthesizers to 2.6 GHz, measures the reference state at each of the four indices and stores the four relative gains; S21 is multiplied by `gain[index used] / gain[band's index]` (`0x08024AB8`).
+- **Inferred:** this is the baseband amplifier's gain (the teardown names a GS8722 op-amp after the mixer). **Not determined:** the gain of each step in dB, and whether index order is monotonic.
+
+### Sequence and time for one point
+
+1. Program the source (section 2), then wait one tick (0 to 1 ms).
+2. For each repetition: restart the ADC transfer, set the band lines and the starting gain, measure states 3, 2, 1 (4.5 ms).
+3. If S21 is wanted: switch to port 2, wait one tick, measure state 4 (1.5 ms, more if the gain steps).
+4. Combine, apply the device calibration (`0x0801E72C`) and electrical delay (`0x0801E62C`), draw, poll touch and buttons.
+
+The fixed waits come to 6 to 8 ms of the roughly 15 ms measured per point; the rest is spread over synthesizer bit-banging through a pin-write call per edge, software floating point (the MCU has no FPU), drawing and input polling. **Inferred**; not measured.
+
+**Why 301 points is slower: Not determined.** The sweep loop has no branch on the point count. A new firmware is not bound by it.
+
+## 2. Synthesizers
+
+### Which source when
+
+| Frequency | Stimulus | LO | PA7 | PB1 |
+|---|---|---|---|---|
+| below 135 MHz | Si5351 CLK1 at *f* | Si5351 CLK0 at *f* + 12 kHz | 1 | 0 |
+| 135 MHz and above | ADF4350 no. 1 at *f* | ADF4350 no. 2 at *f* + 12 kHz | 0 | 1 |
+
+- **Established:** the changeover is at exactly 135 000 000 Hz (`0x0802B850`, `0x08011D10`), the PA7/PB1 patterns, and that the chips not in use are switched off (below).
+- **Established:** no. 1 is the stimulus: the signal-generator routine (`0x08011700`) sets output power and enable on no. 1 only. That no. 2 is the LO follows from it being programmed 12 kHz higher.
+- No harmonics are used anywhere in 50 kHz to 3 GHz. **Established:** every range uses a fundamental output.
+
+### ADF4350 (two chips, bit-banged)
+
+Bus: 32 bits, MSB first, data on PE3 (shared), clock rising edge, then a high pulse on the latch. No. 1: clock PE4, latch PE2 (`0x0801D0A8`). No. 2: clock PE5, latch PE6 (`0x0801D110`). **Established.**
+
+Initialisation (`0x08011598`), the whole list written twice to each chip:
+
+| Register | No. 1 | No. 2 | Meaning |
+|---|---|---|---|
+| R5 | `0x00400005` | same | Digital lock detect on the LD pin |
+| R4 | `0x00A5503C` | `0x00A55024` | Fundamental feedback, band-select clock divider 85, RF output on; output power code 3 (+5 dBm) on no. 1 and 0 (−4 dBm) on no. 2 |
+| R3 | `0x00000033` | same | Clock divider 6, clock-divider mode off |
+| R2 | `0x04005E42` | same | R counter 1, no doubler, no divide-by-2, charge pump code 15, positive phase detector, fractional-N lock detect |
+| R1 | `0x08003E81` | same | 8/9 prescaler, **MOD = 2000** |
+| R0 | `0x00008000` | same | Placeholder |
+
+Frequency (`0x0801CEDC`), **Established**:
+
+- The target is taken in whole kHz (`f / 1000`); no. 2 gets `f_kHz + 12`. Nothing is written if the value is unchanged.
+- Output divider by target: above 2 200 000 kHz ÷1, above 1 100 000 ÷2, above 550 000 ÷4, above 275 000 ÷8, above 134 000 ÷16, above 68 750 ÷32, else ÷64. Divider-select codes 0 to 6.
+- `x = (f_kHz × divider) / 12` (integer division), `INT = x / 2000`, `FRAC = x mod 2000`.
+- With R = 1 and MOD = 2000 this means a **24 MHz phase-detector frequency** and a 12 kHz step at the VCO, so the output step is 12 kHz above 2.2 GHz, 6 kHz down to 1.1 GHz, 3 kHz down to 550 MHz, and so on. The two chips always differ by exactly `divider` steps, which is exactly 12 kHz at the output.
+- Per change, two writes per chip: **R4** = `0x00A55034` (output power code 2, +2 dBm) below 1 200 000 kHz or `0x00A5503C` (+5 dBm) from there up, with bits 22:20 replaced by the divider code; then **R0** = `(INT << 15) | (FRAC << 3)`.
+- There is no explicit lock wait: the next thing is the one-tick wait of step 1 above, and each state skips its first 0.33 ms.
+- Below 135 MHz both chips get R0 = `0x00000000` and R4 = `0x00000004` (output off) once (`0x0801E314`).
+
+**Inferred:** the 24 MHz reference is the same 24 MHz source that clocks the Si5351 (next section). **Not determined:** whether it is a crystal or a TCXO. The band-select clock (24 MHz / 85 = 282 kHz) is above the ADF4350 datasheet's 125 kHz limit; the stock firmware runs that way regardless.
+
+Signal-generator mode (`0x08011700`): R4 of no. 1 = `0x00855004 | (power level 0..3) << 3 | divider code << 20`, plus `0x20` when the output is enabled.
+
+### Si5351 (MS5351M), bit-banged I2C
+
+- I2C on PB8/PB9, open-drain, write address `0xC0`. **Not determined:** which pin is the clock.
+- The driver is the published one from `ttrftech/NanoVNA` (`si5351.c`), register for register, with a **24 MHz** reference (`0x0802C07C`, constant 24 000 000). **Established.**
+- `0x0802C138(f, 12000, drive)`: CLK0 = *f* + 12 kHz, CLK1 = *f*, drive strength code 0 (2 mA).
+  - Up to 100 MHz: PLL fixed at 768 MHz (32 × 24 MHz), fractional output dividers. Output R divider ÷64 up to 500 kHz and ÷8 up to 4 MHz.
+  - 100 to 150 MHz: PLL = 6 × output, integer divider 6. (Above 150 MHz, divider 4; never reached, since the changeover is at 135 MHz.)
+  - In the upper two bands CLK2 is set to 8 MHz, as in the open driver, where it clocked an audio codec. **Not determined** whether anything uses it on this board.
+  - When the band changes: PLL reset (register 177 = `0xAC`), outputs re-enabled, one-tick wait.
+- Switching on (`0x0802C030`): register 16 = `0x4C`, register 3 = `0x00`. Switching off for the ADF range (`0x0802C00C`): register 3 = `0xFF`, register 16 = `0x80`.
+- **Not determined:** the start-up table written by `0x0802C054`.
+
+## 3. Hardware revisions
+
+- The boot screen prints `Hardware: <label> (<MCU ID>)`. The label comes from a table of seven strings, `Rev.C` to `Rev.I`, indexed by one byte. **Established** (`0x0802E5C4`; table recovered from the image's compressed data section).
+- That byte is set once at start-up by a routine that reads **PC7 three times** and packs the three readings into bits 0 to 2 (`0x08026C4C`). PC7 is a button. With no button held the index is 0 and the label is `Rev.C`. **Established**, and the routine is identical in every published version from 0.1.0 to 0.6.0.
+- The index is used nowhere else. **Established:** the 0.6.0 app has no code path that depends on it.
+- So the published firmware does not distinguish hardware revisions, and the label says nothing about the board. What it does adapt to: the LCD panel ID (section 5), and it prints an MCU ID read from the core's ID registers (`0x08011F0C`), which suggests more than one MCU make is in the field. **Inferred.**
+- What would tell more about a given unit, without flashing: the `Hardware:` line and MCU ID on the boot screen (also visible in a screenshot taken right after power-on, if the shell is up in time), and `LCD_ID`, which this unit answers with `008000`.
+
+## 4. Companion chip on SPI2
+
+| Item | Value | Status |
+|---|---|---|
+| Bus | SPI2 master, 8-bit, mode 0, software chip select; PB13 clock, PB14 in, PB15 out | Established (`0x0801A618`, `0x08013EB8`) |
+| Chip select | PB12, active low | Established |
+| Reset | PA9: high, low for 10 ms, high, 10 ms (`0x0801A108`) | Established |
+| Ready line | PD12, input. High before a command is sent, low when the answer is ready | Established |
+
+Traffic, all of it:
+
+- **Identity** (`0x08011E64`): reset, wait for ready, send 7 bytes `00 05 00 00 00 00 11`, wait for the ready line to drop, read 33 bytes. Eight of them are printed as the serial number. Used by the `SN` command, the boot screen, and a serial-number screen shown when PC9 is held at power-on (`0x0802BE50`). If the chip does not answer, the boot screen simply leaves the line out.
+- **Calibration** (`0x0801F224`, on `cal done`): for every sweep point, a command packet with code 7 carrying 24 bytes (the open, short and load readings as three complex floats; packet builder `0x0801A1E0`), then a read of 24 bytes (`0x0801A154`) preceded by a two-byte status that must be `90 00`. The answer is stored as that point's error terms.
+
+**Inferred:** it is a small security processor that holds part of the calibration algorithm, the usual way such boards are protected against cloning (the `90 00` status word is the smart-card convention). **Not determined:** its type.
+
+For a new firmware: nothing else in the app depends on it. Keep PB12 high and it stays deselected; the error-term maths is public and is already implemented in this project's `vnacal.py`. The only thing lost is the serial number, unless the identity request above is reproduced.
+
+## 5. Display, touch, backlight
+
+### Bus
+
+| Item | Value | Status |
+|---|---|---|
+| Interface | FSMC bank 1 (NE1), 16-bit data, register select on address line A16: command word at `0x60000000`, data word at `0x60020000` | Established (`0x0801A34C`, `0x0802A028`) |
+| Timing | Address setup 2, address hold 2, data setup 5 HCLK cycles, mode A, write enabled | Established |
+| Pins | PD0, 1, 4, 5, 7, 8, 9, 10, 11, 14, 15 and PE7 to PE15 as FSMC | Established (first study) |
+| Reset | PD13: low 10 ms, high 10 ms | Established |
+| Other | The app also sets bit 10 of the AFIO remap register 2 (releases the FSMC NADV pin) | Established |
+
+### Panel identification
+
+Commands are 16-bit, NT35510 style: high byte = register, low byte = parameter index. The app reads registers `0x0400`, `0x0401`, `0x0402` into three ID bytes and picks one of six init routines (`0x0802A028`). **Established.**
+
+| ID bytes | Routine |
+|---|---|
+| any, `82`, any | `0x08017260` |
+| `A0`, `80`, any | `0x080162BC` |
+| `00`, `80`, `00` | **this unit.** `0x08019110`, unless a file `lcd.txt` containing `1` exists on the SPI flash, then `0x08014EFC` |
+| `00`, `40`, `00` | `0x08015D70` |
+| `B0`, `80`, `00` | `0x0801817C` |
+| anything else | `0x08019110` |
+
+### Init sequence for this unit's panel (`0x08019110`)
+
+Register, then its parameter bytes. **Established** (extracted with `firmware/tools/lcd_init_table.py`).
+
+```
+F0: 55 AA 52 08 01            (manufacturer command set, page 1)
+B0: 0D 0D 0D    B1: 0D 0D 0D    B2: 00 00 00
+B6: 44 44 44    B7: 34 34 34    B8: 34 34 34
+BF: 01          B3: 0F 0F 0F    B9: 34 34 34
+B5: 08 08 08    C2: 03          BA: 34 34 34
+BC: 00 78 00    BD: 00 78 00    BE: 00 64
+D1: 00 33 00 34 00 3A 00 4A 00 5C 00 81 00 A6 00 E5 01 13 01 54 01 82 01 CA 02 00
+    02 01 02 34 02 67 02 84 02 A4 02 B7 02 CF 02 DE 02 F2 02 FE 03 10 03 33 03 6D
+D2 to D6: the same 52 bytes as D1
+F0: 55 AA 52 08 00            (page 0)
+B5: 50          B1: CC 00       B6: 05          B7: 77 77
+B8: 01 03 03 03                 BC: 02 00 00    BD: 01 84 1C 1C 00
+C9: D0 02 50 50 50
+36: 60                        (orientation: landscape, 800 x 480)
+35: 00                        (tearing-effect line on)
+FF: AA 55 25 01               FC: 16 A2 26
+3A: 06, then 3A: 55           (16 bits per pixel, RGB565)
+11                            (sleep out), wait 50 ms
+29                            (display on), wait 50 ms
+```
+
+### Drawing
+
+- Window: registers `2A00`..`2A03` = x start high, low, x end high, low; `2B00`..`2B03` the same for y; then `2C00` and the pixel words. **Established** (`0x08029F8C`, `0x0802B7DC`).
+- Read-back of a pixel exists (`0x0802A018`); the stock UI works on a 400 × 240 logical grid and doubles coordinates.
+- Backlight: PA2, TIM2 channel 3, 500 Hz PWM (first study; medium confidence).
+
+### Touch
+
+- XPT2046-style controller on SPI1 (remapped to PB3 clock, PB4 in, PB5 out), chip select PD6, pen interrupt PB6 (falling edge, pull-up). **Established.**
+- Readings: send `0xD0`, read two bytes, value = `4095 − (word >> 3)`; send `0x90`, read two bytes, value = `word >> 3` (`0x0801B834`, `0x0801B88C`). **Established.**
+- Calibration is four int16 values: the raw reading at the first calibration point (x, y), and the raw units per 16 logical pixels (x, y), computed from two touches 336 and 176 logical pixels apart (`0x0802D0E0`) and applied as `(raw − origin) × 16 / scale` (`0x0802D77C`). Defaults in the image: 440, 656, 158, 259. **Established.**
+- They are stored in the settings page, not separately (section 6).
+
+## 6. Storage
+
+### SPI flash
+
+| Item | Value | Status |
+|---|---|---|
+| Bus | SPI1 (shared with touch), chip select PE1 | Established |
+| Commands seen | `0x90` read ID, `0x03` read, `0x20` erase 4 KB sector; a fourth address byte is sent only if the ID is `0xEF18` | Established (`0x0801CCB4`, `0x0801CC40`, `0x0801CBE0`) |
+| Size | 16 MB: the app's disk driver reports 32 768 sectors of 512 bytes (`0x0801CB2C`); the bootloader's USB drive reports 32 767 blocks of 512 bytes (`0x080085FA`) | Established |
+| Layout | **One FAT volume starting at flash offset 0.** Sector *n* is at byte `n × 512`. Writes go through a 4 KB read-erase-write buffer | Established |
+| Update mode | The bootloader's USB drive maps blocks straight onto the flash (`0x08008638`, `0x08008666`) without mounting anything. A damaged filesystem can therefore be reformatted from a computer | Established |
+
+Files the stock firmware uses: `update.bin` and `update.all` (bootloader), `lcd.txt`, `beep_off.txt`, `dark_mode.txt`, `callsign.txt` (flags and text read at start-up), `/file/SJnnnnnn.s1p` and `.s2p`, `/csv/SJnnnnnn.csv`, and screenshots. **Established** from the strings and their users.
+
+### Internal flash, as the stock firmware uses it
+
+| Range | Content | Status |
+|---|---|---|
+| `0x08048000`, 40 bytes | Settings: magic `0x434F4E86`, a DAC value, colours, the four touch-calibration values at offset `0x14`, flags, checksum at offset `0x20` (`0x08022B38`, `0x08022AFC`) | Established |
+| `0x08048800` onward | Seven calibration slots, 30 KB apart, 26 680 bytes each | Established (first study) |
+
+### What a new firmware must leave alone
+
+- **Never write `0x08000000`–`0x0800FFFF` or the option bytes.** This is the bootloader; there is no way back without opening the case.
+- **Keep the FAT volume on the SPI flash mountable.** The bootloader will not start any app if the mount fails. Reading it is safe. If it is ever damaged, update mode still works and the drive can be reformatted from the computer.
+- **To be able to return to stock with saved calibrations intact:** stay below 229 376 bytes of image and do not write `0x08048000`–`0x0807CFFF`. If that does not matter, the stock firmware simply starts with defaults after `clearconfig`-style erasure.
+
+## 7. USB
+
+App, **Established** (descriptors recovered from the data section):
+
+- Device: USB 2.0 full speed, class 2 (CDC), VID `0x0483`, PID `0x5740`, device release 2.00, max packet 64 on endpoint 0, strings `SYSJOINT` / `NanoVnaPro Virtual ComPort` / `00000000001A`.
+- Configuration: 67 bytes, two interfaces, self-powered, 100 mA.
+  - Interface 0: CDC ACM control, with header, call-management, ACM and union descriptors; interrupt IN endpoint `0x82`, 8 bytes, interval 16.
+  - Interface 1: CDC data; bulk OUT `0x01` and bulk IN `0x81`, 64 bytes.
+- This is ST's stock CDC example layout. The pull-up on D+ is switched by PC10.
+
+Bootloader: mass storage, VID `0x0483`, PID `0x572A`, bulk IN `0x81` and OUT `0x01`, strings `SYSJOINT` / `STM32 Mass Storage`.
+
+A new firmware that wants to stay compatible with existing software (including this project's `vna.py`, which finds the device by vendor string `SYSJOINT`) should keep the IDs and strings.
+
+## 8. Small items
+
+| Item | Detail | Status |
+|---|---|---|
+| Battery | PC0, ADC2 channel 10. `millivolts = sum of 100 readings × 2400 / 145 000`, i.e. about 1.655 mV per count: a divider close to 2:1 | Established (`0x080229F4`) |
+| Beeper | PA10, TIM1 channel 3: prescaler 71, period 999 (1 kHz), compare 499 | Established (`0x0801A664`) |
+| Buttons | PC7, PC8 (middle), PC9: inputs with pull-down, interrupt on rising edge. PC9 held at power-on shows the serial-number screen and stops there | Established |
+| PA8 | Output, high during a sweep, blinks on flash errors | Established; what it drives is not determined |
+| PD3 | Input, no pull. No use found | Not determined |
+| PB11 | Output in the bootloader only | Not determined |
+| Debug port | The app keeps SWD enabled and disables JTAG | Established (first study) |
+
+## First bring-up plan (on paper)
+
+Nothing here has been done. It is the smallest sequence that would prove a new image can run and can be removed again, under the project's rules: USB only, never write below `0x08010000`, flash only through `update.bin`.
+
+**Before any new image: rehearse the way back.** Put SYSJOINT's own 0.6.0 `update.bin` on the drive in update mode and let the bootloader flash it. This changes nothing on the unit and proves the whole recovery path, including that the file is consumed and the app restarts.
+
+**Image 1: display and USB only.**
+
+- Linked at `0x08010000`, initial stack pointer inside RAM (the bootloader tests it), well under 229 376 bytes.
+- Contains no flash-programming code at all. Check the binary for the flash-unlock keys `0x45670123` and `0xCDEF89AB`, and for the option-byte keys, before it goes anywhere near the device; they must be absent.
+- Does not touch the SPI flash, not even to read.
+- On start: set the vector table, reset the peripherals the bootloader left on, unmask interrupts, 72 MHz clock from the 12 MHz crystal, backlight on, LCD reset and the init sequence of section 5, a few lines of text including the three ID bytes read from the panel, then a USB CDC device with the stock IDs that echoes what it receives. PA8 toggling as a heartbeat.
+- It proves: the toolchain and link address, the hand-over, the clock tree on this MCU, the display path, USB.
+
+| What could go wrong | What you would see | Way back |
+|---|---|---|
+| Image does not start (wrong vectors, fault before the display) | Bootloader text stays, or a blank screen | Power off, hold the middle button, power on, copy the stock `update.bin` |
+| Display init wrong for this panel | Blank or garbled screen, but USB still appears | Same; the USB echo shows the image is alive |
+| USB does not enumerate | Text on the display, no serial port | Same |
+| File larger than 256 KB | Bootloader ignores it on every boot | Delete it in update mode |
+| Filesystem damaged by a later image | Bootloader stops at its boot text | Update mode still works; reformat the drive from the computer, then copy `update.bin` |
+| Bootloader overwritten or option bytes changed | Dead unit | **None over USB.** This is why image 1 has no flash code, and why later images that store settings must keep every write address checked against `0x08010000` and above |
+
+**Image 2: receiver.** Add the ADC, DMA and TIM6 detector of section 1 and the Si5351 at a fixed low frequency; print the three port-1 ratios over USB. This settles open point 1 by connecting an open, a short and a load. Then the ADF4350s.
+
+Power: recovery assumes the unit can be switched off with its power switch. The first study could not establish from code whether power is ever held on by the MCU; if an image hangs, that switch is the only control.
+
+## Open questions and what would settle them
+
+| Question | What would settle it |
+|---|---|
+| What state 3 measures physically | Image 2: the three ratios with open, short and load on port 1; or tracing the SP4T on the board, which needs the case open |
+| Gain of the four PC1/PC2 steps | The same start-up measurement the stock firmware does (reference state at each step), printed over USB |
+| Which of PB8/PB9 is the I2C clock | Decoding the bit-bang routines at `0x08014DD0`–`0x08014EB0` |
+| Si5351 start-up table | Decoding `0x0802C054` |
+| Why 301 points is slower in stock | Timing stock sweeps of 250 to 301 points; of no consequence for a new firmware |
+| Whether the sub-7.5 MHz factors are needed | Comparing calibrated results below 7.5 MHz with and without them on hardware |
+| Crystal or TCXO for the 24 MHz reference | The board marking, which needs the case open; frequency accuracy can be measured against a known source instead |
+| MCU make on this unit (STM32 or a compatible) | The MCU ID on the boot screen |
+
+## How this was done
+
+- Ghidra 12.2 headless on the raw images, with the scripts in `firmware/tools/ghidra/`. Added in this pass: `DumpAsm.java` (full disassembly listing), `DisasmRange.java` (disassemble ranges that analysis did not reach, used for the SPI flash driver), `firmware/tools/keil_data.py` (decompresses the image's initial RAM contents, which is where the revision table, the USB descriptors and default settings live) and `firmware/tools/lcd_init_table.py`.
+- Register fields named from the ADF4350, Si5351, NT35510 and XPT2046 datasheets; the Si5351 routines compared with `ttrftech/NanoVNA`.
+- Chip identities on the board (SP4T switches, baseband op-amp, 16 MB flash) are from the published teardown at kerrywong.com, not from the code.
+- Working output is in `firmware/vendor/analysis/`, which git ignores.
