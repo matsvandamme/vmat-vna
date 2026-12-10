@@ -149,7 +149,7 @@ Faster sweeps and more points per scan, a raw-data command that does not depend 
 | M5 | API and MCP | Local API, MCP server, one-click setup for assistants. |
 | M6 | Logging and the other use cases | Logging over time, then filter, cable and component tools. |
 | F1 | Firmware study | The report of 5.2, written alongside M1 to M3. |
-| F2 | Firmware | Depends on F1. |
+| F2 | Firmware | Images 1 (display, USB) and 2 (receiver, raw readings) are built and tested on the Mac, not yet on the analyser: `firmware/`, [firmware-bench.md](firmware-bench.md), [firmware-plan.md](firmware-plan.md). |
 
 Each milestone is checked on the real device before the next one starts.
 

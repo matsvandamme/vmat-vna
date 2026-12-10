@@ -19,6 +19,10 @@ SIZE := $(PREFIX)size
 NM := $(PREFIX)nm
 
 OPENCM3 := third_party/libopencm3
+
+# The build date the images carry (info, __DATE__) is the last commit's, so the same sources give
+# the same bytes and the same sha256.
+export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 OUT := ../build/firmware
 
 # USB identity: the stock strings by default, so VMAT VNA and vna.py find the analyser.
