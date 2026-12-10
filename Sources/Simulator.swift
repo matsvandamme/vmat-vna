@@ -1,0 +1,107 @@
+// Demo mode's analyser: a simulated device under test on the ports, so the app can be tried
+// and tested without hardware. Foundation only.
+
+import Foundation
+
+/// What the simulated analyser is connected to.
+enum DemoDUT: String, CaseIterable, Identifiable {
+    case antenna, dualband, filter, cable, load, open
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .antenna: return "868 MHz Antenna"
+        case .dualband: return "433 MHz and 2.4 GHz Antenna"
+        case .filter: return "433 MHz Band-Pass Filter"
+        case .cable: return "1 m Cable, Open at the End"
+        case .load: return "50 Ω Load"
+        case .open: return "Nothing (Open Port)"
+        }
+    }
+
+    /// A band worth looking at for this device, for the first sweep in demo mode.
+    var suggestedRange: ClosedRange<Double> {
+        switch self {
+        case .antenna: return 768e6...968e6
+        case .dualband: return 300e6...2700e6
+        case .filter: return 383e6...483e6
+        case .cable, .load, .open: return 50e3...3e9
+        }
+    }
+
+    /// The true S11 and S21 at a frequency.
+    func response(_ f: Double) -> (s11: Complex, s21: Complex) {
+        switch self {
+        case .antenna:
+            return (Self.resonator(f, f0: 868e6, q: 14, ohms: 46), .zero)
+        case .dualband:
+            // Two resonances in parallel: each takes over near its own frequency.
+            let a = RF.impedance(Self.resonator(f, f0: 433.9e6, q: 18, ohms: 58))
+            let b = RF.impedance(Self.resonator(f, f0: 2.44e9, q: 9, ohms: 42))
+            let z = a * b / (a + b)
+            return ((z - Complex(RF.z0)) / (z + Complex(RF.z0)), .zero)
+        case .filter:
+            // Three coupled resonators. What isn't passed is reflected; the 1.2 dB lost in the
+            // passband is dissipated, so the filter is matched there, to about 30 dB.
+            let x = 22 * (f / 433.9e6 - 433.9e6 / f)
+            let one = Complex.one / Complex(1, x)
+            let lossless = one * one * one
+            let reflected = sqrt(max(0, 1 - lossless.magnitude * lossless.magnitude))
+            let s11 = Complex.polar(reflected, (Complex(0, x) / Complex(1, x)).phase) * 0.97 + Complex(0.03)
+            return (s11, lossless * pow(10, -1.2 / 20))
+        case .cable:
+            // 1 m of coax, velocity factor 0.66, loss rising with the root of the frequency.
+            let delay = 1.0 / (0.66 * 299_792_458)
+            let loss = pow(10, -0.35 * sqrt(f / 1e9) * 2 / 20)  // there and back
+            return (.polar(loss, -2 * .pi * f * delay * 2), .zero)
+        case .load:
+            return (Complex(0.004, 0.002), .zero)
+        case .open:
+            // A little fringing capacitance, as a real open has.
+            let y = Complex(0, 2 * .pi * f * 60e-15 * RF.z0)
+            return ((Complex.one - y) / (Complex.one + y), .zero)
+        }
+    }
+
+    /// A series resonant circuit with a radiation resistance: the usual picture of an antenna
+    /// near resonance.
+    private static func resonator(_ f: Double, f0: Double, q: Double, ohms: Double) -> Complex {
+        let z = Complex(ohms, ohms * q * (f / f0 - f0 / f))
+        return (z - Complex(RF.z0)) / (z + Complex(RF.z0))
+    }
+}
+
+final class SimulatedVNA: VNADevice {
+    let identity = DeviceIdentity(model: NanoVNAF2.model, firmware: "0.6.0", build: "simulated", serial: "DEMO")
+    var dut = DemoDUT.antenna
+    /// Seconds per point. The real analyser takes about 15 ms; the demo is a little quicker.
+    var pointTime = 0.004
+    /// Readings wobble by about this much, as real ones do.
+    var noise = 0.0015
+
+    private var random = SystemRandomNumberGenerator()
+
+    func batteryVolts() throws -> Double { 3.9 }
+
+    func deviceCalibration() throws -> [String] { ["load", "open", "short", "thru"] }
+
+    func scan(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
+        var sweep = Sweep(freqs: [], s11: [], s21: [], raw: raw)
+        for f in SweepPlan.frequencies(start: Double(s.start), stop: Double(s.stop), points: s.points) {
+            let r = dut.response(Double(f))
+            sweep.freqs.append(Double(f))
+            sweep.s11.append(r.s11 + jitter())
+            sweep.s21.append(r.s21 + jitter() * 0.05)
+        }
+        if pointTime > 0 { usleep(UInt32(pointTime * Double(s.points) * 1_000_000)) }
+        return sweep
+    }
+
+    func restore() throws {}
+
+    private func jitter() -> Complex {
+        guard noise > 0 else { return .zero }
+        return Complex(Double.random(in: -noise...noise, using: &random), Double.random(in: -noise...noise, using: &random))
+    }
+}

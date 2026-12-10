@@ -1,0 +1,586 @@
+// App state. Published state lives on the main thread; the analyser is touched only on
+// `queue`, so sweeps and everything else never interleave on the wire.
+
+import AppKit
+import Foundation
+
+/// Something the app tells you in its status line.
+struct Notice: Equatable {
+    enum Kind { case done, warning }
+    var text: String
+    var kind: Kind
+    var id = UUID()
+}
+
+/// Where the correction of a sweep comes from.
+enum CalSource: Equatable, Hashable {
+    /// The analyser's own calibration: it corrects before it answers.
+    case device
+    /// A set kept on this Mac, applied to raw readings.
+    case set(String)
+
+    var stored: String {
+        switch self {
+        case .device: return ""
+        case let .set(name): return name
+        }
+    }
+}
+
+/// What the app knows about a calibration set without loading its readings into the views.
+struct CalInfo: Equatable, Identifiable {
+    var name: String
+    var start: Double
+    var stop: Double
+    var points: Int
+    var hasThrough: Bool
+    var created: String
+
+    var id: String { name }
+    var summary: String { "\(Fmt.hz(start, maxDecimals: 3)) – \(Fmt.hz(stop, maxDecimals: 3)), \(points) points" }
+}
+
+struct Marker: Identifiable, Equatable {
+    var id = UUID()
+    var number: Int
+    var freq: Double
+}
+
+/// One point of a sweep, with what it says.
+struct PointReading: Equatable {
+    var index: Int
+    var freq: Double
+    var s11: Complex
+    var s21: Complex
+
+    var swr: Double { RF.swr(s11) }
+    var returnLoss: Double { RF.returnLoss(s11) }
+    var impedance: Complex { RF.impedance(s11) }
+}
+
+final class VNAModel: ObservableObject {
+    static let pointChoices = [51, 101, 201, 401, 801, 1601]
+    static let maxMarkers = 8
+
+    // Demo mode: a simulated analyser (Simulator.swift) stands in for the real one. Never
+    // remembered between launches, and no serial port is opened while it's on.
+    @Published private(set) var demo = Prefs.startInDemo
+    @Published private(set) var demoDUT = Prefs.startDUT
+
+    // Connection
+    @Published private(set) var identity: DeviceIdentity?
+    @Published private(set) var connecting = false
+    @Published var error: String?
+    @Published private(set) var selectedPort = ""
+    @Published private(set) var battery: Double?
+    /// What the analyser has measured for its own calibration.
+    @Published private(set) var deviceCal: [String] = []
+
+    // The sweep to run
+    @Published private(set) var start: Double
+    @Published private(set) var stop: Double
+    @Published private(set) var points: Int
+    @Published private(set) var continuous = false
+
+    // The sweep that ran
+    @Published private(set) var sweeping = false
+    @Published private(set) var progress = 0.0
+    @Published private(set) var sweep: Sweep?
+
+    // Calibration
+    @Published private(set) var calSource: CalSource
+    @Published private(set) var calSets: [CalInfo] = []
+
+    // Markers
+    @Published private(set) var markers: [Marker] = []
+    @Published var activeMarker: UUID?
+
+    /// What the app has to tell you: a warning or a refusal, or word that something was done.
+    /// Shown in the status line under the charts.
+    @Published var notice: Notice?
+    /// A warning. (Setting nil clears whatever is showing.)
+    var message: String? {
+        get { notice?.text }
+        set { notice = newValue.map { Notice(text: $0, kind: .warning) } }
+    }
+
+    /// Word that something was done. It goes away by itself after a few seconds.
+    func note(_ text: String) {
+        let notice = Notice(text: text, kind: .done)
+        self.notice = notice
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            if self?.notice?.id == notice.id { self?.notice = nil }
+        }
+    }
+
+    var connected: Bool { identity != nil }
+    /// A real analyser is plugged in (found among the ports), whether or not demo mode is on.
+    var analyserFound: Bool { !selectedPort.isEmpty }
+    var centre: Double { (start + stop) / 2 }
+    var span: Double { stop - start }
+
+    private let queue = DispatchQueue(label: "vmatvna.serial")
+    private var device: (any VNADevice)?  // queue only
+    private var timer: Timer?
+    private var ports: [String] = []
+    private var portDevices: [String: USBDevice] = [:]
+    /// Ports that answered as another model; skipped until they disappear.
+    private var otherModelPorts: Set<String> = []
+    private var nextRetry = Date.distantPast
+    private var nextBattery = Date.distantPast
+    /// Counts connections and demo switches, so a reply from the device before is dropped.
+    private var deviceEpoch = 0
+    private let cancelLock = NSLock()
+    private var cancelRequested = false
+    /// The range, points or calibration changed during a sweep: drop it and sweep again.
+    private var rerun = false
+    /// The calibration set in use and its error terms, loaded once per file.
+    private var loadedSet: (set: CalibrationSet, terms: CalibrationSet.Terms, modified: Date?)?
+
+    init() {
+        let d = Prefs.store
+        let savedStart = d.object(forKey: "start") as? Double ?? 800e6
+        let savedStop = d.object(forKey: "stop") as? Double ?? 940e6
+        if Prefs.startInDemo {
+            start = Prefs.startDUT.suggestedRange.lowerBound
+            stop = Prefs.startDUT.suggestedRange.upperBound
+        } else {
+            start = min(max(savedStart, SweepPlan.minHz), SweepPlan.maxHz)
+            stop = min(max(savedStop, SweepPlan.minHz), SweepPlan.maxHz)
+        }
+        points = Self.pointChoices.contains(d.integer(forKey: "points")) ? d.integer(forKey: "points") : 201
+        calSource = (d.string(forKey: "calSource")).flatMap { $0.isEmpty ? nil : CalSource.set($0) } ?? .device
+        refreshCalSets()
+        // A set that has gone since last time: back to the analyser's own calibration.
+        if case let .set(name) = calSource, !calSets.contains(where: { $0.name == name }) { calSource = .device }
+        // Never chosen yet: the newest set kept on this Mac, if there is one. It was made on
+        // purpose, and it says what range it holds for, which the analyser's own doesn't.
+        if d.object(forKey: "calSource") == nil, !Prefs.startInDemo, let newest = calSets.max(by: { $0.created < $1.created }) {
+            calSource = .set(newest.name)
+        }
+        refreshPorts()
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    // MARK: Connection
+
+    /// Finds the analyser among the serial ports. Only a port whose USB device names itself a
+    /// SYSJOINT NanoVNA is ever opened: opening another board's port can reset it.
+    func refreshPorts() {
+        if Prefs.testCopy { return }  // a test copy never sees, so never opens, a real port
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: "/dev")) ?? []
+        let found = names.filter { $0.hasPrefix("cu.usbmodem") }.sorted().map { "/dev/" + $0 }
+        if found != ports {
+            // A port that just appeared belongs to a device that's still starting up: give it a moment.
+            if !Set(found).subtracting(ports).isEmpty { nextRetry = max(nextRetry, Date().addingTimeInterval(1.5)) }
+            ports = found
+            otherModelPorts.formIntersection(found)
+        }
+        // Look up ports without USB details again: right after a device appears they can be missing.
+        portDevices = portDevices.filter { ports.contains($0.key) }
+        for p in ports where portDevices[p] == nil {
+            if let d = usbDevice(p) { portDevices[p] = d }
+        }
+        if connected, !demo, ports.contains(selectedPort) { return }
+        let analyser = ports.first { portDevices[$0]?.isNanoVNAF2 == true && !otherModelPorts.contains($0) } ?? ""
+        if analyser != selectedPort { selectedPort = analyser }
+    }
+
+    private func tick() {
+        refreshPorts()
+        if !connected, !connecting, Date() >= nextRetry {
+            if demo { open("") } else if analyserFound { open(selectedPort) }
+        }
+        if connected, !demo, !ports.contains(selectedPort) { dropConnection("The analyser was unplugged") }
+        if connected, !sweeping, Date() >= nextBattery { readBattery() }
+    }
+
+    private func open(_ path: String) {
+        connecting = true
+        let (demo, dut, epoch) = (self.demo, demoDUT, deviceEpoch)
+        queue.async {
+            do {
+                let dev: any VNADevice
+                if demo {
+                    let sim = SimulatedVNA()
+                    sim.dut = dut
+                    dev = sim
+                } else {
+                    dev = try NanoVNAF2(shell: try SerialShell(path: path))
+                }
+                let cal = try dev.deviceCalibration()
+                let volts = try dev.batteryVolts()
+                self.device = dev
+                DispatchQueue.main.async {
+                    // Demo mode was switched on or off while this was connecting: drop it.
+                    guard epoch == self.deviceEpoch else {
+                        self.queue.async { if self.device === dev { self.device = nil } }
+                        return
+                    }
+                    self.connecting = false
+                    self.identity = dev.identity
+                    self.deviceCal = cal
+                    self.battery = demo ? nil : volts
+                    self.nextBattery = Date().addingTimeInterval(30)
+                    self.error = nil
+                    // Something to look at straight away.
+                    self.runSweep()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard epoch == self.deviceEpoch else { return }
+                    self.connecting = false
+                    self.error = error.localizedDescription
+                    if case VNAError.wrongModel = error { self.otherModelPorts.insert(path) }
+                    self.nextRetry = Date().addingTimeInterval(2)
+                }
+            }
+        }
+    }
+
+    private func dropConnection(_ why: String) {
+        deviceEpoch += 1
+        identity = nil
+        battery = nil
+        sweeping = false
+        continuous = false
+        error = why
+        nextRetry = Date().addingTimeInterval(2)
+        queue.async { self.device = nil }
+    }
+
+    private func readBattery() {
+        nextBattery = Date().addingTimeInterval(30)
+        guard !demo else { return }
+        let epoch = deviceEpoch
+        queue.async {
+            guard let volts = try? self.device?.batteryVolts() else { return }
+            DispatchQueue.main.async { if epoch == self.deviceEpoch { self.battery = volts } }
+        }
+    }
+
+    /// Before the app quits: the analyser gets its own sweep range and correction back.
+    func shutdown() {
+        requestCancel(true)
+        queue.sync { try? self.device?.restore() }
+    }
+
+    // MARK: Demo mode
+
+    /// Switches between the simulated analyser and looking for a real one. Refused while a real
+    /// analyser is connected: there is nothing to try out that the real one can't show.
+    func setDemo(_ on: Bool) {
+        guard on != demo else { return }
+        if on, connected { message = "Demo mode is for when no analyser is connected"; return }
+        requestCancel(true)
+        deviceEpoch += 1
+        connecting = false
+        identity = nil
+        battery = nil
+        sweeping = false
+        continuous = false
+        sweep = nil
+        markers = []
+        activeMarker = nil
+        error = nil
+        notice = nil
+        demo = on
+        queue.async { self.device = nil }
+        if on {
+            calSource = .device
+            setRange(start: demoDUT.suggestedRange.lowerBound, stop: demoDUT.suggestedRange.upperBound)
+        }
+        nextRetry = .distantPast
+    }
+
+    func setDemoDUT(_ dut: DemoDUT) {
+        guard dut != demoDUT else { return }
+        demoDUT = dut
+        guard demo else { return }
+        queue.async { (self.device as? SimulatedVNA)?.dut = dut }
+        markers = []
+        activeMarker = nil
+        let before = (start, stop)
+        setRange(start: dut.suggestedRange.lowerBound, stop: dut.suggestedRange.upperBound)
+        if (start, stop) == before { settingsChanged() }  // the same band, another device on it
+    }
+
+    // MARK: The sweep range
+
+    /// Sets the range, kept inside the analyser's band with the stop above the start.
+    func setRange(start newStart: Double, stop newStop: Double) {
+        var a = min(max(newStart.rounded(), SweepPlan.minHz), SweepPlan.maxHz)
+        var b = min(max(newStop.rounded(), SweepPlan.minHz), SweepPlan.maxHz)
+        if a > b { swap(&a, &b) }
+        if b - a < 1000 {  // too narrow to tell the points apart: open it to 1 kHz
+            b = min(a + 1000, SweepPlan.maxHz)
+            a = b - 1000
+        }
+        guard a != start || b != stop else { return }
+        start = a
+        stop = b
+        if !demo {
+            Prefs.store.set(a, forKey: "start")
+            Prefs.store.set(b, forKey: "stop")
+        }
+        settingsChanged()
+    }
+
+    func setPoints(_ n: Int) {
+        guard n != points, n >= SweepPlan.minPoints else { return }
+        points = n
+        Prefs.store.set(n, forKey: "points")
+        settingsChanged()
+    }
+
+    /// What is on the charts no longer matches what was asked for: sweep again, abandoning a
+    /// sweep that is under way.
+    private func settingsChanged() {
+        guard connected else { return }
+        if sweeping {
+            rerun = true
+            requestCancel(true)
+        } else {
+            runSweep()
+        }
+    }
+
+    func setCentre(_ f: Double) { setRange(start: f - span / 2, stop: f + span / 2) }
+    func setSpan(_ s: Double) { setRange(start: centre - abs(s) / 2, stop: centre + abs(s) / 2) }
+
+    // MARK: Sweeping
+
+    private func requestCancel(_ on: Bool) {
+        cancelLock.lock()
+        cancelRequested = on
+        cancelLock.unlock()
+    }
+
+    private var cancelled: Bool {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        return cancelRequested
+    }
+
+    func setContinuous(_ on: Bool) {
+        guard on != continuous else { return }
+        continuous = on
+        if on { if connected, !sweeping { runSweep() } } else { requestCancel(true) }
+    }
+
+    /// Stops what is running: the sweep in progress and continuous sweeping.
+    func stopSweeping() {
+        continuous = false
+        if sweeping { requestCancel(true) }
+    }
+
+    /// Runs one sweep with the current range, points and calibration.
+    func runSweep() {
+        guard connected, !sweeping else { return }
+        if let problem = SweepPlan.problem(start: start, stop: stop, points: points) {
+            message = problem
+            continuous = false
+            return
+        }
+        var correction: (set: CalibrationSet, terms: CalibrationSet.Terms)?
+        if case let .set(name) = calSource {
+            do {
+                let loaded = try calibration(name)
+                guard loaded.set.covers(start, stop) else {
+                    throw CalError.range("Calibration “\(name)” covers \(Fmt.hz(loaded.set.start, maxDecimals: 3)) to "
+                        + "\(Fmt.hz(loaded.set.stop, maxDecimals: 3)). Choose a range inside it, or another calibration.")
+                }
+                correction = (loaded.set, loaded.terms)
+            } catch {
+                message = error.localizedDescription
+                continuous = false
+                return
+            }
+        }
+        let plan = SweepPlan.segments(start: start, stop: stop, points: points)
+        let epoch = deviceEpoch
+        sweeping = true
+        progress = 0
+        requestCancel(false)
+        queue.async {
+            do {
+                guard let device = self.device else { throw VNAError.io("Not connected") }
+                var total = Sweep(freqs: [], s11: [], s21: [], raw: correction != nil)
+                for (k, segment) in plan.enumerated() {
+                    if self.cancelled { break }
+                    let part = try device.scan(segment, raw: correction != nil)
+                    total.freqs += part.freqs
+                    total.s11 += part.s11
+                    total.s21 += part.s21
+                    let done = Double(k + 1) / Double(plan.count)
+                    DispatchQueue.main.async { if epoch == self.deviceEpoch { self.progress = done } }
+                }
+                let complete = total.count == plan.reduce(0) { $0 + $1.points }
+                let result = try correction.map { try $0.set.apply(total, terms: $0.terms) } ?? total
+                let interpolated = correction?.set.interpolates(total.freqs) ?? false
+                DispatchQueue.main.async {
+                    guard epoch == self.deviceEpoch else { return }
+                    self.finish(complete ? result : nil, interpolated: interpolated)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard epoch == self.deviceEpoch else { return }
+                    self.fail(error)
+                }
+            }
+        }
+    }
+
+    private func finish(_ result: Sweep?, interpolated: Bool) {
+        sweeping = false
+        if rerun {
+            rerun = false
+            runSweep()
+            return
+        }
+        // nil: stopped part-way. What was on the charts stays.
+        guard let result else { return }
+        sweep = result
+        if result.allZero {
+            message = "Every reading is zero: \(Fmt.hz(start, maxDecimals: 3)) to \(Fmt.hz(stop, maxDecimals: 3)) is outside "
+                + "the analyser's own calibration. Choose a calibration kept on this Mac, or calibrate the analyser for this range."
+            continuous = false
+        } else if notice?.kind == .warning, notice?.text.hasPrefix("Every reading is zero") == true {
+            notice = nil
+        }
+        if continuous { runSweep() }
+    }
+
+    private func fail(_ error: Error) {
+        sweeping = false
+        continuous = false
+        rerun = false
+        // A calibration that doesn't fit is a refusal; anything else means the link is gone.
+        if error is CalError {
+            message = error.localizedDescription
+        } else {
+            dropConnection(error.localizedDescription)
+        }
+    }
+
+    // MARK: Calibration
+
+    /// Looks at the calibration sets on disk (the app's own, or made by vna.py).
+    func refreshCalSets() {
+        let sets = CalibrationStore.names().compactMap { name -> CalInfo? in
+            guard let s = try? CalibrationStore.load(name) else { return nil }
+            return CalInfo(name: s.name, start: s.start, stop: s.stop, points: s.freqs.count, hasThrough: s.hasThrough, created: s.created)
+        }
+        if sets != calSets { calSets = sets }
+    }
+
+    func setCalSource(_ source: CalSource) {
+        guard source != calSource else { return }
+        calSource = source
+        if !demo { Prefs.store.set(source.stored, forKey: "calSource") }
+        settingsChanged()
+    }
+
+    private func calibration(_ name: String) throws -> (set: CalibrationSet, terms: CalibrationSet.Terms) {
+        let url = CalibrationStore.directory.appendingPathComponent(name + ".json")
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        if let loaded = loadedSet, loaded.set.name == name, loaded.modified == modified { return (loaded.set, loaded.terms) }
+        let set = try CalibrationStore.load(name)
+        let terms = try set.terms()
+        loadedSet = (set, terms, modified)
+        return (set, terms)
+    }
+
+    // MARK: Markers and readings
+
+    func reading(at index: Int) -> PointReading? {
+        guard let sweep, sweep.freqs.indices.contains(index) else { return nil }
+        return PointReading(index: index, freq: sweep.freqs[index], s11: sweep.s11[index], s21: sweep.s21[index])
+    }
+
+    func reading(near freq: Double) -> PointReading? {
+        sweep?.index(nearest: freq).flatMap(reading(at:))
+    }
+
+    func reading(for marker: Marker) -> PointReading? {
+        guard let sweep, marker.freq >= sweep.start, marker.freq <= sweep.stop else { return nil }
+        return reading(near: marker.freq)
+    }
+
+    /// What the large read-outs show: the active marker, or else the best match in the sweep.
+    var focus: (reading: PointReading, label: String)? {
+        guard let sweep, !sweep.allZero else { return nil }
+        if let marker = markers.first(where: { $0.id == activeMarker }), let r = reading(for: marker) {
+            return (r, "Marker \(marker.number)")
+        }
+        return sweep.bestMatch.flatMap(reading(at:)).map { ($0, "Lowest SWR") }
+    }
+
+    /// Adds a marker and makes it the active one. nil when there are eight already.
+    @discardableResult
+    func addMarker(at freq: Double? = nil) -> Marker? {
+        guard markers.count < Self.maxMarkers else {
+            message = "There can be \(Self.maxMarkers) markers. Remove one first."
+            return nil
+        }
+        let number = (1...Self.maxMarkers).first { n in !markers.contains { $0.number == n } } ?? markers.count + 1
+        let marker = Marker(number: number, freq: freq ?? focus?.reading.freq ?? centre)
+        markers.append(marker)
+        markers.sort { $0.number < $1.number }
+        activeMarker = marker.id
+        return marker
+    }
+
+    func moveMarker(_ id: UUID, to freq: Double) {
+        guard let i = markers.firstIndex(where: { $0.id == id }) else { return }
+        let f = min(max(freq, SweepPlan.minHz), SweepPlan.maxHz)
+        if markers[i].freq != f { markers[i].freq = f }
+    }
+
+    /// Moves the active marker, or adds the first one, to a frequency: what a click on a chart does.
+    func placeMarker(at freq: Double) {
+        if let id = activeMarker, markers.contains(where: { $0.id == id }) {
+            moveMarker(id, to: freq)
+        } else {
+            addMarker(at: freq)
+        }
+    }
+
+    func removeMarker(_ id: UUID) {
+        markers.removeAll { $0.id == id }
+        if activeMarker == id { activeMarker = markers.last?.id }
+    }
+
+    func removeAllMarkers() {
+        markers = []
+        activeMarker = nil
+    }
+
+    /// Puts a marker on the lowest SWR in the sweep.
+    func markBestMatch() {
+        guard let best = sweep?.bestMatch.flatMap(reading(at:)) else { return }
+        placeMarker(at: best.freq)
+    }
+
+    // MARK: Files
+
+    /// Saves the sweep on the charts as Touchstone: .s2p with S21, .s1p without.
+    func exportTouchstone() {
+        guard let sweep, !sweep.isEmpty else { return }
+        let panel = NSSavePanel()
+        let ports = sweep.hasS21 ? 2 : 1
+        panel.nameFieldStringValue = "sweep.s\(ports)p"
+        panel.message = ports == 2 ? "S12 and S22 are written as zeros: the analyser doesn't measure them."
+                                   : "S11 only: the calibration in use has no through."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let wanted = url.pathExtension.lowercased() == "s1p" ? 1 : ports
+            try Touchstone.text(sweep, ports: wanted).write(to: url, atomically: true, encoding: .utf8)
+            note("Saved \(url.lastPathComponent)")
+        } catch {
+            message = "Couldn't save \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+}

@@ -1,0 +1,199 @@
+// sources: Sources/RFMath.swift Sources/Format.swift Sources/Analysis.swift Sources/Sweep.swift Sources/Calibration.swift Sources/Prefs.swift Sources/Simulator.swift Sources/Device.swift Sources/Serial.swift
+
+import Foundation
+
+/// A stand-in for the analyser's shell that behaves the way firmware 0.6.0 was measured to
+/// (docs/device-protocol.md, and Tests/fake_device.py for the Python driver): the 11 to 301
+/// point limit, exact zeros above the device's own calibrated range, `cal off` giving raw
+/// readings, and any change of range switching the correction back on.
+final class FakeShell: Shell {
+    var model = "NanoVNA-F_V2"
+    var sweep = (700_000_000, 1_000_000_000, 101)
+    var correction = true
+    var log: [String] = []
+    var s11 = Complex.one
+    let calStop = 1_000_000_000
+
+    /// What an uncorrected reading of g looks like.
+    static func raw(_ g: Complex) -> Complex { Complex(0.05, 0.01) + Complex.polar(0.9, -0.4) * g / (Complex.one - Complex(0.1) * g) }
+
+    private func setSweep(_ start: Int, _ stop: Int, _ points: Int) {
+        if (start, stop, points) != sweep {
+            sweep = (start, stop, points)
+            correction = true
+        }
+    }
+
+    func command(_ cmd: String, timeout: Double) throws -> [String] {
+        log.append(cmd)
+        let words = cmd.split(separator: " ").map(String.init)
+        let args = words.dropFirst().compactMap { Int($0) }
+        switch words.first {
+        case "info": return ["Model:        \(model)", "Frequency:    50k ~ 3GHz", "Build time:   Jun 18 2025 - 13:48:38 CST"]
+        case "version": return ["0.6.0"]
+        case "SN": return ["573638384510488E"]
+        case "vbat": return ["3730 mV"]
+        case "cal":
+            if words.count == 1 { return ["load open short cal'ed"] }
+            correction = words[1] == "on"
+            return []
+        case "sweep":
+            if args.isEmpty { return ["\(sweep.0) \(sweep.1) \(sweep.2)"] }
+            setSweep(args[0], args[1], args[2])
+            return []
+        case "scan":
+            guard (11...301).contains(args[2]) else { return ["sweep points exceeds range 11 -201"] }
+            setSweep(args[0], args[1], args[2])
+            return SweepPlan.frequencies(start: Double(args[0]), stop: Double(args[1]), points: args[2]).map { f in
+                let g = !correction ? Self.raw(s11) : (f > calStop ? .zero : s11)
+                return String(format: "%d %.6f %.6f %.6f %.6f", f, g.re, g.im, 0.0, 0.0)
+            }
+        default: return ["\(words.first ?? "")?"]
+        }
+    }
+}
+
+@main enum DeviceTests {
+    static func main() throws {
+        // Identity, and refusing anything that isn't this model.
+        let shell = FakeShell()
+        let vna = try NanoVNAF2(shell: shell)
+        equal(vna.identity.model, "NanoVNA-F_V2")
+        equal(vna.identity.firmware, "0.6.0")
+        equal(vna.identity.serial, "573638384510488E")
+        equal(vna.identity.build, "Jun 18 2025 - 13:48:38 CST")
+        equal(vna.identity.title, "NanoVNA-F V2 · 0.6.0")
+        equal(try vna.batteryVolts(), 3.73)
+        equal(try vna.deviceCalibration(), ["load", "open", "short"])
+        let other = FakeShell()
+        other.model = "NanoVNA-H"
+        do {
+            _ = try NanoVNAF2(shell: other)
+            check(false, "another model should be refused")
+        } catch let error as VNAError {
+            if case .wrongModel = error {} else { check(false, "wrong error: \(error)") }
+        }
+
+        // A scan with the analyser's own correction.
+        shell.s11 = Complex(0.2, 0.1)
+        let scan = try vna.scan(.init(start: 800_000_000, stop: 900_000_000, points: 51), raw: false)
+        equal(scan.count, 51)
+        equal(scan.freqs.first, 800e6)
+        equal(scan.freqs.last, 900e6)
+        check(!scan.raw && !scan.allZero, "a corrected scan")
+        check((scan.s11[25] - Complex(0.2, 0.1)).magnitude < 1e-6, "its readings")
+
+        // Above the analyser's calibrated range everything is zero.
+        check(try vna.scan(.init(start: 2_000_000_000, stop: 3_000_000_000, points: 21), raw: false).allZero, "zeros outside the device calibration")
+
+        // Raw: the range first, then the correction off, then the scan.
+        shell.log = []
+        let raw = try vna.scan(.init(start: 2_000_000_000, stop: 3_000_000_000, points: 21), raw: true)
+        check(raw.raw && !raw.allZero, "a raw scan has readings where the corrected one has none")
+        check((raw.s11[0] - FakeShell.raw(Complex(0.2, 0.1))).magnitude < 1e-5, "raw readings")
+        equal(shell.log, ["sweep 2000000000 3000000000 21", "cal off", "scan 2000000000 3000000000 21 7"])
+
+        // A corrected scan after a raw one on the same range: the device would leave its correction off.
+        let after = try vna.scan(.init(start: 2_000_000_000, stop: 3_000_000_000, points: 21), raw: false)
+        check(after.allZero, "the correction is back on")
+        check(shell.correction, "the correction is back on in the device")
+
+        // Restore puts the analyser back, and does nothing twice.
+        _ = try vna.scan(.init(start: 800_000_000, stop: 900_000_000, points: 51), raw: true)
+        check(!shell.correction, "off after a raw scan")
+        shell.log = []
+        try vna.restore()
+        equal(shell.log, ["sweep 700000000 1000000000 101", "cal on"])
+        check(shell.correction && shell.sweep == (700_000_000, 1_000_000_000, 101), "as it was found")
+        shell.log = []
+        try vna.restore()
+        equal(shell.log, [], "nothing to put back")
+
+        // An untouched analyser is left alone.
+        let quiet = FakeShell()
+        let untouched = try NanoVNAF2(shell: quiet)
+        _ = try untouched.batteryVolts()
+        quiet.log = []
+        try untouched.restore()
+        equal(quiet.log, [])
+
+        // Point limits.
+        for points in [5, 302] {
+            do {
+                _ = try vna.scan(.init(start: 800_000_000, stop: 900_000_000, points: points), raw: false)
+                check(false, "\(points) points should be refused")
+            } catch {}
+        }
+
+        // Splitting a long sweep.
+        equal(SweepPlan.segments(start: 1e6, stop: 2e6, points: 101), [.init(start: 1_000_000, stop: 2_000_000, points: 101)])
+        let plan = SweepPlan.segments(start: 100e6, stop: 200e6, points: 401)
+        equal(plan.reduce(0) { $0 + $1.points }, 401)
+        equal(plan.first?.start, 100_000_000)
+        equal(plan.last?.stop, 200_000_000)
+        for (a, b) in zip(plan, plan.dropFirst()) { equal(b.start - a.stop, 250_000, "the next segment starts one step on:") }
+        check(plan.allSatisfy { (SweepPlan.minPoints...SweepPlan.segmentPoints).contains($0.points) }, "segment sizes")
+        equal(SweepPlan.segments(start: 700e6, stop: 1000e6, points: 1001).count, 5)
+        check(SweepPlan.problem(start: 800e6, stop: 900e6, points: 101) == nil, "a fine sweep")
+        check(SweepPlan.problem(start: 10e3, stop: 900e6, points: 101) != nil, "below the band")
+        check(SweepPlan.problem(start: 900e6, stop: 800e6, points: 101) != nil, "backwards")
+        check(SweepPlan.problem(start: 800e6, stop: 900e6, points: 5) != nil, "too few points")
+
+        // Stitching through the driver: no gaps, no repeats.
+        var freqs: [Double] = []
+        for s in SweepPlan.segments(start: 700e6, stop: 1000e6, points: 1001) { freqs += try vna.scan(s, raw: false).freqs }
+        equal(freqs.count, 1001)
+        equal(Set(zip(freqs, freqs.dropFirst()).map { $1 - $0 }), [300_000])
+
+        // Sweeps: nearest point, best match.
+        let sweep = Sweep(freqs: [1e6, 2e6, 3e6, 4e6], s11: [Complex(0.5), Complex(0.1), Complex(0.2), Complex(0.9)],
+                          s21: [.zero, .zero, .zero, .zero])
+        equal(sweep.index(nearest: 2.4e6), 1)
+        equal(sweep.index(nearest: 2.6e6), 2)
+        equal(sweep.index(nearest: 0), 0)
+        equal(sweep.index(nearest: 9e9), 3)
+        equal(sweep.bestMatch, 1)
+        equal(Sweep(freqs: [], s11: [], s21: []).index(nearest: 1e6), nil)
+
+        // Touchstone: round trips, and other people's formats.
+        let two = Sweep(freqs: [1e6, 2e6], s11: [Complex(0.1, 0.2), Complex(0, -0.3)], s21: [Complex(0.5), Complex(0, 0.25)])
+        for ports in [1, 2] {
+            let back = Touchstone.read(Touchstone.text(two, ports: ports))
+            equal(back?.freqs, two.freqs)
+            equal(back?.s11, two.s11)
+            equal(back?.s21, ports == 2 ? two.s21 : [.zero, .zero])
+            equal(back?.hasS21, ports == 2)
+        }
+        let ma = Touchstone.read("! comment\n# MHz S MA R 50\n868 0.5 90\n")
+        equal(ma?.freqs, [868e6])
+        check(((ma?.s11[0] ?? .zero) - Complex(0, 0.5)).magnitude < 1e-12, "magnitude and angle")
+        let db = Touchstone.read("# GHz S DB R 50\n1 -20 180\n")
+        check(((db?.s11[0] ?? .zero) + Complex(0.1)).magnitude < 1e-12, "decibels and angle")
+        check(Touchstone.read("! nothing here\n") == nil, "no data")
+
+        // The simulated analyser: a matched antenna at 868 MHz, a filter that passes 433 MHz.
+        let sim = SimulatedVNA()
+        sim.pointTime = 0
+        sim.noise = 0
+        let antenna = try sim.scan(.init(start: 768_000_000, stop: 968_000_000, points: 201), raw: false)
+        let best = antenna.bestMatch ?? 0
+        check(abs(antenna.freqs[best] - 868e6) <= 1e6, "the antenna resonates at 868 MHz, found \(antenna.freqs[best])")
+        check(RF.swr(antenna.s11[best]) < 1.2, "and is matched there")
+        check(RF.swr(antenna.s11[0]) > 3, "and not 100 MHz away")
+        sim.dut = .filter
+        let filter = try sim.scan(.init(start: 383_000_000, stop: 483_000_000, points: 101), raw: false)
+        let top = filter.s21.indices.max { filter.s21[$0].magnitude < filter.s21[$1].magnitude } ?? 0
+        check(abs(filter.freqs[top] - 433.9e6) <= 1e6, "the filter passes 433.9 MHz")
+        check(abs(RF.db(filter.s21[top]) + 1.2) < 0.05, "with 1.2 dB loss")
+        check(RF.db(filter.s21[0]) < -40, "and rejects 383 MHz")
+        check(RF.returnLoss(filter.s11[top]) > 25, "it is matched in its passband: the loss is dissipated, not reflected")
+        check(RF.returnLoss(filter.s11[0]) < 1, "and reflects what it rejects")
+        for dut in DemoDUT.allCases {
+            sim.dut = dut
+            let s = try sim.scan(.init(start: 50_000, stop: 3_000_000_000, points: 201), raw: false)
+            check(s.s11.allSatisfy { $0.magnitude <= 1.0001 && $0.re.isFinite && $0.im.isFinite }, "\(dut.rawValue): a passive reflection")
+        }
+
+        finish("DeviceTests")
+    }
+}

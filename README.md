@@ -3,13 +3,51 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is the command-line tool and Python library. The Mac app, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is a first version of the Mac app (sweeps, charts, markers) and the command-line tool with its Python library. The calibration wizard, tune mode, limit lines, logging, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 
 This project is for the **NanoVNA-F V2** made by SYSJOINT: 4.3-inch screen, metal case, 50 kHz to 3 GHz. It is not for the NanoRFE "NanoVNA V2" (S-A-A-2, V2 Plus, V2 Plus4), which is a different device with a different protocol, and other NanoVNA models are refused.
 
 Developed and tested on one unit with stock firmware **0.6.0**.
+
+## The app
+
+Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, connects and runs a first sweep. It only ever opens the port of a USB device that names itself a SYSJOINT NanoVNA.
+
+- **Controls** on the left: SWR, return loss and impedance in large read-outs, the sweep range (start and stop, or centre and span), the number of points, band buttons, the calibration to use, and the Sweep button.
+- **Charts** in the middle: a Smith chart beside three stacked charts. Each stacked chart shows return loss, SWR, S21 gain, S11 phase, resistance or reactance; click its title to choose. Under the Smith chart is a summary of the sweep: the lowest SWR, how wide the stretch below SWR 2 and 1.5 is, and for a transmission the peak and its 3 dB width.
+- **Markers**: click or drag on any chart to place the active marker; the large read-outs follow it. Up to eight, listed in the tool panel on the right with their readings.
+- **Calibration**: the analyser's own, or a set kept on this Mac. Sets are made with the command-line tool for now (`vna.py cal measure`, below). A sweep outside the analyser's own calibration comes back as zeros, and the app says so.
+- **More than 301 points**: up to 1601, stitched from several scans.
+- **Export**: File › Export Touchstone… (⌘E) saves the sweep on the charts as `.s1p` or `.s2p`.
+- **Demo mode**: no analyser at hand? Analyser › Demo Mode runs a simulated one, connected to an antenna, a filter, a cable, a load or nothing.
+
+When the app quits it gives the analyser back as it found it: its own sweep range, its own correction switched on.
+
+| Shortcut | Action |
+|---|---|
+| ⌘R / ⇧⌘R | Sweep once / sweep continuously |
+| ⌘. | Stop sweeping |
+| ⇧⌘M / ⌘L | Add a marker / put the active marker on the lowest SWR |
+| ⌘E | Export Touchstone |
+| ⌃⌘S / ⌥⌘I | Show or hide the controls / the tool panel |
+| ⌥⌘1 / ⌥⌘2 | Show Markers / Calibration |
+
+### Build from source
+
+Needs the Command Line Tools (`xcode-select --install`); no Xcode, no packages.
+
+```sh
+./build.sh               # builds build/VMAT VNA.app and installs it in /Applications
+./build.sh --no-install  # build only
+```
+
+To run a test copy that never touches the serial ports, start the built app with `VMATVNA_DEMO=1`: it starts in demo mode with its own settings. `VMATVNA_DEMO_DUT=filter` chooses the simulated device (`antenna`, `dualband`, `filter`, `cable`, `load`, `open`).
+
+```sh
+open -n "build/VMAT VNA.app" --env VMATVNA_DEMO=1
+```
 
 ## Command line and Python
 
@@ -49,7 +87,11 @@ with open_vna() as vna:
 ./test.sh
 ```
 
-No device needed: the driver tests talk to a stand-in that behaves the way the real firmware was measured to.
+No device needed: the driver tests, in Swift and in Python, talk to stand-ins that behave the way the real firmware was measured to.
+
+## Firmware
+
+A new open firmware for this board is being studied; nothing is flashed yet. What is known so far: [docs/firmware-study.md](docs/firmware-study.md) (recovery, update path, pin map) and [docs/firmware-hardware.md](docs/firmware-hardware.md) (receiver, synthesizers, display, storage). SYSJOINT's firmware images are not part of this repository.
 
 ## Protocol notes
 

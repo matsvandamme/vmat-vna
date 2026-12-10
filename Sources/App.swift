@@ -1,0 +1,200 @@
+import SwiftUI
+
+/// One model for the whole app.
+enum Shared {
+    static let model = VNAModel()
+    static let ui = UIState()
+    static let chartPrefs = ChartPrefs()
+    static let hover = ChartHover()
+
+    /// SwiftUI's openWindow, captured from a view (the AppDelegate has no environment).
+    static var openWindow: OpenWindowAction?
+
+    static func openMainWindow() {
+        openWindow?(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // The app follows the macOS appearance. VMATVNA_APPEARANCE=light|dark forces one (screenshots).
+        if let a = ProcessInfo.processInfo.environment["VMATVNA_APPEARANCE"] {
+            NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
+        }
+        if let path = Prefs.snapshotPath { Snapshot.schedule(to: path) }
+    }
+
+    /// The analyser gets its own sweep range and correction back before the app goes.
+    func applicationWillTerminate(_ notification: Notification) {
+        Shared.model.shutdown()
+    }
+
+    // An instrument's window is the app: closing it quits, which also hands the analyser back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+/// The Analyser menu.
+struct AnalyserMenu: View {
+    @ObservedObject var m: VNAModel
+
+    var body: some View {
+        Button("Sweep Once") { m.runSweep() }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(!m.connected || m.sweeping)
+        Toggle("Sweep Continuously", isOn: Binding(get: { m.continuous }, set: { m.setContinuous($0) }))
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(!m.connected)
+        Button("Stop Sweeping") { m.stopSweeping() }
+            .keyboardShortcut(".", modifiers: .command)
+            .disabled(!m.sweeping && !m.continuous)
+        Divider()
+        // Not a submenu: SwiftUI doesn't disable items inside a submenu in the menu bar, and an
+        // unavailable command has to look unavailable.
+        ForEach(Band.presets) { band in
+            Button("Go to \(band.title == "Full" ? "the Full Band" : band.title)") { m.setRange(start: band.start, stop: band.stop) }
+                .disabled(!m.connected)
+        }
+        Divider()
+        Picker("Points", selection: Binding(get: { m.points }, set: { m.setPoints($0) })) {
+            ForEach(VNAModel.pointChoices, id: \.self) { Text("\($0) Points").tag($0) }
+        }
+        Divider()
+        // A simulated analyser, for trying the app without one. Not offered while a real one
+        // is connected.
+        Toggle("Demo Mode", isOn: Binding(get: { m.demo }, set: { m.setDemo($0) }))
+            .disabled(m.connected && !m.demo)
+        if m.demo {
+            Picker("Simulated Device", selection: Binding(get: { m.demoDUT }, set: { m.setDemoDUT($0) })) {
+                ForEach(DemoDUT.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
+        }
+    }
+}
+
+/// The Markers menu: everything the pointer can do with markers is also in the menu bar.
+struct MarkersMenu: View {
+    @ObservedObject var m: VNAModel
+
+    var body: some View {
+        Button("Add Marker") { m.addMarker() }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+            .disabled(m.sweep == nil || m.markers.count >= VNAModel.maxMarkers)
+        Button("Mark Lowest SWR") { m.markBestMatch() }
+            .keyboardShortcut("l", modifiers: .command)
+            .disabled(m.sweep == nil)
+        Divider()
+        ForEach(m.markers) { marker in
+            Toggle("Marker \(marker.number)  \(Fmt.hz(marker.freq, maxDecimals: 3))",
+                   isOn: Binding(get: { m.activeMarker == marker.id }, set: { if $0 { m.activeMarker = marker.id } }))
+        }
+        if !m.markers.isEmpty { Divider() }
+        Button("Remove Active Marker") { if let id = m.activeMarker { m.removeMarker(id) } }
+            .disabled(m.activeMarker == nil)
+        Button("Remove All Markers") { m.removeAllMarkers() }
+            .disabled(m.markers.isEmpty)
+    }
+}
+
+/// File menu: saving the sweep on the charts.
+struct FileMenu: View {
+    @ObservedObject var m: VNAModel
+
+    var body: some View {
+        Button("Export Touchstone…") { m.exportTouchstone() }
+            .keyboardShortcut("e", modifiers: .command)
+            .disabled(m.sweep == nil || m.sweep?.allZero == true)
+    }
+}
+
+/// View menu: the two side panes, the tools, and the charts.
+struct ViewMenu: View {
+    @ObservedObject var ui: UIState
+    @ObservedObject var prefs: ChartPrefs
+
+    var body: some View {
+        Button(ui.showControls ? "Hide Controls" : "Show Controls") { ui.showControls.toggle() }
+            .keyboardShortcut("s", modifiers: [.command, .control])  // the Mac's Show Sidebar shortcut
+        Button(ui.showInspector ? "Hide Tool Panel" : "Show Tool Panel") { ui.showInspector.toggle() }
+            .keyboardShortcut("i", modifiers: [.command, .option])   // the Mac's Show Inspector shortcut
+        Divider()
+        ForEach(Array(Tool.allCases.enumerated()), id: \.offset) { i, tool in
+            Button(tool.title) { ui.show(tool) }
+                .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+        }
+        Divider()
+        Toggle("Show Smith Chart", isOn: $prefs.showSmith)
+        ForEach(0..<3, id: \.self) { slot in
+            Picker(["Top", "Middle", "Bottom"][slot] + " Chart", selection: Binding(get: { prefs.kinds[slot] }, set: { prefs.setKind($0, slot: slot) })) {
+                ForEach(TraceKind.allCases) { Text($0.title).tag($0) }
+            }
+        }
+        Divider()
+    }
+}
+
+@main
+struct VMATVNAApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("VMAT VNA", id: "main") {
+            ContentView(m: Shared.model, ui: Shared.ui)
+        }
+        .defaultSize(width: 1380, height: 800)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandMenu("Analyser") { AnalyserMenu(m: Shared.model) }
+            CommandMenu("Markers") { MarkersMenu(m: Shared.model) }
+            CommandGroup(before: .toolbar) { ViewMenu(ui: Shared.ui, prefs: Shared.chartPrefs) }
+            // Where New would be: the app has one analyser to show, and saves sweeps instead.
+            CommandGroup(replacing: .newItem) { FileMenu(m: Shared.model) }
+        }
+
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject private var look = Look.shared
+
+    var body: some View {
+        Form {
+            Toggle("Glass look", isOn: $look.preferred)
+                .disabled(!Look.available)
+            Text(Look.available ? "Liquid Glass on the buttons, the read-outs and the labels over the charts."
+                                : "Liquid Glass needs macOS 26 or later.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .frame(width: 420)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// VMATVNA_SNAPSHOT: writes the main window as a picture, for screenshots and for checking
+/// the layout where the screen can't be recorded.
+enum Snapshot {
+    static func schedule(to path: String) {
+        let delay = Double(ProcessInfo.processInfo.environment["VMATVNA_SNAPSHOT_DELAY"] ?? "") ?? 3
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay - 1) {
+            for f in Prefs.startMarkers { Shared.model.addMarker(at: f) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { take(to: path) }
+    }
+
+    private static func take(to path: String) {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+              let view = window.contentView?.superview ?? window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+        }
+        if ProcessInfo.processInfo.environment["VMATVNA_SNAPSHOT_QUIT"] == "1" { NSApp.terminate(nil) }
+    }
+}
