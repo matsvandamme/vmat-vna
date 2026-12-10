@@ -203,7 +203,7 @@ static void set_frequency(uint32_t f)
         }
     }
     last_freq = f;
-    delay_ms(1);  /* settling, as the stock firmware's one tick */
+    delay_ms(2);  /* settling: at least the stock firmware's one tick (a 1 ms wait can end at once) */
 }
 
 /* ---- one receiver state ---- */
@@ -242,7 +242,7 @@ int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
     r->a4.re = r->a4.im = 0;
     if (with_s21) {
         state_pins(4);
-        delay_ms(1);
+        delay_ms(2);
         for (int attempt = 0; attempt < 4; attempt++) {
             bool clip;
             r->a4 = measure_state(4, g, &clip);

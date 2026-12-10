@@ -27,7 +27,8 @@ $CC $CFLAGS -o "$OUT/hann_dump" tests/hann_dump.c src/common/detector.c -lm
 python3 tests/hann_vs_stock.py "$OUT/hann_dump" || status=1
 
 $CC $CFLAGS -o "$OUT/host_shell" tests/host_shell.c $COMMON tests/stub_engine.c -lm
-python3 tests/test_shell.py "$OUT/host_shell" 2>/dev/null || status=1
+$CC $CFLAGS -UIMAGE -DIMAGE=1 -o "$OUT/host_shell_1" tests/host_shell.c $COMMON tests/stub_engine.c -lm
+python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" 2>/dev/null || status=1
 
 TOOLCHAIN_BIN=$(ls -d "$HOME"/Applications/arm-gnu-toolchain/arm-gnu-toolchain-*/bin 2>/dev/null | head -1)
 NM=${TOOLCHAIN_BIN:+$TOOLCHAIN_BIN/}arm-none-eabi-nm

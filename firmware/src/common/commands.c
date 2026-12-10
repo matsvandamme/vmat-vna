@@ -22,7 +22,6 @@ uint32_t sweep_frequency(uint32_t start, uint32_t stop, uint16_t points, uint16_
     return start + (uint32_t)((span * i + (points - 1) / 2) / (points - 1));
 }
 
-#if IMAGE >= 2
 /* A whole number from the shell, in range; false if it isn't one. */
 static bool number(const char *s, uint32_t lo, uint32_t hi, uint32_t *v)
 {
@@ -33,7 +32,6 @@ static bool number(const char *s, uint32_t lo, uint32_t hi, uint32_t *v)
     *v = (uint32_t)x;
     return true;
 }
-#endif
 
 static void cmd_help(int argc, char **argv)
 {
@@ -119,7 +117,6 @@ static void cmd_pwm(int argc, char **argv)
 }
 
 #if IMAGE >= 2
-
 static struct cplx cdiv(struct cplx a, struct cplx b)
 {
     double d = b.re * b.re + b.im * b.im;
@@ -145,6 +142,8 @@ static void raw_s(const struct reading *r, struct cplx *s11, struct cplx *s21)
         s21->im *= k;
     }
 }
+
+#endif
 
 static void cmd_sweep(int argc, char **argv)
 {
@@ -172,6 +171,7 @@ static void cmd_sweep(int argc, char **argv)
     sweep_now.points = (uint16_t)n;
 }
 
+#if IMAGE >= 2
 static void cmd_frequencies(int argc, char **argv)
 {
     (void)argc;
@@ -229,6 +229,8 @@ static void cmd_scan(int argc, char **argv)
     }
 }
 
+#endif
+
 /* `cal`: this image has no calibration; it takes the words the stock firmware does and does
  * nothing with them, so software that switches the correction on and off keeps working. */
 static void cmd_cal(int argc, char **argv)
@@ -241,6 +243,7 @@ static void cmd_cal(int argc, char **argv)
     out_line("usage: cal [load|open|short|thru|done|reset|on|off]");
 }
 
+#if IMAGE >= 2
 static void cmd_vbat(int argc, char **argv)
 {
     (void)argc;
@@ -330,11 +333,11 @@ const struct shell_cmd commands[] = {
     {"LCD_ID", "usage: LCD ID", cmd_lcd_id},
     {"resolution", "usage: LCD resolution", cmd_resolution},
     {"pwm", "usage: pwm {0.0-1.0}", cmd_pwm},
-#if IMAGE >= 2
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},
+    {"cal", "usage: cal [load|open|short|thru|done|reset|on|off] (no calibration in this image)", cmd_cal},
+#if IMAGE >= 2
     {"frequencies", "usage: frequencies", cmd_frequencies},
     {"scan", "usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]", cmd_scan},
-    {"cal", "usage: cal [load|open|short|thru|done|reset|on|off] (no calibration in this image)", cmd_cal},
     {"vbat", "usage: show battery level", cmd_vbat},
     {"ratios", "usage: ratios {frequency(Hz)}: the receiver states as ratios", cmd_ratios},
     {"gains", "usage: gains: measure the four gain steps at 2.6 GHz", cmd_gains},

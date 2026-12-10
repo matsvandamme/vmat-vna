@@ -88,6 +88,7 @@ void board_init(void)
      * vector table at this image, and stop what the bootloader left running. */
     SCB_VTOR = (uint32_t)&vector_table;
     STK_CSR = 0;
+    SCB_ICSR = SCB_ICSR_PENDSTCLR | SCB_ICSR_PENDSVCLR;
     for (int i = 0; i < 3; i++) {
         NVIC_ICER(i) = 0xFFFFFFFF;
         NVIC_ICPR(i) = 0xFFFFFFFF;

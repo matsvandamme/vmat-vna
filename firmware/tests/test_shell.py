@@ -2,7 +2,7 @@
 pseudo-terminal (tests/host_shell.c): its framing is checked against what the stock firmware does
 (docs/device-protocol.md), and vna.py's driver is run against it.
 
-    python3 tests/test_shell.py path/to/host_shell
+    python3 tests/test_shell.py path/to/host_shell path/to/host_shell_image1
 """
 import os
 import re
@@ -19,6 +19,7 @@ sys.path.insert(0, ROOT)
 import vna  # noqa: E402
 
 SERVER = None
+SERVER_1 = None
 PROMPT = b"ch> "
 
 
@@ -136,8 +137,28 @@ class Driver(unittest.TestCase):
         self.assertEqual(len(raw), 51)
 
 
+class Image1(unittest.TestCase):
+    """Image 1 measures nothing, but answers enough for `vna.py id` to work."""
+
+    def test_identity_through_the_driver(self):
+        proc = subprocess.Popen([SERVER_1], stdout=subprocess.PIPE, text=True)
+        port = proc.stdout.readline().strip()
+        try:
+            with vna.NanoVNA(port) as v:
+                self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
+                self.assertEqual(v.identity["firmware"], "open-0.1.0-i1")
+                self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
+                self.assertEqual(v.device_calibration(), [])
+                self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+
+
 if __name__ == "__main__":
     SERVER = sys.argv.pop(1)
+    SERVER_1 = sys.argv.pop(1)
     result = unittest.main(exit=False, verbosity=0).result
     n = result.testsRun
     bad = len(result.failures) + len(result.errors)
