@@ -137,6 +137,19 @@ final class VNAModel: ObservableObject {
     /// Bands of your own, beside the built-in ones.
     @Published private(set) var bands: [Band]
 
+    // Logging over time: a reading from each sweep, or one every so often.
+    @Published private(set) var logging = false
+    @Published private(set) var logTarget = LogTarget.dip
+    /// Seconds between readings; 0 takes one from every sweep.
+    @Published private(set) var logInterval = 0.0
+    /// The sweep is narrowed to the frequency being logged, for several readings a second.
+    @Published private(set) var logNarrow = false
+    @Published private(set) var logSamples: [LogSample] = []
+    @Published private(set) var logStarted: Date?
+    @Published private(set) var logFile: URL?
+    /// Sweeps since the log started that had nothing at the target.
+    @Published private(set) var logMisses = 0
+
     /// What the app has to tell you: a warning or a refusal, or word that something was done.
     /// Shown in the status line under the charts.
     @Published var notice: Notice?
@@ -182,6 +195,12 @@ final class VNAModel: ObservableObject {
     private var loadedSet: (set: CalibrationSet, terms: CalibrationSet.Terms, modified: Date?)?
     /// The sweep to go back to when tuning stops.
     private var beforeTuning: (start: Double, stop: Double, points: Int)?
+    /// The same for a log that narrowed the sweep, and the log's open file.
+    private var beforeLogging: (start: Double, stop: Double, points: Int)?
+    private var logHandle: FileHandle?
+    private var nextLogDue = Date.distantPast
+    /// Continuous sweeping was switched on by the log, and goes off with it.
+    private var logStartedContinuous = false
     /// The local API's requests for a sweep, answered with the next one that completes.
     private var sweepWaiters: [(Result<Sweep, Error>) -> Void] = []
     /// Several settings are changing together: one sweep afterwards, not one for each.
@@ -258,6 +277,8 @@ final class VNAModel: ObservableObject {
         }
         if connected, !demo, !ports.contains(selectedPort) { dropConnection("The analyser was unplugged") }
         if connected, !sweeping, Date() >= nextBattery { readBattery() }
+        // A log with an interval sweeps when its next reading is due.
+        if logging, connected, !continuous, !sweeping, !calibrating, Date() >= nextLogDue { runSweep() }
     }
 
     private func open(_ path: String) {
@@ -313,6 +334,7 @@ final class VNAModel: ObservableObject {
         nextRetry = Date().addingTimeInterval(2)
         queue.async { self.device = nil }
         if tuning { stopTuning() }  // nothing sweeps now; this puts the range back
+        if logging { stopLogging() }  // what was logged stays in its file
         answerWaiters(.failure(VNAError.io(why)))
     }
 
@@ -355,6 +377,7 @@ final class VNAModel: ObservableObject {
         tuning = false
         beforeTuning = nil
         tuneTrail = []
+        if logging { stopLogging() }
         answerWaiters(.failure(VNAError.io("The analyser was changed")))
         demo = on
         queue.async { self.device = nil }
@@ -510,6 +533,7 @@ final class VNAModel: ObservableObject {
         continuous = false
         answerWaiters(.failure(VNAError.refused(why)))
         if tuning { stopTuning() }
+        if logging { stopLogging() }
         message = why
     }
 
@@ -557,6 +581,7 @@ final class VNAModel: ObservableObject {
             notice = nil
         }
         answerWaiters(.success(result))
+        if logging { takeLogReading(result) }
         if tuning, let reading = tuneReading {
             tuneTrail.append(reading.dipFreq)
             if tuneTrail.count > 240 { tuneTrail.removeFirst(tuneTrail.count - 240) }
@@ -790,7 +815,7 @@ final class VNAModel: ObservableObject {
         if !demo { Prefs.store.set(source.stored, forKey: "calSource") }
         if tuning {
             // The tuning sweep has to fit the new calibration's range, or tuning stops.
-            if tuneStart < tuneRoom.lowerBound || tuneStop > tuneRoom.upperBound {
+            if tuneStart < calRoom.lowerBound || tuneStop > calRoom.upperBound {
                 stopTuning()
                 message = "Tuning stopped: the band is outside the calibration now in use"
             } else {
@@ -809,6 +834,121 @@ final class VNAModel: ObservableObject {
         let terms = try set.terms()
         loadedSet = (set, terms, modified)
         return (set, terms)
+    }
+
+    // MARK: Logging
+
+    static let logIntervals: [Double] = [0, 1, 5, 10, 30, 60, 300, 900]
+    /// Readings kept in memory for the chart; the file keeps them all.
+    static let maxLogSamples = 50_000
+    /// How wide the sweep is around a frequency logged with a narrow sweep, and its points.
+    static let narrowLogSpan = 10_000.0
+    static let narrowLogPoints = 11
+
+    /// Starts a log. Returns why it can't, or nil.
+    @discardableResult
+    func startLogging(_ target: LogTarget, interval: Double, narrow: Bool) -> String? {
+        guard connected else { return "The analyser isn't connected" }
+        guard !calibrating, !tuning else { return "Stop \(tuning ? "tuning" : "the calibration") first: a log needs the sweep" }
+        guard !logging else { return "A log is running already" }
+        guard interval >= 0, interval <= 86_400 else { return "The interval has to be between 0 s (every sweep) and a day" }
+        var narrowRange: (Double, Double)?
+        if case let .frequency(f) = target {
+            guard (SweepPlan.minHz...SweepPlan.maxHz).contains(f) else { return "\(Fmt.hz(f)) is outside the analyser's range" }
+            if narrow {
+                let room = calRoom
+                let a = max(f - Self.narrowLogSpan / 2, room.lowerBound), b = min(f + Self.narrowLogSpan / 2, room.upperBound)
+                guard b > a else { return "\(Fmt.hz(f, maxDecimals: 6)) is outside the calibration in use" }
+                narrowRange = (a, b)
+            } else if f < start || f > stop {
+                return "\(Fmt.hz(f, maxDecimals: 6)) is outside the sweep (\(Fmt.hz(start, maxDecimals: 3)) – \(Fmt.hz(stop, maxDecimals: 3))). Widen the sweep, or log with a narrow sweep around it."
+            }
+        } else if narrow {
+            return "A narrow sweep needs a frequency to sweep around; the dip has none until it is found"
+        }
+        // The file first: a log that can't be written isn't started.
+        let started = Date()
+        let url = LogFile.directory.appendingPathComponent(LogFile.name(for: started))
+        do {
+            try FileManager.default.createDirectory(at: LogFile.directory, withIntermediateDirectories: true)
+            try (LogFile.header + "\n").write(to: url, atomically: true, encoding: .utf8)
+            logHandle = try FileHandle(forWritingTo: url)
+            _ = try logHandle?.seekToEnd()
+        } catch {
+            return "The log file couldn't be written: \(error.localizedDescription)"
+        }
+        logTarget = target
+        logInterval = interval
+        logNarrow = narrowRange != nil
+        logSamples = []
+        logMisses = 0
+        logStarted = started
+        logFile = url
+        nextLogDue = .distantPast
+        logging = true
+        if let (a, b) = narrowRange {
+            beforeLogging = (start, stop, points)
+            together {
+                setRange(start: a, stop: b)
+                setPoints(Self.narrowLogPoints)
+            }
+        }
+        logStartedContinuous = interval == 0 && !continuous
+        if interval == 0 { setContinuous(true) } else if !sweeping { runSweep() }
+        return nil
+    }
+
+    func stopLogging() {
+        guard logging else { return }
+        logging = false
+        try? logHandle?.close()
+        logHandle = nil
+        if logStartedContinuous {
+            logStartedContinuous = false
+            continuous = false
+            if sweeping { requestCancel(true) }
+        }
+        if let before = beforeLogging {
+            beforeLogging = nil
+            together {
+                setRange(start: before.start, stop: before.stop)
+                setPoints(before.points)
+            }
+        }
+        if let logFile { note("Logged \(logSamples.count) readings to “\(logFile.lastPathComponent)”") }
+    }
+
+    /// Takes the reading of a finished sweep, if one is due.
+    private func takeLogReading(_ sweep: Sweep) {
+        let now = Date()
+        // A little slack, so a reading due during the sweep isn't put off to the next one.
+        guard now.addingTimeInterval(0.25) >= nextLogDue else { return }
+        guard let sample = LogSample.from(sweep, target: logTarget, at: now) else {
+            logMisses += 1
+            if logMisses == 1 { message = "This sweep has no reading \(logTarget.title). The log goes on, and leaves a gap." }
+            return
+        }
+        nextLogDue = now.addingTimeInterval(logInterval)
+        logSamples.append(sample)
+        if logSamples.count > Self.maxLogSamples { logSamples.removeFirst(logSamples.count - Self.maxLogSamples) }
+        if let data = (LogFile.line(sample) + "\n").data(using: .utf8) {
+            do { try logHandle?.write(contentsOf: data) } catch { message = "The log file couldn't be written: \(error.localizedDescription)" }
+        }
+    }
+
+    /// Saves a copy of the log file somewhere else.
+    func exportLog() {
+        guard let logFile else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = logFile.lastPathComponent
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            try FileManager.default.copyItem(at: logFile, to: url)
+            note("Saved \(url.lastPathComponent)")
+        } catch {
+            message = "Couldn't save \(url.lastPathComponent): \(error.localizedDescription)"
+        }
     }
 
     // MARK: Tuning
@@ -861,8 +1001,9 @@ final class VNAModel: ObservableObject {
     /// were come back then.
     func startTuning() {
         guard connected, !calibrating, !tuning else { return }
+        if logging { message = "Stop the log first: tuning has a sweep of its own"; return }
         // A calibration kept on this Mac holds for its own range only: the band has to be inside it.
-        let room = tuneRoom
+        let room = calRoom
         if tuneStart < room.lowerBound || tuneStop > room.upperBound, case let .set(name) = calSource {
             message = "The band \(Fmt.hz(tuneStart, maxDecimals: 3)) – \(Fmt.hz(tuneStop, maxDecimals: 3)) is outside calibration “\(name)”, "
                 + "which covers \(Fmt.hz(room.lowerBound, maxDecimals: 3)) – \(Fmt.hz(room.upperBound, maxDecimals: 3)). Choose another band or calibration."
@@ -891,7 +1032,7 @@ final class VNAModel: ObservableObject {
     }
 
     /// Where a tuning sweep may go: the analyser's range, or the range of the calibration in use.
-    private var tuneRoom: ClosedRange<Double> {
+    private var calRoom: ClosedRange<Double> {
         if case let .set(name) = calSource, let set = calSets.first(where: { $0.name == name }) { return set.start...set.stop }
         return SweepPlan.minHz...SweepPlan.maxHz
     }
@@ -899,7 +1040,7 @@ final class VNAModel: ObservableObject {
     /// The tuning sweep: the band in the middle, moved inside the analyser's range, or the
     /// calibration's, if it has to be, and cut to fit.
     private func applyTuneSweep() {
-        let room = tuneRoom
+        let room = calRoom
         let width = min(tuneSpan, room.upperBound - room.lowerBound)
         var a = (tuneStart + tuneStop) / 2 - width / 2
         var b = a + width

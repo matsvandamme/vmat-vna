@@ -7,6 +7,7 @@ enum Shared {
     static let chartPrefs = ChartPrefs()
     static let hover = ChartHover()
     static let wizard = CalWizard(model)
+    static let logSetup = LogSetup()
     static let api: APIServer = {
         let api = APIServer(model: model, wizard: wizard)
         api.start()
@@ -264,6 +265,12 @@ enum Snapshot {
         }
         if ProcessInfo.processInfo.environment["VMATVNA_SETTINGS"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Shared.openSettings?() }
+        }
+        // VMATVNA_LOG=dip|<frequency>, in a demo copy: a log starts once the first sweep is in.
+        if Prefs.testCopy, let what = ProcessInfo.processInfo.environment["VMATVNA_LOG"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                Shared.model.startLogging(what == "dip" ? .dip : .frequency(Fmt.parseHz(what) ?? 868e6), interval: 0, narrow: false)
+            }
         }
         // VMATVNA_WIZARD=auto|show, in a demo copy: the calibration wizard runs by itself.
         if Prefs.testCopy, let mode = ProcessInfo.processInfo.environment["VMATVNA_WIZARD"] {

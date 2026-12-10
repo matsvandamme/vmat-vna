@@ -125,7 +125,7 @@ class Direct(unittest.TestCase):
         self.assertNotIn("points_shown", s)
 
     def test_tools_that_need_the_app(self):
-        for name in ("set_limits", "tune", "set_markers", "show_kept_sweep", "set_sweep"):
+        for name in ("set_limits", "tune", "set_markers", "show_kept_sweep", "set_sweep", "start_logging", "get_log"):
             text, err = call(name)
             self.assertTrue(err)
             self.assertIn("needs VMAT VNA.app", text)
@@ -376,6 +376,18 @@ class ThroughTheApp(unittest.TestCase):
         self.assertEqual(self.asked("POST", "/calibration/measure"), [{"standard": "open"}])
         self.assertIn("Is the OPEN on port 1?", state["do_next"])
         self.assertIn("SHORT", state["do_next"])
+
+    def test_logging_goes_to_the_app(self):
+        StubApp.replies.update({("POST", "/log/start"): (200, {"logging": True}), ("POST", "/log/stop"): (200, {"logging": False}),
+                                ("GET", "/log"): (200, {"logging": True, "readings": 3}),
+                                ("GET", "/log/data"): (200, {"columns": ["time"], "rows": [["a"], ["b"], ["c"]]})})
+        out, err = call("start_logging", freq_hz=868e6, narrow=True)
+        self.assertFalse(err, out)
+        self.assertEqual(self.asked("POST", "/log/start"), [{"interval_s": 0.0, "narrow": True, "freq_hz": 868e6}])
+        log, _ = call("get_log", rows=10)
+        self.assertEqual(log["readings_shown"]["rows"], [["a"], ["b"], ["c"]])
+        self.assertNotIn("readings_shown", call("get_log")[0])
+        self.assertEqual(call("stop_logging")[0], {"logging": False})
 
     def test_limits_markers_and_tuning(self):
         StubApp.replies.update({("POST", "/limits"): (200, {"verdict": "pass", "limits": []}),

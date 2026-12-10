@@ -40,6 +40,24 @@ enum JSONValue {
     }
 }
 
+extension LogQuantity {
+    var apiName: String {
+        switch self {
+        case .swr: return "swr"
+        case .returnLoss: return "return_loss_db"
+        case .resistance: return "r_ohm"
+        case .reactance: return "x_ohm"
+        case .s21dB: return "s21_db"
+        case .dipFreq: return "dip_freq_hz"
+        }
+    }
+
+    init?(apiName: String) {
+        guard let q = LogQuantity.allCases.first(where: { $0.apiName == apiName }) else { return nil }
+        self = q
+    }
+}
+
 extension Limit.Quantity {
     /// The names the API uses.
     var apiName: String {
@@ -66,6 +84,7 @@ extension VNAModel {
             "calibration": calibrationDict(),
             "making_calibration": calibrating,
             "tuning": tuning,
+            "logging": logging,
             "markers": markersList(),
             "limits": ["verdict": verdictName, "switched_on": limits.filter(\.enabled).count],
             "kept_sweeps_shown": references.map(\.name),
@@ -196,6 +215,40 @@ extension VNAModel {
             d["sweeps_since_start"] = tuneTrail.count
         }
         return d
+    }
+
+    func logDict(quantity: LogQuantity = .swr) -> [String: Any] {
+        var d: [String: Any] = ["logging": logging, "readings": logSamples.count, "sweeps_without_reading": logMisses,
+                                "interval_s": logInterval, "narrow_sweep": logNarrow]
+        switch logTarget {
+        case let .frequency(f): d["target"] = ["freq_hz": f]
+        case .dip: d["target"] = "dip"
+        }
+        if let logStarted { d["started"] = JSONValue.time(logStarted) }
+        if let logFile { d["file"] = logFile.path }
+        if let first = logSamples.first, let last = logSamples.last {
+            d["duration_s"] = JSONValue.number(last.time.timeIntervalSince(first.time), digits: 1)
+            d["last"] = logRow(last)
+        }
+        var stats: [String: Any] = [:]
+        for q in LogQuantity.allCases {
+            guard let s = LogStats.of(logSamples, q) else { continue }
+            let digits = q == .dipFreq ? 0 : 4
+            stats[q.apiName] = ["min": JSONValue.number(s.min, digits: digits), "max": JSONValue.number(s.max, digits: digits),
+                                "mean": JSONValue.number(s.mean, digits: digits), "first": JSONValue.number(s.first, digits: digits),
+                                "last": JSONValue.number(s.last, digits: digits)]
+        }
+        d["stats"] = stats
+        return d
+    }
+
+    static let logColumns = ["time", "freq_hz", "swr", "return_loss_db", "r_ohm", "x_ohm", "s21_db", "dip_freq_hz"]
+
+    func logRow(_ s: LogSample) -> [Any] {
+        [JSONValue.time(s.time), JSONValue.hz(s.freq), JSONValue.number(RF.swr(s.s11), digits: 4),
+         JSONValue.number(RF.returnLoss(s.s11), digits: 3), JSONValue.number(RF.impedance(s.s11).re, digits: 3),
+         JSONValue.number(RF.impedance(s.s11).im, digits: 3), s.hasS21 ? JSONValue.number(RF.db(s.s21), digits: 3) : NSNull(),
+         JSONValue.hz(s.dipFreq)]
     }
 
     func keptSweepsList() -> [[String: Any]] {

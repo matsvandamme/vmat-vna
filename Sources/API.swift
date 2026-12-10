@@ -168,6 +168,10 @@ final class APIServer {
         ("POST", "/calibration/save", "keep the finished calibration, and use it"),
         ("POST", "/calibration/cancel", "abandon the calibration being made"),
         ("POST", "/calibration/delete", "delete a set: name"),
+        ("GET", "/log", "the log: what it follows, how many readings, and their lowest, highest, mean and last"),
+        ("GET", "/log/data", "the log's readings: rows=500 at most, thinned evenly, by=swr keeps each stretch's extremes"),
+        ("POST", "/log/start", "start a log: freq_hz (or none for the dip), interval_s (0: every sweep), narrow"),
+        ("POST", "/log/stop", "stop the log; its CSV file stays"),
         ("POST", "/device/recall", "load one of the analyser's save slots and use its calibration: slot 0 to 6"),
         ("POST", "/device/save", "keep the analyser's own calibration in a save slot: slot 0 to 6"),
         ("GET", "/screenshot", "the analyser's own screen: PNG, base64"),
@@ -385,6 +389,26 @@ final class APIServer {
             }
             m.deleteCalibration(name)
             reply(200, m.calibrationDict())
+
+        case ("GET", "/log"):
+            reply(200, m.logDict())
+
+        case ("GET", "/log/data"):
+            let rows = min(max(Int(req.query["rows"] ?? "") ?? 500, 4), 5000)
+            let by = (req.query["by"]).flatMap(LogQuantity.init(apiName:)) ?? .swr
+            let shown = LogThinning.thin(m.logSamples, to: rows, by: by)
+            reply(200, ["columns": VNAModel.logColumns, "rows": shown.map(m.logRow), "of_readings": m.logSamples.count])
+
+        case ("POST", "/log/start"):
+            let target: LogTarget = number("freq_hz").map { .frequency($0) } ?? .dip
+            if let problem = m.startLogging(target, interval: number("interval_s") ?? 0, narrow: json["narrow"] as? Bool ?? false) {
+                return refused(problem)
+            }
+            reply(200, m.logDict())
+
+        case ("POST", "/log/stop"):
+            m.stopLogging()
+            reply(200, m.logDict())
 
         case ("POST", "/device/recall"), ("POST", "/device/save"):
             guard let slot = number("slot").map({ Int($0) }), DeviceCal.slots.contains(slot) else { return bad("Give slot: 0 to 6") }

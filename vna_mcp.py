@@ -248,6 +248,31 @@ APP_TOOLS = [
         "inputSchema": {"type": "object", "properties": {"on": {"type": "boolean"}, "start_hz": HZ, "stop_hz": HZ}},
     },
 ]
+APP_TOOLS += [
+    {
+        "name": "start_logging",
+        "description": "Record a reading over time: at freq_hz, or without it at the dip (wherever the lowest SWR is). "
+                       "interval_s 0 takes one from every sweep (the app then sweeps continuously); more takes one "
+                       "every so often. narrow=true (with freq_hz) narrows the sweep to that frequency for several "
+                       "readings a second; the sweep there was comes back when the log stops. Readings go to a CSV "
+                       "file as they come. For watching drift, a temperature change, or someone trimming an antenna." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {
+            "freq_hz": HZ, "interval_s": {"type": "number", "minimum": 0, "maximum": 86400, "default": 0},
+            "narrow": {"type": "boolean", "default": False}}},
+    },
+    {
+        "name": "stop_logging",
+        "description": "Stop the log. Its file stays; the reply says where." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_log",
+        "description": "The log so far: what it follows, how many readings over how long, the lowest, highest, mean, "
+                       "first and last of each quantity, and with rows > 0 some of the readings themselves (thinned "
+                       "evenly, keeping each stretch's highest and lowest SWR)." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {"rows": {"type": "integer", "minimum": 0, "maximum": 2000, "default": 0}}},
+    },
+]
 APP_ONLY = {t["name"] for t in APP_TOOLS}
 TOOLS += APP_TOOLS
 
@@ -639,6 +664,21 @@ def call_app_tool(client, status, name, a):
         return client.call("GET", "/limits")
     if name == "set_limits":
         return client.call("POST", "/limits", {"limits": a["limits"]})
+    if name == "start_logging":
+        need_connected(status)
+        body = {"interval_s": float(a.get("interval_s", 0)), "narrow": bool(a.get("narrow", False))}
+        if "freq_hz" in a:
+            body["freq_hz"] = a["freq_hz"]
+        return client.call("POST", "/log/start", body)
+    if name == "stop_logging":
+        return client.call("POST", "/log/stop", {})
+    if name == "get_log":
+        out = client.call("GET", "/log")
+        rows = int(a.get("rows", 0))
+        if rows > 0:
+            data = client.call("GET", f"/log/data?rows={max(rows, 4)}")
+            out["readings_shown"] = {"columns": data["columns"], "rows": data["rows"][:rows] if rows < 4 else data["rows"]}
+        return out
     if name == "tune":
         if not a:
             return client.call("GET", "/tune")

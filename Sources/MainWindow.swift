@@ -6,7 +6,7 @@ import SwiftUI
 
 /// What the panel on the right can show.
 enum Tool: String, CaseIterable, Identifiable {
-    case markers, calibration, tune, compare, limits
+    case markers, calibration, tune, compare, limits, log
 
     var id: String { rawValue }
 
@@ -17,6 +17,18 @@ enum Tool: String, CaseIterable, Identifiable {
         case .tune: return "Tune"
         case .compare: return "Compare"
         case .limits: return "Limits"
+        case .log: return "Log"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .markers: return "flag"
+        case .calibration: return "checkmark.seal"
+        case .tune: return "tuningfork"
+        case .compare: return "square.on.square"
+        case .limits: return "ruler"
+        case .log: return "clock.arrow.circlepath"
         }
     }
 }
@@ -131,7 +143,7 @@ private struct ToolPanelToggle: View {
 
     var body: some View {
         Button { ui.showInspector.toggle() } label: { Label("Tools", systemImage: "sidebar.trailing") }
-            .help(ui.showInspector ? "Hide the tool panel" : "Show the tool panel: Markers, Calibrate, Tune, Compare, Limits")
+            .help(ui.showInspector ? "Hide the tool panel" : "Show the tool panel: Markers, Calibrate, Tune, Compare, Limits, Log")
     }
 }
 
@@ -247,13 +259,23 @@ struct ToolPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Symbols: the names don't fit side by side. Each has its name as help and for VoiceOver.
             Picker("Tool", selection: $ui.tool) {
-                ForEach(Tool.allCases) { Text($0.title).tag($0) }
+                ForEach(Tool.allCases) { tool in
+                    Image(systemName: tool.symbol)
+                        .help(tool.title)
+                        .accessibilityLabel(tool.title)
+                        .tag(tool)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.top, 10)
+            Text(ui.tool.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
             Divider()
             Group {
                 switch ui.tool {
@@ -262,6 +284,7 @@ struct ToolPanel: View {
                 case .tune: TuneTool(m: m)
                 case .compare: CompareTool(m: m, ui: ui)
                 case .limits: LimitsTool(m: m)
+                case .log: LogTool(m: m, setup: Shared.logSetup)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
