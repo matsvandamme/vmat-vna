@@ -20,8 +20,8 @@ Open, in order of how much they matter:
 
 1. What the third port-1 receiver state physically is (the arithmetic is known; see section 1).
 2. What the four positions of the gain select (PC1, PC2) are in dB.
-3. Which of PB8/PB9 is the I2C clock, and the Si5351's start-up register table.
-4. Why 301 points is slower per point in the stock firmware.
+3. ~~Which of PB8/PB9 is the I2C clock, and the Si5351's start-up register table.~~ Settled on 2026-12-11 (section 2).
+4. Why 301 points is slower per point in the stock firmware (measured on the unit on 2026-12-11: it depends on range and step, not on the point count alone; see docs/device-protocol.md).
 5. Whether the receiver needs the low-frequency fudge factors the stock firmware applies below 7.5 MHz.
 
 Three corrections to the first study:
@@ -152,7 +152,9 @@ Signal-generator mode (`0x08011700`): R4 of no. 1 = `0x00855004 | (power level 0
 
 ### Si5351 (MS5351M), bit-banged I2C
 
-- I2C on PB8/PB9, open-drain, write address `0xC0`. **Not determined:** which pin is the clock.
+- I2C on PB8/PB9, open-drain, write address `0xC0` (7-bit `0x60`). **Established** (2026-12-11): **PB8 is the clock (SCL), PB9 the data (SDA).** The byte writer `0x08014DD0` puts each bit on PB9 (pin mask `0x200`, MSB first), then pulses PB8 (`0x100`) high and low, and releases PB9 after the eighth bit; start `0x08014E38` drops PB9 while PB8 is high, stop `0x08014E7C` raises PB9 while PB8 is high, and the acknowledge read `0x08014EB0` raises PB8 and samples PB9. Pins are written through BSRR (`0x08012FCE`) on GPIOB (`0x40010C00`).
+- Bus speed: the delay between edges (`0x08014DC4`) is a two-iteration loop, so the clock runs near 1 MHz, above the Si5351's 400 kHz rating. **Established** that the stock firmware does this; a new firmware may run slower.
+- Register writes go through `0x08026D7C` (one register) and `0x08026DC0` (a run of registers): start, address byte, register, data, stop; a missing acknowledge ends the transfer with a stop. **Established.**
 - The driver is the published one from `ttrftech/NanoVNA` (`si5351.c`), register for register, with a **24 MHz** reference (`0x0802C07C`, constant 24 000 000). **Established.**
 - `0x0802C138(f, 12000, drive)`: CLK0 = *f* + 12 kHz, CLK1 = *f*, drive strength code 0 (2 mA).
   - Up to 100 MHz: PLL fixed at 768 MHz (32 × 24 MHz), fractional output dividers. Output R divider ÷64 up to 500 kHz and ÷8 up to 4 MHz.
@@ -160,7 +162,21 @@ Signal-generator mode (`0x08011700`): R4 of no. 1 = `0x00855004 | (power level 0
   - In the upper two bands CLK2 is set to 8 MHz, as in the open driver, where it clocked an audio codec. **Not determined** whether anything uses it on this board.
   - When the band changes: PLL reset (register 177 = `0xAC`), outputs re-enabled, one-tick wait.
 - Switching on (`0x0802C030`): register 16 = `0x4C`, register 3 = `0x00`. Switching off for the ADF range (`0x0802C00C`): register 3 = `0xFF`, register 16 = `0x80`.
-- **Not determined:** the start-up table written by `0x0802C054`.
+- Start-up table, written by `0x0802C054` from a length-prefixed list at `0x0803079C`. **Established** (2026-12-11), in order:
+
+  | Registers | Value | Meaning |
+  |---|---|---|
+  | 3 | `FF` | all outputs disabled |
+  | 16–18 | `80 80 80` | CLK0–CLK2 powered down |
+  | 183 | `C0` | crystal load 10 pF |
+  | 26–33 | `00 01 00 0E 00 00 00 00` | PLL A: P3 = 1, P1 = 3584, P2 = 0, i.e. ×32 = 768 MHz from 24 MHz |
+  | 34–41 | the same | PLL B ×32 |
+  | 177 | `A0` | reset PLL A and B |
+  | 58–65 | `00 01 00 32 00 00 00 00` | MultiSynth 2: P1 = 12800, divider 104 |
+  | 18 | `6C` | CLK2 on, integer mode, from PLL B, MultiSynth source, 2 mA |
+  | 3 | `00` | outputs enabled |
+
+  This is the table of the published `ttrftech/NanoVNA` driver, register for register; CLK2 comes out at 768 / 104 = 7.38 MHz. **Not determined:** whether anything on this board uses CLK2.
 
 ## 3. Hardware revisions
 
@@ -338,8 +354,6 @@ Power: recovery assumes the unit can be switched off with its power switch. The 
 |---|---|
 | What state 3 measures physically | Image 2: the three ratios with open, short and load on port 1; or tracing the SP4T on the board, which needs the case open |
 | Gain of the four PC1/PC2 steps | The same start-up measurement the stock firmware does (reference state at each step), printed over USB |
-| Which of PB8/PB9 is the I2C clock | Decoding the bit-bang routines at `0x08014DD0`–`0x08014EB0` |
-| Si5351 start-up table | Decoding `0x0802C054` |
 | Why 301 points is slower in stock | Timing stock sweeps of 250 to 301 points; of no consequence for a new firmware |
 | Whether the sub-7.5 MHz factors are needed | Comparing calibrated results below 7.5 MHz with and without them on hardware |
 | Crystal or TCXO for the 24 MHz reference | The board marking, which needs the case open; frequency accuracy can be measured against a known source instead |
