@@ -1,0 +1,393 @@
+// Local JSON API, so scripts (vna.py, the MCP server) can use the analyser while the app owns
+// its serial port. Bound to 127.0.0.1 only.
+//
+// It refuses anything a web page could send: requests carrying an Origin header (browser
+// CSRF), a Host other than 127.0.0.1/localhost (DNS rebinding), and POSTs that aren't
+// application/json.
+
+import Foundation
+import Network
+
+final class APIServer {
+    /// A test copy (VMATVNA_DEMO) gets its own port, so it can run beside the installed app.
+    static let port: UInt16 = UInt16(ProcessInfo.processInfo.environment["VMATVNA_API_PORT"] ?? "") ?? (Prefs.testCopy ? 53996 : 53006)
+
+    private let model: VNAModel
+    private let wizard: CalWizard
+    private let queue = DispatchQueue(label: "vmatvna.api")
+    private var listener: NWListener?
+
+    init(model: VNAModel, wizard: CalWizard) {
+        self.model = model
+        self.wizard = wizard
+    }
+
+    func start() {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!)
+        params.allowLocalEndpointReuse = true
+        do {
+            let l = try NWListener(using: params)
+            l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+            l.stateUpdateHandler = { [weak self] state in
+                let text: String?
+                switch state {
+                case .ready: text = "http://127.0.0.1:\(Self.port)"
+                case let .failed(e): text = "Not running: \(e.localizedDescription)"
+                default: text = nil
+                }
+                if let text { DispatchQueue.main.async { self?.model.apiStatus = text } }
+            }
+            l.start(queue: queue)
+            listener = l
+        } catch {
+            model.apiStatus = "Not running: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: HTTP
+
+    private struct Request {
+        let method: String
+        let path: String
+        let query: [String: String]
+        let headers: [String: String]
+        let body: Data
+    }
+
+    private func accept(_ c: NWConnection) {
+        c.start(queue: queue)
+        receive(c, Data())
+    }
+
+    private func receive(_ c: NWConnection, _ buffer: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
+            guard let self else { return }
+            var buf = buffer
+            if let data { buf.append(data) }
+            if let req = Self.parse(buf) {
+                self.handle(req, c)
+            } else if complete || error != nil || buf.count > 1 << 20 {
+                c.cancel()
+            } else {
+                self.receive(c, buf)
+            }
+        }
+    }
+
+    /// Returns nil until the headers and the full Content-Length body have arrived.
+    private static func parse(_ buf: Data) -> Request? {
+        guard let sep = buf.range(of: Data("\r\n\r\n".utf8)),
+              let head = String(data: buf[..<sep.lowerBound], encoding: .utf8) else { return nil }
+        let lines = head.components(separatedBy: "\r\n")
+        let first = lines[0].split(separator: " ")
+        guard first.count >= 2 else { return nil }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        let body = buf[sep.upperBound...]
+        guard body.count >= length else { return nil }
+        let target = String(first[1])
+        let parts = target.split(separator: "?", maxSplits: 1)
+        var query: [String: String] = [:]
+        if parts.count == 2 {
+            for pair in parts[1].split(separator: "&") {
+                let kv = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+                query[kv[0]] = kv.count > 1 ? kv[1] : ""
+            }
+        }
+        return Request(method: String(first[0]), path: String(parts.first ?? ""), query: query,
+                       headers: headers, body: Data(body.prefix(length)))
+    }
+
+    private func send(_ c: NWConnection, _ status: Int, _ obj: Any) {
+        let body = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data()
+        let reasons = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+                       409: "Conflict", 415: "Unsupported Media Type", 504: "Gateway Timeout"]
+        let head = "HTTP/1.1 \(status) \(reasons[status] ?? "Error")\r\nContent-Type: application/json\r\n" +
+            "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        c.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in c.cancel() })
+    }
+
+    private func handle(_ req: Request, _ c: NWConnection) {
+        if req.headers["origin"] != nil {
+            return send(c, 403, ["error": "Browser requests are not allowed"])
+        }
+        let host = (req.headers["host"] ?? "").split(separator: ":").first.map(String.init) ?? ""
+        guard host == "127.0.0.1" || host == "localhost" else {
+            return send(c, 403, ["error": "Bad Host header"])
+        }
+        var json: [String: Any] = [:]
+        if req.method == "POST" {
+            guard (req.headers["content-type"] ?? "").hasPrefix("application/json") else {
+                return send(c, 415, ["error": "POST bodies must be application/json"])
+            }
+            if !req.body.isEmpty {
+                guard let obj = try? JSONSerialization.jsonObject(with: req.body) as? [String: Any] else {
+                    return send(c, 400, ["error": "Body must be a JSON object"])
+                }
+                json = obj
+            }
+        }
+        DispatchQueue.main.async {
+            // Each request is answered once: by its route, or by the clock when a sweep never ends.
+            var answered = false
+            self.route(req, json) { status, obj in
+                guard !answered else { return }
+                answered = true
+                self.send(c, status, obj)
+            }
+        }
+    }
+
+    // MARK: Routes (main thread)
+
+    static let endpoints: [(method: String, path: String, what: String)] = [
+        ("GET", "/status", "the analyser, the sweep settings, the calibration in use, markers, limits"),
+        ("GET", "/sweep", "the sweep on the charts: what it says, and every point (data=0 leaves the points out)"),
+        ("POST", "/sweep", "run a sweep and wait for it: start_hz, stop_hz, points, all optional"),
+        ("POST", "/settings", "start_hz, stop_hz, points, continuous, calibration (a set's name, or \"device\")"),
+        ("GET", "/analysis", "the sweep on the charts read with your thresholds: swr=2, drop_db=3"),
+        ("GET", "/markers", "the markers and their readings"),
+        ("POST", "/markers", "replace them: freqs_hz, or lowest_swr, or swr_edges"),
+        ("GET", "/limits", "the limits and whether the sweep keeps to each"),
+        ("POST", "/limits", "replace them: limits [{quantity, side, value, start_hz, stop_hz}]"),
+        ("GET", "/tune", "the band being tuned for and what the sweep says about it"),
+        ("POST", "/tune", "on, and optionally start_hz, stop_hz, sweep_width_hz, points"),
+        ("GET", "/sweeps", "the kept sweeps"),
+        ("GET", "/sweeps/data", "one kept sweep's points: name"),
+        ("POST", "/sweeps/keep", "keep the sweep on the charts: name"),
+        ("POST", "/sweeps/show", "show a kept sweep on the charts, or hide it: name, on"),
+        ("POST", "/sweeps/delete", "delete a kept sweep: name"),
+        ("GET", "/calibration", "the sets, the one in use, and the calibration being made"),
+        ("POST", "/calibration/start", "start making one: name, start_hz, stop_hz, points, through, replace"),
+        ("POST", "/calibration/measure", "measure the standard that is on the port now: standard"),
+        ("POST", "/calibration/save", "keep the finished calibration, and use it"),
+        ("POST", "/calibration/cancel", "abandon the calibration being made"),
+        ("POST", "/calibration/delete", "delete a set: name"),
+        ("GET", "/screenshot", "the analyser's own screen: PNG, base64"),
+    ]
+
+    private func route(_ req: Request, _ json: [String: Any], reply: @escaping (Int, Any) -> Void) {
+        let m = model
+        func bad(_ msg: String) { reply(400, ["error": msg]) }
+        func refused(_ msg: String) { reply(409, ["error": msg]) }
+        func number(_ key: String) -> Double? { (json[key] as? NSNumber)?.doubleValue }
+        /// The sweep on the charts, as /sweep gives it.
+        func sweepReply(_ sweep: Sweep, data: Bool, swr: Double = 2, drop: Double = 3) -> [String: Any] {
+            var d = m.summaryDict(sweep, swr: swr, drop: drop)
+            d["calibration"] = m.calSource == .device ? "device" : m.calSource.stored
+            d["limits"] = m.limitsDict()
+            if data { d["data"] = m.dataDict(sweep) }
+            return d
+        }
+
+        switch (req.method, req.path) {
+        case ("GET", "/status"):
+            reply(200, m.statusDict())
+
+        case ("GET", "/sweep"):
+            guard let sweep = m.sweep else { return refused("No sweep yet") }
+            reply(200, sweepReply(sweep, data: req.query["data"] != "0"))
+
+        case ("POST", "/sweep"):
+            let points = number("points").map { Int($0) }
+            let wantData = json["data"] as? Bool ?? true
+            // Long enough for the slowest sweep, and for one that is already running to end first.
+            let patience = 30 + Double(points ?? m.points) * 0.06
+            DispatchQueue.main.asyncAfter(deadline: .now() + patience) { reply(504, ["error": "The sweep didn't finish in \(Int(patience)) s"]) }
+            m.sweepOnce(start: number("start_hz"), stop: number("stop_hz"), points: points) { result in
+                switch result {
+                case let .success(sweep): reply(200, sweepReply(sweep, data: wantData))
+                case let .failure(error): refused(error.localizedDescription)
+                }
+            }
+
+        case ("POST", "/settings"):
+            guard m.connected else { return refused("The analyser isn't connected") }
+            if let name = json["calibration"] as? String {
+                if name == "device" {
+                    m.setCalSource(.device)
+                } else if m.calSets.contains(where: { $0.name == name }) {
+                    m.setCalSource(.set(name))
+                } else {
+                    return refused("There is no calibration named “\(name)”")
+                }
+            }
+            if m.tuning, number("start_hz") != nil || number("stop_hz") != nil || number("points") != nil {
+                return refused("Tuning is running in the app, with its own sweep. Stop it first.")
+            }
+            if number("start_hz") != nil || number("stop_hz") != nil {
+                m.setRange(start: number("start_hz") ?? m.start, stop: number("stop_hz") ?? m.stop)
+            }
+            if let points = number("points").map({ Int($0) }) {
+                guard (SweepPlan.minPoints...1601).contains(points) else { return bad("points must be \(SweepPlan.minPoints) to 1601") }
+                m.setPoints(points)
+            }
+            if let continuous = json["continuous"] as? Bool { m.setContinuous(continuous) }
+            reply(200, m.statusDict())
+
+        case ("GET", "/analysis"):
+            guard let sweep = m.sweep else { return refused("No sweep yet") }
+            let swr = Double(req.query["swr"] ?? "") ?? 2, drop = Double(req.query["drop_db"] ?? "") ?? 3
+            guard swr > 1, swr <= 50, drop > 0, drop <= 60 else { return bad("swr must be above 1, drop_db above 0") }
+            reply(200, sweepReply(sweep, data: false, swr: swr, drop: drop))
+
+        case ("GET", "/markers"):
+            reply(200, ["markers": m.markersList()])
+
+        case ("POST", "/markers"):
+            if let freqs = json["freqs_hz"] as? [NSNumber] {
+                guard freqs.count <= VNAModel.maxMarkers else { return bad("There can be \(VNAModel.maxMarkers) markers") }
+                m.setMarkers(freqs.map(\.doubleValue))
+            } else if json["lowest_swr"] as? Bool == true {
+                guard let best = m.sweep.flatMap({ s in s.bestMatch.map { s.freqs[$0] } }) else { return refused("No sweep yet") }
+                m.setMarkers([best])
+            } else if let limit = number("swr_edges") {
+                guard let sweep = m.sweep else { return refused("No sweep yet") }
+                guard let band = Analysis.matchBand(sweep, below: limit) else { return refused("The SWR doesn't go below \(limit) in this sweep") }
+                m.setMarkers([band.lower, band.upper].compactMap { $0 })
+            } else {
+                return bad("Give freqs_hz: [...], or lowest_swr: true, or swr_edges: 2")
+            }
+            reply(200, ["markers": m.markersList()])
+
+        case ("GET", "/limits"):
+            reply(200, m.limitsDict())
+
+        case ("POST", "/limits"):
+            guard let list = json["limits"] as? [[String: Any]], list.count <= VNAModel.maxLimits else {
+                return bad("Give limits: [{quantity, side, value, start_hz, stop_hz}], at most \(VNAModel.maxLimits)")
+            }
+            do {
+                m.setLimits(try VNAModel.limits(from: list))
+                reply(200, m.limitsDict())
+            } catch {
+                bad(error.localizedDescription)
+            }
+
+        case ("GET", "/tune"):
+            reply(200, m.tuneDict())
+
+        case ("POST", "/tune"):
+            if number("start_hz") != nil || number("stop_hz") != nil {
+                m.setTuneBand(start: number("start_hz") ?? m.tuneStart, stop: number("stop_hz") ?? m.tuneStop)
+            }
+            if let width = number("sweep_width_hz") { m.setTuneSpan(width) }
+            if let points = number("points").map({ Int($0) }) {
+                guard VNAModel.tunePointChoices.contains(points) else { return bad("points must be 51, 101 or 201") }
+                m.setTunePoints(points)
+            }
+            if let on = json["on"] as? Bool {
+                if on {
+                    guard m.connected, !m.calibrating else { return refused("The analyser isn't free to tune with") }
+                    m.startTuning()
+                    guard m.tuning else { return refused(m.message ?? "Tuning couldn't start") }
+                } else {
+                    m.stopTuning()
+                }
+            }
+            reply(200, m.tuneDict())
+
+        case ("GET", "/sweeps"):
+            m.refreshSavedSweeps()
+            reply(200, ["sweeps": m.keptSweepsList()])
+
+        case ("GET", "/sweeps/data"):
+            guard let name = req.query["name"], let kept = try? SweepStore.load(name) else { return refused("There is no kept sweep of that name") }
+            var d = m.summaryDict(kept)
+            d["name"] = name
+            d["data"] = m.dataDict(kept)
+            reply(200, d)
+
+        case ("POST", "/sweeps/keep"):
+            let name = (json["name"] as? String) ?? SweepStore.freeName(among: m.savedSweeps.map(\.name))
+            guard m.keepSweep(as: name) else { return refused(m.message ?? "The sweep couldn't be kept") }
+            reply(200, ["kept": name.trimmingCharacters(in: .whitespaces), "sweeps": m.keptSweepsList()])
+
+        case ("POST", "/sweeps/show"):
+            guard let name = json["name"] as? String, m.savedSweeps.contains(where: { $0.name == name }) else {
+                return refused("There is no kept sweep of that name")
+            }
+            let on = json["on"] as? Bool ?? true
+            m.showReference(name, on)
+            guard m.references.contains(where: { $0.name == name }) == on else { return refused(m.message ?? "It couldn't be shown") }
+            reply(200, ["sweeps": m.keptSweepsList()])
+
+        case ("POST", "/sweeps/delete"):
+            guard let name = json["name"] as? String, m.savedSweeps.contains(where: { $0.name == name }) else {
+                return refused("There is no kept sweep of that name")
+            }
+            m.deleteSavedSweep(name)
+            reply(200, ["sweeps": m.keptSweepsList()])
+
+        case ("GET", "/calibration"):
+            m.refreshCalSets()
+            var d = m.calibrationDict()
+            d["making"] = wizard.stateDict()
+            reply(200, d)
+
+        case ("POST", "/calibration/start"):
+            guard let name = json["name"] as? String else { return bad("Give name, and optionally start_hz, stop_hz, points, through, replace") }
+            let problem = wizard.begin(name: name, start: number("start_hz") ?? SweepPlan.minHz, stop: number("stop_hz") ?? SweepPlan.maxHz,
+                                       points: number("points").map { Int($0) } ?? 1001, through: json["through"] as? Bool ?? false,
+                                       replacing: json["replace"] as? Bool ?? false)
+            if let problem { return refused(problem) }
+            reply(200, wizard.stateDict())
+
+        case ("POST", "/calibration/measure"):
+            guard let standard = (json["standard"] as? String).flatMap(CalStandard.init(rawValue:)) else {
+                return bad("Give standard: open, short, load, isolation or through")
+            }
+            guard wizard.showing, wizard.stage == .standards else { return refused("No calibration is being made. Start one first.") }
+            if wizard.run.measurements[standard] != nil { wizard.redo(from: standard) }  // measured before: again, and the ones after it
+            guard wizard.run.next == standard else {
+                return refused("The next standard is \(wizard.run.next?.rawValue ?? "none: the calibration is complete"), not \(standard.rawValue)")
+            }
+            let patience = 60 + Double(wizard.run.points) * 0.12
+            DispatchQueue.main.asyncAfter(deadline: .now() + patience) { reply(504, ["error": "The measurement didn't finish in \(Int(patience)) s"]) }
+            wizard.measureNext { problem in
+                if let problem { refused(problem) } else { reply(200, self.wizard.stateDict()) }
+            }
+
+        case ("POST", "/calibration/save"):
+            guard wizard.showing, wizard.stage == .standards else { return refused("No calibration is being made") }
+            guard wizard.run.complete else { return refused("Not every standard is measured: next is \(wizard.run.next?.rawValue ?? "?")") }
+            let name = wizard.run.name
+            wizard.save()
+            if wizard.showing { return refused(wizard.problem ?? "The calibration couldn't be saved") }
+            reply(200, ["saved": name, "calibration": m.calibrationDict()])
+
+        case ("POST", "/calibration/cancel"):
+            if wizard.showing { wizard.cancel() }
+            reply(200, wizard.stateDict())
+
+        case ("POST", "/calibration/delete"):
+            guard let name = json["name"] as? String, m.calSets.contains(where: { $0.name == name }) else {
+                return refused("There is no calibration of that name")
+            }
+            m.deleteCalibration(name)
+            reply(200, m.calibrationDict())
+
+        case ("GET", "/screenshot"):
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { reply(504, ["error": "The screen wasn't read in 60 s"]) }
+            m.screenshot { result in
+                switch result {
+                case let .success(png):
+                    reply(200, ["width": Screenshot.size.width, "height": Screenshot.size.height, "png_base64": png.base64EncodedString()])
+                case let .failure(error): refused(error.localizedDescription)
+                }
+            }
+
+        default:
+            if Self.endpoints.contains(where: { $0.path == req.path }) {
+                reply(405, ["error": "Wrong method for \(req.path)"])
+            } else {
+                reply(404, ["error": "Unknown endpoint \(req.path)"])
+            }
+        }
+    }
+}

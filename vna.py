@@ -20,12 +20,18 @@ As a library:
 
 Frequencies take k, M and G suffixes. See docs/device-protocol.md for what the
 device does with each command.
+
+While VMAT VNA.app is running it holds the analyser's serial port, and this tool
+goes through the app's local API instead: the sweep shows in the app, with the
+calibration the app has in use.
 """
 
 import argparse
+import base64
 import cmath
 import fcntl
 import glob
+import json
 import math
 import os
 import select
@@ -35,6 +41,8 @@ import sys
 import termios
 import time
 import tty
+import urllib.error
+import urllib.request
 import zlib
 
 from vnacal import IDEAL_KIT, Z0, Calibration
@@ -48,6 +56,8 @@ MIN_POINTS, MAX_POINTS = 11, 301
 # One 301-point scan takes longer than two shorter ones, so longer sweeps are stitched from these.
 SEGMENT_POINTS = 201
 SCREEN = (800, 480)
+# Where VMAT VNA.app answers while it is running.
+API_URL = os.environ.get("VNA_API_URL", "http://127.0.0.1:53006")
 
 
 def find_port():
@@ -110,11 +120,13 @@ def format_hz(hz):
 class Sweep:
     """One sweep: frequencies in Hz with complex S11 and S21 per point."""
 
-    def __init__(self, freqs, s11, s21, raw=False, outside_device_cal=False):
+    def __init__(self, freqs, s11, s21, raw=False, outside_device_cal=False, has_s21=True):
         self.freqs, self.s11, self.s21 = list(freqs), list(s11), list(s21)
         self.raw = raw  # True: no correction applied yet
         # The device answers exact zeros outside its own calibrated range.
         self.outside_device_cal = outside_device_cal
+        # False when S21 means nothing: corrected with a calibration that has no through.
+        self.has_s21 = has_s21
 
     def __len__(self):
         return len(self.freqs)
@@ -165,6 +177,68 @@ def return_loss_db(g):
 
 def impedance(g):
     return Z0 * (1 + g) / (1 - g) if g != 1 else complex(math.inf, 0)
+
+
+def crossing(freqs, values, a, b, threshold):
+    """Where the value crosses the threshold between point a (inside) and its neighbour b."""
+    va, vb = values[a], values[b]
+    if not (math.isfinite(va) and math.isfinite(vb)) or va == vb:
+        return (freqs[a] + freqs[b]) / 2
+    return freqs[a] + (threshold - va) / (vb - va) * (freqs[b] - freqs[a])
+
+
+def stretch(freqs, values, around, threshold, inside):
+    """The stretch around point `around` where inside(value) holds, as (lower, upper) in Hz.
+
+    An edge is None when the stretch runs on past that end of the sweep. None altogether
+    when the point itself is outside.
+    """
+    if not inside(values[around]):
+        return None
+    lo = hi = around
+    while lo > 0 and inside(values[lo - 1]):
+        lo -= 1
+    while hi < len(values) - 1 and inside(values[hi + 1]):
+        hi += 1
+    return (crossing(freqs, values, lo, lo - 1, threshold) if lo > 0 else None,
+            crossing(freqs, values, hi, hi + 1, threshold) if hi < len(values) - 1 else None)
+
+
+def summary(sweep, swr_limit=2.0, drop_db=3.0):
+    """What a sweep says as a whole, in the words the app's local API uses."""
+    def band(edges):
+        if edges is None:
+            return None
+        lower, upper = edges
+        return {"lower_hz": lower and round(lower), "upper_hz": upper and round(upper),
+                "width_hz": round(upper - lower) if lower and upper else None}
+
+    out = {"start_hz": sweep.freqs[0], "stop_hz": sweep.freqs[-1], "points": len(sweep),
+           "has_s21": sweep.has_s21, "outside_device_calibration": sweep.outside_device_cal}
+    if sweep.raw:
+        out["raw"] = True
+    if sweep.raw or sweep.outside_device_cal:
+        return out
+    swrs = sweep.swr()
+    best = min(range(len(sweep)), key=lambda i: abs(sweep.s11[i]))
+    z = impedance(sweep.s11[best])
+    out["lowest_swr"] = {"freq_hz": sweep.freqs[best], "swr": _round(swrs[best], 4),
+                         "return_loss_db": _round(return_loss_db(sweep.s11[best]), 3),
+                         "impedance_ohm": {"r": _round(z.real, 3), "x": _round(z.imag, 3)}}
+    out[f"swr_below_{swr_limit:g}"] = band(stretch(sweep.freqs, swrs, best, swr_limit, lambda v: v < swr_limit))
+    if sweep.has_s21:
+        gains = sweep.gain_db()
+        top = max(range(len(sweep)), key=gains.__getitem__)
+        if gains[top] > -60:
+            out["s21_peak"] = {"freq_hz": sweep.freqs[top], "db": _round(gains[top], 3)}
+            floor = gains[top] - drop_db
+            out[f"s21_within_{drop_db:g}_db_of_peak"] = band(stretch(sweep.freqs, gains, top, floor, lambda v: v > floor))
+    return out
+
+
+def _round(v, digits):
+    """A number JSON can carry: None for infinity and not-a-number."""
+    return round(v, digits) if math.isfinite(v) else None
 
 
 def read_touchstone(text):
@@ -393,8 +467,141 @@ class NanoVNA:
         return png(width, height, bytes(rgb))
 
 
-def open_vna(port=None):
+class AppError(OSError):
+    """VMAT VNA.app refused, or couldn't do, what was asked."""
+
+
+class AppClient:
+    """The analyser through the running VMAT VNA.app's local API."""
+
+    def __init__(self, url=None, timeout=10):
+        self.url = url or API_URL
+        self.timeout = timeout
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def call(self, method, path, body=None, timeout=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            with e:
+                try:
+                    msg = json.load(e).get("error", str(e))
+                except ValueError:
+                    msg = str(e)
+            raise AppError(msg) from None
+        except urllib.error.URLError as e:
+            raise AppError(f"VMAT VNA.app isn't answering at {self.url}: {e.reason}") from None
+
+    def status(self):
+        return self.call("GET", "/status")
+
+    @property
+    def identity(self):
+        device = self.status().get("device")
+        if not device:
+            raise AppError("VMAT VNA.app is running but not connected to the analyser")
+        return {"model": device["model"], "firmware": device["firmware"], "build": "", "serial": device["serial"]}
+
+    @staticmethod
+    def to_sweep(reply):
+        """The Sweep in a reply of /sweep or /sweeps/data."""
+        rows = reply["data"]["rows"]
+        return Sweep([r[0] for r in rows], [complex(r[1] or 0, r[2] or 0) for r in rows],
+                     [complex(r[3] or 0, r[4] or 0) for r in rows],
+                     outside_device_cal=reply.get("outside_device_calibration", False), has_s21=reply.get("has_s21", True))
+
+    def sweep(self, start=None, stop=None, points=None, raw=False):
+        """Runs a sweep in the app, with the calibration the app has in use, and returns it."""
+        if raw:
+            raise AppError("raw readings need the analyser to itself: quit VMAT VNA.app first")
+        body = {k: v for k, v in (("start_hz", start), ("stop_hz", stop), ("points", points)) if v is not None}
+        # The app answers when the sweep is done; a long one takes a while.
+        reply = self.call("POST", "/sweep", body, timeout=60 + (points or 1601) * 0.08)
+        sweep = self.to_sweep(reply)
+        sweep.calibration = reply.get("calibration", "device")
+        return sweep
+
+    def last_sweep(self):
+        return self.to_sweep(self.call("GET", "/sweep"))
+
+    def capture(self):
+        """A screenshot of the device as PNG bytes."""
+        return base64.b64decode(self.call("GET", "/screenshot", timeout=70)["png_base64"])
+
+
+def app_status(url=None):
+    """The app's /status, or None if VMAT VNA.app isn't running."""
+    try:
+        with urllib.request.urlopen((url or API_URL) + "/status", timeout=0.5) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
+def open_vna(port=None, direct=False):
+    """The analyser: through VMAT VNA.app if it's running (it holds the serial port), else directly.
+
+    direct=True, or a port given, never goes through the app.
+    """
+    if not direct and port is None and not os.environ.get("VNA_PORT"):
+        s = app_status()
+        if s is not None:
+            if not s["connected"]:
+                raise AppError("VMAT VNA.app is running but not connected to the analyser; "
+                               "connect it in the app, or quit the app")
+            return AppClient()
     return NanoVNA(port)
+
+
+# Kept sweeps on disk: Touchstone files the app shows to compare against
+
+def kept_sweep_path(name, ports=None):
+    if not name or "/" in name or ":" in name or name.startswith("."):
+        raise ValueError("a sweep's name can't be empty, start with a dot or contain a slash or a colon")
+    folder = os.path.join(data_dir(), "sweeps")
+    if ports:
+        return os.path.join(folder, f"{name}.s{ports}p")
+    for ext in (".s2p", ".s1p"):
+        if os.path.exists(os.path.join(folder, name + ext)):
+            return os.path.join(folder, name + ext)
+    raise ValueError(f"no kept sweep named {name!r}")
+
+
+def list_kept_sweeps():
+    files = glob.glob(os.path.join(data_dir(), "sweeps", "*.[sS][12][pP]"))
+    return sorted({os.path.basename(p)[:-4] for p in files})
+
+
+def load_kept_sweep(name):
+    path = kept_sweep_path(name)
+    with open(path) as f:
+        sweep = read_touchstone(f.read())
+    sweep.has_s21 = path.lower().endswith(".s2p")
+    return sweep
+
+
+def keep_sweep(sweep, name):
+    """Keeps a sweep under a name, where the app's Compare tool finds it."""
+    path = kept_sweep_path(name, 2 if sweep.has_s21 else 1)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    for other in (kept_sweep_path(name, 1), kept_sweep_path(name, 2)):
+        if os.path.exists(other):
+            os.remove(other)
+    with open(path, "w") as f:
+        f.write(sweep.touchstone(2 if sweep.has_s21 else 1))
+    return path
 
 
 # Calibration sets on disk
@@ -453,10 +660,45 @@ def measure_calibration(vna, name, start, stop, points, through=False, prompt=in
 def corrected(sweep, cal):
     """A raw sweep with a calibration applied."""
     s11, s21 = cal.apply(sweep.freqs, sweep.s11, sweep.s21)
-    return Sweep(sweep.freqs, s11, s21 if s21 is not None else [0j] * len(sweep))
+    return Sweep(sweep.freqs, s11, s21 if s21 is not None else [0j] * len(sweep), has_s21=s21 is not None)
 
 
 # Command line
+
+def print_app_status(s):
+    """The status of the analyser as VMAT VNA.app reports it."""
+    device, sweep, cal = s["device"], s["sweep"], s["calibration"]
+    print(f"Model       : {device['model']}, firmware {device['firmware']}")
+    print(f"Serial      : {device['serial']}")
+    if "battery_volts" in device:
+        print(f"Battery     : {device['battery_volts']:.2f} V")
+    print(f"Sweep       : {format_hz(sweep['start_hz'])} to {format_hz(sweep['stop_hz'])}, {sweep['points']} points"
+          + (", continuous" if sweep["continuous"] else ""))
+    print(f"Calibration : {cal['set'] + ' (kept on this Mac)' if cal['in_use'] == 'set' else 'the device' + chr(39) + 's own'}")
+    print(f"Device cal  : {', '.join(cal['device_has']) or 'none'}")
+    print("Through     : VMAT VNA.app" + (" in DEMO MODE: a simulated analyser" if s.get("demo") else ""))
+
+
+def measure_calibration_in_app(app, name, start, stop, points, through=False, prompt=input):
+    """The same walk through the standards, with the app measuring: its sheet shows each step."""
+    state = app.call("POST", "/calibration/start", {"name": name, "start_hz": start, "stop_hz": stop,
+                                                    "points": points, "through": through})
+    words = {"open": "Connect the OPEN on port 1", "short": "Connect the SHORT on port 1",
+             "load": "Connect the LOAD on port 1", "isolation": "Leave the LOAD on port 1 and port 2 open (isolation)",
+             "through": "Connect port 1 to port 2 with the through cable"}
+    try:
+        while state["next"]:
+            standard = state["next"]
+            prompt(f"{words[standard]}, then press Return. ")
+            state = app.call("POST", "/calibration/measure", {"standard": standard}, timeout=120 + points * 0.15)
+            done = next(s for s in state["standards"] if s["standard"] == standard)
+            if done["doubt"]:
+                print(f"  Note: {done['doubt']}", file=sys.stderr)
+        return app.call("POST", "/calibration/save", {})["saved"]
+    except BaseException:
+        app.call("POST", "/calibration/cancel", {})
+        raise
+
 
 def print_status(vna):
     start, stop, points = vna.sweep_range()
@@ -495,9 +737,41 @@ def write_sweep(sweep, path):
         f.write(text)
 
 
+def main_through_app(app, args):
+    """The commands while VMAT VNA.app is running and holds the analyser."""
+    if args.cmd == "id":
+        ident = app.identity
+        print(f"{ident['model']} {ident['firmware']} {ident['serial']}")
+    elif args.cmd == "status":
+        print_app_status(app.status())
+    elif args.cmd == "sweep":
+        if args.cal:
+            app.call("POST", "/settings", {"calibration": args.cal})
+        sweep = app.sweep(args.start, args.stop, args.points, raw=args.raw)
+        print(f"Through VMAT VNA.app, with {'the device' + chr(39) + 's own calibration' if sweep.calibration == 'device' else 'its calibration ' + repr(sweep.calibration)}")
+        if sweep.outside_device_cal:
+            print("Warning: every reading is zero. The range is outside the device's own "
+                  "calibration; choose a calibration with --cal.", file=sys.stderr)
+        print_sweep(sweep, with_s21=sweep.has_s21)
+        if args.output:
+            write_sweep(sweep, args.output)
+            print(f"Wrote {args.output}")
+    elif args.cmd == "watch":
+        raise AppError("watch needs the analyser to itself: quit VMAT VNA.app first, or use the app's Tune tool")
+    elif args.cmd == "capture":
+        with open(args.file, "wb") as f:
+            f.write(app.capture())
+        print(f"Wrote {args.file}")
+    elif args.cmd == "cal":
+        saved = measure_calibration_in_app(app, args.name, args.start, args.stop, args.points, args.through)
+        print(f"Saved {saved}; VMAT VNA.app now uses it")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="NanoVNA-F V2 control")
     ap.add_argument("--port", help="serial device (env VNA_PORT)")
+    ap.add_argument("--direct", action="store_true", help="open the serial port even if VMAT VNA.app seems to be running")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("id", help="print the device's identity")
     sub.add_parser("status", help="identity, battery, sweep range and device calibration")
@@ -551,7 +825,9 @@ def main(argv=None):
             return 0
 
         cal_set = load_calibration(args.cal) if getattr(args, "cal", None) else None
-        with open_vna(args.port) as vna:
+        with open_vna(args.port, direct=args.direct) as vna:
+            if isinstance(vna, AppClient):
+                return main_through_app(vna, args)
             if args.cmd == "id":
                 ident = vna.identity
                 print(f"{ident['model']} {ident['firmware']} {ident['serial']}")

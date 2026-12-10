@@ -3,7 +3,7 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration, and the antenna tools: tuning, kept sweeps to compare against, limit lines) and the command-line tool with its Python library. Logging, the MCP server and the local API are planned; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration, and the antenna tools: tuning, kept sweeps to compare against, limit lines), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API. Logging over time and the filter, cable and component tools are planned; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 
@@ -78,6 +78,8 @@ python3 vna.py capture screen.png                                      # screens
 
 It finds the analyser by its USB identity and opens no other port. Set `VNA_PORT=/dev/…` or pass `--port` to choose one yourself.
 
+**While the app is running** it holds the analyser's serial port, and `vna.py` goes through the app instead: `status`, `sweep`, `capture` and `cal measure` work the same, the sweep shows on the app's charts, and it uses the calibration the app has in use (`--cal NAME` switches the app to that set). Raw sweeps and `watch` need the analyser to themselves: quit the app first. `--direct` never goes through the app.
+
 As a library:
 
 ```python
@@ -88,13 +90,68 @@ with open_vna() as vna:
     print(min(sweep.swr()))
 ```
 
+## MCP server
+
+Let Claude, Codex or another MCP client run sweeps and read them. The server is included in the app: **Settings › Integrations** adds it to Claude Code, Codex, Claude Desktop, Cursor or VS Code with one click (the configuration file it changes is backed up first), or shows the command to do it yourself:
+
+```sh
+claude mcp add --scope user vmat-vna -- python3 "/Applications/VMAT VNA.app/Contents/Resources/vna_mcp.py"
+```
+
+From a clone of this repository, point at `vna_mcp.py` in the clone instead. Python 3, standard library only.
+
+With the app open the server works through it, so you see every sweep it runs; with the app closed it opens the analyser's port itself for each call.
+
+| Tool | What it does |
+|---|---|
+| `get_status` | The analyser, the sweep settings, the calibration in use and the sets there are |
+| `sweep` | Run a sweep and wait for it: its summary (lowest SWR, bandwidths, S21 peak, limits) and some of its points |
+| `get_sweep`, `analyze` | Read the last sweep again: other points, a window, given frequencies, your own thresholds |
+| `export_touchstone` | Write the last sweep as `.s1p`, `.s2p` or `.csv` |
+| `screenshot` | A picture of the analyser's own screen |
+| `list_calibrations`, `use_calibration`, `delete_calibration` | The calibration sets on this Mac |
+| `start_calibration`, `measure_standard`, `save_calibration`, `cancel_calibration` | Make a calibration, one standard at a time |
+| `list_kept_sweeps`, `keep_sweep`, `get_kept_sweep`, `delete_kept_sweep` | Sweeps kept to compare against |
+| `set_sweep`, `set_markers`, `show_kept_sweep`, `get_limits`, `set_limits`, `tune` | The app's sweep, markers, reference traces, limits and tuning. These need the app running |
+
+An assistant can't see your bench. `measure_standard` refuses until it is told the standard is connected, and the server's instructions tell the assistant to ask you first and wait for your answer.
+
+## Local API
+
+While it runs, the app serves JSON on `http://127.0.0.1:53006`, reachable from this Mac only (`VMATVNA_API_PORT` changes the port; a test copy started with `VMATVNA_DEMO` uses 53996). Requests from web pages are refused, and POST bodies must be `application/json`.
+
+```sh
+curl http://127.0.0.1:53006/status
+curl -X POST -H 'Content-Type: application/json' -d '{"start_hz": 800e6, "stop_hz": 940e6, "points": 201}' http://127.0.0.1:53006/sweep
+```
+
+| Endpoint | |
+|---|---|
+| `GET /status` | The analyser, sweep settings, calibration, markers, limits |
+| `GET /sweep` | The sweep on the charts: its summary and every point (`?data=0` leaves the points out) |
+| `POST /sweep` | Run a sweep and wait for it: `start_hz`, `stop_hz`, `points`, all optional |
+| `POST /settings` | `start_hz`, `stop_hz`, `points`, `continuous`, `calibration` (a set's name, or `"device"`) |
+| `GET /analysis` | The sweep read with your thresholds: `?swr=2&drop_db=3` |
+| `GET` / `POST /markers` | Read them, or replace them: `freqs_hz`, or `lowest_swr`, or `swr_edges` |
+| `GET` / `POST /limits` | Read them with their verdicts, or replace them: `limits: [{quantity, side, value, start_hz, stop_hz}]` |
+| `GET` / `POST /tune` | The band tuned for and what the sweep says about it; `on`, `start_hz`, `stop_hz`, `sweep_width_hz`, `points` |
+| `GET /sweeps`, `GET /sweeps/data?name=` | The kept sweeps; one's points |
+| `POST /sweeps/keep`, `/sweeps/show`, `/sweeps/delete` | `name` (and `on` for show) |
+| `GET /calibration` | The sets, the one in use, the calibration being made |
+| `POST /calibration/start` | `name`, and optionally `start_hz`, `stop_hz`, `points`, `through`, `replace` |
+| `POST /calibration/measure` | `standard`: measures what is on the port now |
+| `POST /calibration/save`, `/calibration/cancel`, `/calibration/delete` | `name` for delete |
+| `GET /screenshot` | The analyser's own screen: `png_base64` |
+
+A refusal comes back as `{"error": "…"}` with status 409 (400 for a malformed request). SWR and other readings that have no finite value are `null`.
+
 ## Tests
 
 ```sh
 ./test.sh
 ```
 
-No device needed: the driver tests, in Swift and in Python, talk to stand-ins that behave the way the real firmware was measured to.
+No device needed: the driver tests, in Swift and in Python, talk to stand-ins that behave the way the real firmware was measured to, and the MCP server's tests run it against such a stand-in and against a stub of the app's API.
 
 ## Firmware
 

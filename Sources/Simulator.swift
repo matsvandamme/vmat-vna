@@ -129,6 +129,23 @@ final class SimulatedVNA: VNADevice {
 
     func restore() throws {}
 
+    /// A made-up screen: the trace of what is "connected" on a dark screen with a grid.
+    func screenshot() throws -> Screenshot {
+        let (w, h) = Screenshot.size
+        var pixels = [UInt16](repeating: 0x0841, count: w * h)
+        for y in stride(from: 40, to: h, by: 40) { for x in 0..<w { pixels[y * w + x] = 0x39E7 } }
+        for x in stride(from: 80, to: w, by: 80) { for y in 0..<h { pixels[y * w + x] = 0x39E7 } }
+        let range = dut.suggestedRange
+        for x in 0..<w {
+            let f = range.lowerBound + (range.upperBound - range.lowerBound) * Double(x) / Double(w - 1)
+            let db = max(RF.db(dut.response(f).s11), -40)
+            let y = min(max(Int(40 - db * 10), 0), h - 2)
+            pixels[y * w + x] = 0xFFE0
+            pixels[(y + 1) * w + x] = 0xFFE0
+        }
+        return Screenshot(rgb565: pixels.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+    }
+
     private func jitter() -> Complex {
         guard noise > 0 else { return .zero }
         return Complex(Double.random(in: -noise...noise, using: &random), Double.random(in: -noise...noise, using: &random))

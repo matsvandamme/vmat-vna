@@ -1,0 +1,207 @@
+// What the app says about itself as JSON, for the local API (API.swift).
+
+import Foundation
+
+/// Numbers as JSON can carry them: no infinity (the SWR of a full reflection) and no
+/// not-a-number, which become null, and no more digits than mean anything.
+enum JSONValue {
+    static func number(_ v: Double?, digits: Int = 6) -> Any {
+        guard let v, v.isFinite else { return NSNull() }
+        let scale = pow(10, Double(digits))
+        return (v * scale).rounded() / scale
+    }
+
+    static func hz(_ v: Double?) -> Any {
+        guard let v, v.isFinite else { return NSNull() }
+        return v.rounded()
+    }
+
+    static func stretch(_ s: Stretch?) -> Any {
+        guard let s else { return NSNull() }
+        return ["lower_hz": hz(s.lower), "upper_hz": hz(s.upper), "width_hz": hz(s.width)]
+    }
+
+    static func time(_ date: Date) -> String {
+        ISO8601DateFormatter.string(from: date, timeZone: .current, formatOptions: [.withInternetDateTime])
+    }
+
+    /// One point of a sweep, read every way.
+    static func reading(_ r: PointReading, hasS21: Bool) -> [String: Any] {
+        var d: [String: Any] = [
+            "freq_hz": hz(r.freq), "swr": number(r.swr, digits: 4), "return_loss_db": number(r.returnLoss, digits: 3),
+            "impedance_ohm": ["r": number(r.impedance.re, digits: 3), "x": number(r.impedance.im, digits: 3)],
+            "s11": [number(r.s11.re), number(r.s11.im)],
+        ]
+        if let e = RF.seriesElement(reactance: r.impedance.im, at: r.freq), e.value.isFinite {
+            d["series_element"] = ["kind": e.kind == "L" ? "inductance_h" : "capacitance_f", "value": e.value, "text": Fmt.element(e.kind, e.value)]
+        }
+        if hasS21 { d["s21_db"] = number(RF.db(r.s21), digits: 3) }
+        return d
+    }
+}
+
+extension Limit.Quantity {
+    /// The names the API uses.
+    var apiName: String {
+        switch self {
+        case .swr: return "swr"
+        case .s11dB: return "s11_db"
+        case .s21dB: return "s21_db"
+        }
+    }
+
+    init?(apiName: String) {
+        guard let q = Limit.Quantity.allCases.first(where: { $0.apiName == apiName }) else { return nil }
+        self = q
+    }
+}
+
+extension VNAModel {
+    static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+
+    func statusDict() -> [String: Any] {
+        var d: [String: Any] = [
+            "app": "VMAT VNA", "version": Self.appVersion, "connected": connected, "demo": demo,
+            "sweep": ["start_hz": start, "stop_hz": stop, "points": points, "continuous": continuous, "sweeping": sweeping],
+            "calibration": calibrationDict(),
+            "making_calibration": calibrating,
+            "tuning": tuning,
+            "markers": markersList(),
+            "limits": ["verdict": verdictName, "switched_on": limits.filter(\.enabled).count],
+            "kept_sweeps_shown": references.map(\.name),
+        ]
+        if let identity {
+            var device: [String: Any] = ["model": identity.model, "firmware": identity.firmware, "serial": identity.serial]
+            if let battery { device["battery_volts"] = JSONValue.number(battery, digits: 2) }
+            d["device"] = device
+        }
+        if let sweep { d["last_sweep"] = summaryDict(sweep) }
+        if let notice { d["message"] = notice.text }
+        if !connected, let error { d["connection_error"] = error }
+        return d
+    }
+
+    var verdictName: String {
+        switch verdict {
+        case .none: return "none"
+        case .pass: return "pass"
+        case .fail: return "fail"
+        case .incomplete: return "not_judged"
+        }
+    }
+
+    func calibrationDict() -> [String: Any] {
+        var d: [String: Any] = [
+            "device_has": deviceCal,
+            "sets": calSets.map { ["name": $0.name, "start_hz": $0.start, "stop_hz": $0.stop, "points": $0.points,
+                                   "through": $0.hasThrough, "created": $0.created] as [String: Any] },
+        ]
+        switch calSource {
+        case .device: d["in_use"] = "device"
+        case let .set(name):
+            d["in_use"] = "set"
+            d["set"] = name
+        }
+        return d
+    }
+
+    /// What a sweep says as a whole. `swr` and `drop` are the thresholds of the two bandwidths.
+    func summaryDict(_ sweep: Sweep, swr limit: Double = 2, drop: Double = 3) -> [String: Any] {
+        var d: [String: Any] = [
+            "taken": JSONValue.time(sweep.taken), "start_hz": sweep.start, "stop_hz": sweep.stop, "points": sweep.count,
+            "has_s21": sweep.hasS21, "outside_device_calibration": sweep.allZero,
+        ]
+        guard !sweep.allZero, let best = sweep.bestMatch else { return d }
+        d["lowest_swr"] = JSONValue.reading(PointReading(index: best, freq: sweep.freqs[best], s11: sweep.s11[best], s21: sweep.s21[best]),
+                                            hasS21: sweep.hasS21)
+        d["swr_below_\(Fmt.field(limit, maxDecimals: 2))"] = JSONValue.stretch(Analysis.matchBand(sweep, below: limit))
+        if limit == 2 { d["swr_below_1.5"] = JSONValue.stretch(Analysis.matchBand(sweep, below: 1.5)) }
+        if let peak = Analysis.peakGain(sweep), RF.db(sweep.s21[peak]) > -60 {
+            d["s21_peak"] = ["freq_hz": sweep.freqs[peak], "db": JSONValue.number(RF.db(sweep.s21[peak]), digits: 3)]
+            d["s21_within_\(Fmt.field(drop, maxDecimals: 1))_db_of_peak"] = JSONValue.stretch(Analysis.passband(sweep, drop: drop))
+        }
+        return d
+    }
+
+    /// Every point of a sweep, in rows.
+    func dataDict(_ sweep: Sweep) -> [String: Any] {
+        ["columns": ["freq_hz", "s11_re", "s11_im", "s21_re", "s21_im"],
+         "rows": sweep.freqs.indices.map { i in
+             [sweep.freqs[i], JSONValue.number(sweep.s11[i].re, digits: 9), JSONValue.number(sweep.s11[i].im, digits: 9),
+              JSONValue.number(sweep.s21[i].re, digits: 9), JSONValue.number(sweep.s21[i].im, digits: 9)] as [Any]
+         }]
+    }
+
+    func markersList() -> [[String: Any]] {
+        markers.map { marker in
+            var d: [String: Any] = ["number": marker.number, "freq_hz": JSONValue.hz(marker.freq), "active": marker.id == activeMarker]
+            if let r = reading(for: marker) { d["reading"] = JSONValue.reading(r, hasS21: sweep?.hasS21 ?? false) }
+            return d
+        }
+    }
+
+    func limitsDict() -> [String: Any] {
+        ["verdict": verdictName,
+         "limits": limits.map { limit -> [String: Any] in
+             var d: [String: Any] = ["quantity": limit.quantity.apiName, "side": limit.side.rawValue, "value": limit.value,
+                                     "start_hz": limit.start, "stop_hz": limit.stop, "enabled": limit.enabled, "rule": limit.sentence]
+             if limit.enabled, let r = limitResults[limit.id] {
+                 switch r.state {
+                 case .pass: d["result"] = "pass"
+                 case .fail: d["result"] = "fail"
+                 case let .unknown(why):
+                     d["result"] = "not_judged"
+                     d["why"] = why
+                 }
+                 d["worst"] = JSONValue.number(r.worst, digits: 4)
+                 d["worst_freq_hz"] = JSONValue.hz(r.worstFreq)
+                 d["margin"] = JSONValue.number(r.margin, digits: 4)
+             }
+             return d
+         }]
+    }
+
+    /// Limits from the API's JSON. Throws with what is wrong with the first one that is.
+    static func limits(from list: [[String: Any]]) throws -> [Limit] {
+        try list.enumerated().map { k, d in
+            func wrong(_ what: String) -> VNAError { .refused("Limit \(k + 1): \(what)") }
+            guard let quantity = (d["quantity"] as? String).flatMap(Limit.Quantity.init(apiName:)) else {
+                throw wrong("quantity must be swr, s11_db or s21_db")
+            }
+            guard let side = (d["side"] as? String).flatMap(Limit.Side.init(rawValue:)) else { throw wrong("side must be below or above") }
+            guard let value = d["value"] as? Double, quantity.range.contains(value) else {
+                throw wrong("value must be \(Fmt.field(quantity.range.lowerBound, maxDecimals: 2)) to \(Fmt.field(quantity.range.upperBound, maxDecimals: 2))")
+            }
+            guard let start = d["start_hz"] as? Double, let stop = d["stop_hz"] as? Double,
+                  start >= SweepPlan.minHz, stop <= SweepPlan.maxHz, start <= stop else {
+                throw wrong("start_hz and stop_hz must be inside \(Fmt.hz(SweepPlan.minHz)) – \(Fmt.hz(SweepPlan.maxHz)), start first")
+            }
+            return Limit(quantity: quantity, side: side, value: value, start: start, stop: stop, enabled: d["enabled"] as? Bool ?? true)
+        }
+    }
+
+    func tuneDict() -> [String: Any] {
+        var d: [String: Any] = ["tuning": tuning, "band": ["start_hz": tuneStart, "stop_hz": tuneStop],
+                                "sweep_width_hz": tuneSpan, "points": tunePoints]
+        if let t = tuneReading {
+            d["highest_swr_in_band"] = JSONValue.number(t.worstSWR, digits: 4)
+            d["highest_swr_at_hz"] = JSONValue.hz(t.worstFreq)
+            d["sweep_covers_band"] = t.covered
+            d["dip"] = ["freq_hz": JSONValue.hz(t.dipFreq), "swr": JSONValue.number(t.dipSWR, digits: 4),
+                        "offset_from_band_centre_hz": JSONValue.hz(t.offset), "in_band": t.dipInBand,
+                        "at_edge_of_sweep": t.dipAtEdge] as [String: Any]
+        }
+        if let first = tuneTrail.first, let last = tuneTrail.last, tuneTrail.count > 1 {
+            d["dip_moved_since_start_hz"] = JSONValue.hz(last - first)
+            d["sweeps_since_start"] = tuneTrail.count
+        }
+        return d
+    }
+
+    func keptSweepsList() -> [[String: Any]] {
+        savedSweeps.map { kept in
+            ["name": kept.name, "start_hz": kept.start, "stop_hz": kept.stop, "points": kept.points, "has_s21": kept.hasS21,
+             "saved": JSONValue.time(kept.saved), "shown": references.contains { $0.name == kept.name }]
+        }
+    }
+}

@@ -92,6 +92,8 @@ final class SerialPort {
 /// port; the tests put a stand-in behind it.
 protocol Shell: AnyObject {
     func command(_ cmd: String, timeout: Double) throws -> [String]
+    /// A command that answers with `count` bytes that aren't text (a screenshot's pixels).
+    func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8]
 }
 
 final class SerialShell: Shell {
@@ -112,6 +114,20 @@ final class SerialShell: Shell {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if lines.first?.trimmingCharacters(in: .whitespaces) == cmd { lines.removeFirst() }
         return lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8] {
+        try port.write(cmd + "\r")
+        // The echoed command and its line end, the bytes, then the prompt. Read by length: the
+        // bytes can contain the prompt's own.
+        let echo = cmd.utf8.count + 2
+        guard let reply = try port.read(until: Self.prompt, count: echo + count + Self.prompt.count, timeout: timeout) else {
+            // What did arrive is out of step now: a fresh prompt before the next command.
+            try? port.write("\r")
+            _ = try? port.read(until: Self.prompt, timeout: 1)
+            throw VNAError.timeout(cmd)
+        }
+        return Array(reply[echo..<(echo + count)])
     }
 }
 

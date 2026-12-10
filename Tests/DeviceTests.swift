@@ -24,6 +24,12 @@ final class FakeShell: Shell {
         }
     }
 
+    func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8] {
+        log.append(cmd)
+        // A screen of one colour: red 31, green 0, blue 31 in every pixel.
+        return (0..<count).map { $0 % 2 == 0 ? 0x1F : 0xF8 }
+    }
+
     func command(_ cmd: String, timeout: Double) throws -> [String] {
         log.append(cmd)
         let words = cmd.split(separator: " ").map(String.init)
@@ -193,6 +199,15 @@ final class FakeShell: Shell {
             let s = try sim.scan(.init(start: 50_000, stop: 3_000_000_000, points: 201), raw: false)
             check(s.s11.allSatisfy { $0.magnitude <= 1.0001 && $0.re.isFinite && $0.im.isFinite }, "\(dut.rawValue): a passive reflection")
         }
+
+        // The screen: read by length, 800 × 480 pixels of 16 bits, unpacked to red, green, blue.
+        let shot = try vna.screenshot()
+        equal(shell.log.last, "capture")
+        equal(shot.rgb565.count, 800 * 480 * 2)
+        equal(shot.rgb.count, 800 * 480 * 3)
+        equal(Array(shot.rgb.prefix(3)), [255, 0, 255], "0xF81F is full red and full blue:")
+        let made = try sim.screenshot()
+        equal(made.rgb565.count, 800 * 480 * 2, "the simulated screen is the same size:")
 
         finish("DeviceTests")
     }

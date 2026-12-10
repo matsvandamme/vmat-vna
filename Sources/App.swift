@@ -7,9 +7,17 @@ enum Shared {
     static let chartPrefs = ChartPrefs()
     static let hover = ChartHover()
     static let wizard = CalWizard(model)
+    static let api: APIServer = {
+        let api = APIServer(model: model, wizard: wizard)
+        api.start()
+        return api
+    }()
 
     /// SwiftUI's openWindow, captured from a view (the AppDelegate has no environment).
     static var openWindow: OpenWindowAction?
+
+    /// SwiftUI's openSettings, captured the same way.
+    static var openSettings: (() -> Void)?
 
     static func openMainWindow() {
         openWindow?(id: "main")
@@ -24,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
         }
         if let path = Prefs.snapshotPath { Snapshot.schedule(to: path) }
+        _ = Shared.api
     }
 
     /// The analyser gets its own sweep range and correction back before the app goes.
@@ -170,6 +179,7 @@ struct VMATVNAApp: App {
     var body: some Scene {
         Window("VMAT VNA", id: "main") {
             ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard)
+                .background(EnvironmentCapture())
         }
         .defaultSize(width: 1380, height: 800)
         .windowToolbarStyle(.unified)
@@ -187,7 +197,39 @@ struct VMATVNAApp: App {
     }
 }
 
+/// Hands SwiftUI's window-opening actions to code that has no environment of its own.
+private struct EnvironmentCapture: View {
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Color.clear.onAppear {
+            Shared.openWindow = openWindow
+            Shared.openSettings = { openSettings() }
+        }
+    }
+}
+
+/// Which pane of Settings is showing.
+final class SettingsState: ObservableObject {
+    // VMATVNA_SETTINGS=integrations: Settings opens at that pane, and is what a snapshot shows.
+    @Published var pane = ProcessInfo.processInfo.environment["VMATVNA_SETTINGS"] ?? "general"
+}
+
 struct SettingsView: View {
+    @StateObject private var state = SettingsState()
+
+    var body: some View {
+        TabView(selection: $state.pane) {
+            GeneralPane().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            IntegrationsPane(m: Shared.model).tabItem { Label("Integrations", systemImage: "puzzlepiece.extension") }.tag("integrations")
+        }
+        .frame(width: 560)
+        .tint(Brand.accent)
+    }
+}
+
+private struct GeneralPane: View {
     @ObservedObject private var look = Look.shared
 
     var body: some View {
@@ -200,7 +242,6 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
-        .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -221,6 +262,9 @@ enum Snapshot {
             // VMATVNA_TUNE=stop: and stops again, to check that the sweep there was comes back.
             if tune == "stop" { DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { Shared.model.stopTuning() } }
         }
+        if ProcessInfo.processInfo.environment["VMATVNA_SETTINGS"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Shared.openSettings?() }
+        }
         // VMATVNA_WIZARD=auto|show, in a demo copy: the calibration wizard runs by itself.
         if Prefs.testCopy, let mode = ProcessInfo.processInfo.environment["VMATVNA_WIZARD"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Shared.wizard.autoRun(stopEarly: mode == "show") }
@@ -230,7 +274,8 @@ enum Snapshot {
 
     private static func take(to path: String) {
         // A sheet is a window of its own: when one is up, it is what there is to see.
-        guard let main = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !$0.isSheet }),
+        let settings = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }
+        guard let main = settings ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !$0.isSheet }),
               let view = (main.attachedSheet ?? main).contentView.map({ $0.superview ?? $0 }),
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)

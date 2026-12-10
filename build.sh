@@ -51,7 +51,7 @@ else
 fi
 cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # The command-line tool ships inside the app: it makes the calibration sets the app uses.
-cp vna.py vnacal.py "$APP/Contents/Resources/"
+cp vna.py vnacal.py vna_mcp.py "$APP/Contents/Resources/"
 # Shown by the standard About window.
 cp Resources/Credits.html "$APP/Contents/Resources/"
 

@@ -12,6 +12,28 @@ struct DeviceIdentity: Equatable {
     var title: String { model.replacingOccurrences(of: "_", with: " ") + " · " + firmware }
 }
 
+/// The analyser's own screen: 16-bit pixels (5 bits red, 6 green, 5 blue, low byte first), row by row.
+struct Screenshot {
+    static let size = (width: 800, height: 480)
+
+    var width = Screenshot.size.width
+    var height = Screenshot.size.height
+    var rgb565: [UInt8]
+
+    /// Three bytes a pixel: red, green, blue.
+    var rgb: [UInt8] {
+        var out = [UInt8]()
+        out.reserveCapacity(width * height * 3)
+        for i in stride(from: 0, to: rgb565.count - 1, by: 2) {
+            let v = Int(rgb565[i]) | Int(rgb565[i + 1]) << 8
+            out.append(UInt8((v >> 11) * 255 / 31))
+            out.append(UInt8(((v >> 5) & 63) * 255 / 63))
+            out.append(UInt8((v & 31) * 255 / 31))
+        }
+        return out
+    }
+}
+
 /// The real analyser over its serial port, or the simulated one of demo mode (Simulator.swift).
 /// Called on the serial queue only.
 protocol VNADevice: AnyObject {
@@ -23,6 +45,8 @@ protocol VNADevice: AnyObject {
     func scan(_ segment: SweepPlan.Segment, raw: Bool) throws -> Sweep
     /// Leaves the analyser as it was found: its own sweep range, its correction on.
     func restore() throws
+    /// What the analyser's screen shows.
+    func screenshot() throws -> Screenshot
 }
 
 final class NanoVNAF2: VNADevice {
@@ -89,6 +113,11 @@ final class NanoVNAF2: VNADevice {
         }
         guard sweep.count == s.points else { throw VNAError.io("The scan returned \(sweep.count) of \(s.points) points") }
         return sweep
+    }
+
+    func screenshot() throws -> Screenshot {
+        let (w, h) = Screenshot.size
+        return Screenshot(rgb565: try shell.bytes("capture", count: w * h * 2, timeout: 30))
     }
 
     func restore() throws {

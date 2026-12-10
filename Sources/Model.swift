@@ -76,6 +76,9 @@ final class VNAModel: ObservableObject {
     static let maxBands = 4
     static let tunePointChoices = [51, 101, 201]
 
+    /// Where the local API answers, or why it doesn't (API.swift sets it).
+    @Published var apiStatus = "Starting…"
+
     // Demo mode: a simulated analyser (Simulator.swift) stands in for the real one. Never
     // remembered between launches, and no serial port is opened while it's on.
     @Published private(set) var demo = Prefs.startInDemo
@@ -179,6 +182,8 @@ final class VNAModel: ObservableObject {
     private var loadedSet: (set: CalibrationSet, terms: CalibrationSet.Terms, modified: Date?)?
     /// The sweep to go back to when tuning stops.
     private var beforeTuning: (start: Double, stop: Double, points: Int)?
+    /// The local API's requests for a sweep, answered with the next one that completes.
+    private var sweepWaiters: [(Result<Sweep, Error>) -> Void] = []
     /// Several settings are changing together: one sweep afterwards, not one for each.
     private var batching = false
     private var changedWhileBatching = false
@@ -308,6 +313,7 @@ final class VNAModel: ObservableObject {
         nextRetry = Date().addingTimeInterval(2)
         queue.async { self.device = nil }
         if tuning { stopTuning() }  // nothing sweeps now; this puts the range back
+        answerWaiters(.failure(VNAError.io(why)))
     }
 
 
@@ -349,6 +355,7 @@ final class VNAModel: ObservableObject {
         tuning = false
         beforeTuning = nil
         tuneTrail = []
+        answerWaiters(.failure(VNAError.io("The analyser was changed")))
         demo = on
         queue.async { self.device = nil }
         if on {
@@ -501,8 +508,36 @@ final class VNAModel: ObservableObject {
     /// A sweep that can't be run as asked: nothing goes on by itself after that.
     private func refuse(_ why: String) {
         continuous = false
+        answerWaiters(.failure(VNAError.refused(why)))
         if tuning { stopTuning() }
         message = why
+    }
+
+    private func answerWaiters(_ result: Result<Sweep, Error>) {
+        let waiting = sweepWaiters
+        sweepWaiters = []
+        for answer in waiting { answer(result) }
+    }
+
+    /// For the local API: one sweep, over a new range or with other points if given, handed
+    /// over when it is complete. While sweeping continuously that is the next one to finish.
+    func sweepOnce(start newStart: Double? = nil, stop newStop: Double? = nil, points newPoints: Int? = nil,
+                   completion: @escaping (Result<Sweep, Error>) -> Void) {
+        func no(_ why: String) { completion(.failure(VNAError.refused(why))) }
+        guard connected else { return no("The analyser isn't connected") }
+        guard !calibrating else { return no("A calibration is being made in the app") }
+        let changes = newStart != nil || newStop != nil || newPoints != nil
+        if tuning, changes { return no("Tuning is running in the app, with its own sweep. Stop it first.") }
+        if let n = newPoints, !(SweepPlan.minPoints...(Self.pointChoices.last ?? 1601)).contains(n) {
+            return no("A sweep has \(SweepPlan.minPoints) to \(Self.pointChoices.last ?? 1601) points")
+        }
+        sweepWaiters.append(completion)
+        together {
+            if newStart != nil || newStop != nil { setRange(start: newStart ?? start, stop: newStop ?? stop) }
+            if let newPoints { setPoints(newPoints) }
+        }
+        // (Refused already, and answered: nothing left to start.)
+        if !sweeping, !sweepWaiters.isEmpty { runSweep() }
     }
 
     private func finish(_ result: Sweep?, interpolated: Bool) {
@@ -513,7 +548,7 @@ final class VNAModel: ObservableObject {
             return
         }
         // nil: stopped part-way. What was on the charts stays.
-        guard let result else { return }
+        guard let result else { return answerWaiters(.failure(VNAError.refused("The sweep was stopped"))) }
         sweep = result
         if result.allZero {
             refuse("Every reading is zero: \(Fmt.hz(start, maxDecimals: 3)) to \(Fmt.hz(stop, maxDecimals: 3)) is outside "
@@ -521,6 +556,7 @@ final class VNAModel: ObservableObject {
         } else if notice?.kind == .warning, notice?.text.hasPrefix("Every reading is zero") == true {
             notice = nil
         }
+        answerWaiters(.success(result))
         if tuning, let reading = tuneReading {
             tuneTrail.append(reading.dipFreq)
             if tuneTrail.count > 240 { tuneTrail.removeFirst(tuneTrail.count - 240) }
@@ -1032,6 +1068,48 @@ final class VNAModel: ObservableObject {
             message = "Only one edge of the SWR \(name) band is inside this sweep. Widen the sweep to see the other."
         } else if let width = band.width {
             note("SWR below \(name) over \(Fmt.hz(width, maxDecimals: 3))")
+        }
+    }
+
+    /// Replaces all the markers: for the local API.
+    func setMarkers(_ freqs: [Double]) {
+        markers = freqs.prefix(Self.maxMarkers).enumerated().map { i, f in
+            Marker(number: i + 1, freq: min(max(f, SweepPlan.minHz), SweepPlan.maxHz))
+        }
+        activeMarker = markers.last?.id
+    }
+
+    /// Replaces all the limits: for the local API.
+    func setLimits(_ new: [Limit]) {
+        limits = Array(new.prefix(Self.maxLimits))
+        limitsChanged()
+    }
+
+    // MARK: The analyser's screen
+
+    /// A picture of the analyser's own screen, as PNG. It waits its turn behind a sweep.
+    func screenshot(completion: @escaping (Result<Data, Error>) -> Void) {
+        guard connected else { return completion(.failure(VNAError.refused("The analyser isn't connected"))) }
+        let epoch = deviceEpoch
+        queue.async {
+            let result = Result { () throws -> Data in
+                guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
+                let shot = try device.screenshot()
+                var rgb = shot.rgb
+                guard rgb.count == shot.width * shot.height * 3,
+                      let png = rgb.withUnsafeMutableBufferPointer({ buffer -> Data? in
+                          var plane = buffer.baseAddress
+                          return NSBitmapImageRep(bitmapDataPlanes: &plane, pixelsWide: shot.width, pixelsHigh: shot.height,
+                                                  bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                                                  colorSpaceName: .deviceRGB, bytesPerRow: shot.width * 3, bitsPerPixel: 24)?
+                              .representation(using: .png, properties: [:])
+                      }) else { throw VNAError.io("The analyser's screen couldn't be read") }
+                return png
+            }
+            DispatchQueue.main.async {
+                guard epoch == self.deviceEpoch else { return completion(.failure(VNAError.io("The analyser was disconnected"))) }
+                completion(result)
+            }
         }
     }
 

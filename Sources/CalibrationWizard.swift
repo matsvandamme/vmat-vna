@@ -58,19 +58,72 @@ final class CalWizard: ObservableObject {
         stage = .standards
     }
 
-    func measureNext() {
-        guard let standard = run.next, !busy else { return }
+    /// Measures the next standard. `done` hears why it didn't work, or nil when it did.
+    func measureNext(then done: ((String?) -> Void)? = nil) {
+        guard let standard = run.next, !busy else { done?(busy ? "A standard is being measured" : "Every standard is measured"); return }
         busy = true
         problem = nil
         m.measure(standard, for: run) { [weak self] result in
             guard let self else { return }
             self.busy = false
             switch result {
-            case let .success(measurement?): self.run.record(measurement, for: standard)
-            case .success(nil): break  // cancelled
-            case let .failure(error): self.problem = error.localizedDescription
+            case let .success(measurement?):
+                self.run.record(measurement, for: standard)
+                done?(nil)
+            case .success(nil):
+                done?("The measurement was cancelled")
+            case let .failure(error):
+                self.problem = error.localizedDescription
+                done?(error.localizedDescription)
             }
         }
+    }
+
+    // MARK: For the local API
+
+    /// Starts a calibration with everything given, as the sheet's questions would: the sheet
+    /// opens at the standards, so whoever is at the bench sees which one is wanted. Returns
+    /// why it can't, or nil.
+    func begin(name: String, start: Double, stop: Double, points: Int, through: Bool, replacing: Bool) -> String? {
+        guard m.connected else { return "The analyser isn't connected" }
+        guard !showing else { return "A calibration is already being made in the app. Finish or cancel it first." }
+        if let p = CalibrationRun.nameProblem(name) { return p }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if !replacing, m.calSets.contains(where: { $0.name == trimmed }) {
+            return "There is already a calibration named “\(trimmed)”. Choose another name, or ask for it to be replaced."
+        }
+        if let p = SweepPlan.problem(start: start, stop: stop, points: points) { return p }
+        guard points <= 4001, stop - start >= 1000 else { return "A calibration has at most 4001 points, over at least 1 kHz" }
+        open()
+        guard showing else { return "The calibration couldn't be started" }
+        self.name = trimmed
+        withThrough = through
+        var r = CalibrationRun()
+        r.name = trimmed
+        (r.start, r.stop) = (start, stop)
+        r.points = points
+        r.withThrough = through
+        run = r
+        stage = .standards
+        return nil
+    }
+
+    /// Where the calibration being made stands.
+    func stateDict() -> [String: Any] {
+        guard showing, stage == .standards else { return ["active": false] }
+        return [
+            "active": true, "name": run.name, "start_hz": run.start, "stop_hz": run.stop, "points": run.points,
+            "through": run.withThrough, "busy": busy, "complete": run.complete,
+            "next": run.next.map { $0.rawValue as Any } ?? NSNull(),
+            "next_instruction": run.next.map { $0.instruction as Any } ?? NSNull(),
+            "problem": problem.map { $0 as Any } ?? NSNull(),
+            "standards": run.steps.map { standard -> [String: Any] in
+                let measured = run.measurements[standard]
+                return ["standard": standard.rawValue, "measured": measured != nil,
+                        "sweeps_agree_to": measured?.spread.map { ($0 * 1e5).rounded() / 1e5 as Any } ?? NSNull(),
+                        "doubt": run.doubt(about: standard).map { $0 as Any } ?? NSNull()]
+            },
+        ]
     }
 
     func redo(from standard: CalStandard) {
