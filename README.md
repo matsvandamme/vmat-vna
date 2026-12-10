@@ -16,7 +16,7 @@ Developed and tested on one unit with stock firmware **0.6.0**.
 Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, connects and runs a first sweep. It only ever opens the port of a USB device that names itself a SYSJOINT NanoVNA.
 
 - **Controls** on the left: SWR, return loss and impedance in large read-outs, the sweep range (start and stop, or centre and span), the number of points, band buttons, the calibration to use, and the Sweep button.
-- **Charts** in the middle: a Smith chart beside three stacked charts. Each stacked chart shows return loss, SWR, S21 gain, S11 phase, resistance or reactance; click its title to choose. Under the Smith chart is a summary of the sweep: the lowest SWR, how wide the stretch below SWR 2 and 1.5 is, and for a transmission the peak and its 3 dB width.
+- **Charts** in the middle: a Smith chart beside three stacked charts. Each stacked chart shows return loss, SWR, S21 gain, S11 phase, resistance, reactance, S21 phase or S21 group delay; click its title to choose. Right-click a chart for a fixed vertical scale, to zoom out, or to go back to the range before; ⌥-drag across a chart to sweep that range. Under the Smith chart is a summary of the sweep: the lowest SWR, how wide the stretch below SWR 2 and 1.5 is, and for a transmission the peak and its 3 dB width.
 - **Markers**: click or drag on any chart to place the active marker; the large read-outs follow it. Up to eight, listed in the tool panel on the right with their readings. ⌘L puts one on the lowest SWR, ⌘B puts two on the edges of the stretch below SWR 2.
 - **Calibration**: the analyser's own, or a set kept on this Mac. **Analyser › New Calibration…** (⇧⌘K) walks through an open, a short and a load on port 1, and optionally a through cable to port 2 for S21. Each standard is swept twice; the app says how well the two agree, and asks when a reading doesn't look like the standard it should be. Sets are named, kept on disk and shared with the command-line tool. A sweep outside the analyser's own calibration comes back as zeros, and the app says so.
   The same sheet can make **the analyser's own calibration** instead ("In the analyser"): it then corrects inside the analyser, on its own screen too, over one range of up to 301 points, and can be kept in one of the analyser's seven save slots. The Calibrate tool recalls and saves slots.
@@ -29,6 +29,8 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 - **Component**: a part on port 1, read at the active marker: impedance, series and parallel equivalents with L or C, Q, and the resonances in the sweep.
 - **Bands**: 433 MHz, 868 MHz, 2.4 GHz and the full range, plus up to four of your own: the + button keeps the range being swept.
 - **More than 301 points**: up to 1601, stitched from several scans.
+- **Averaging** over 2 to 16 sweeps, for less noise.
+- **Port extension** (Calibrate tool): with a cable after the calibration plane, its delay and loss are taken out, so the readings are of what is at its end rather than of the cable too. Give its length or delay, or fit an open or short at its end and let the app read them.
 - **Export**: File › Export Touchstone… (⌘E) saves the sweep on the charts as `.s1p` or `.s2p`.
 - **Demo mode**: no analyser at hand? Analyser › Demo Mode runs a simulated one, connected to an antenna, a filter, a cable, a load or nothing.
 

@@ -157,6 +157,10 @@ struct CalibrationTool: View {
 
                 Divider()
 
+                PortExtensionSection(m: m, cable: Shared.cableSetup)
+
+                Divider()
+
                 HStack {
                     Text("In the analyser").font(.headline)
                     Spacer()
@@ -265,5 +269,66 @@ private struct CalSetRow: View {
         .help("Click to use this calibration. Right-click to delete it.")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Moving the reference plane out to the end of a cable: its delay and loss taken out.
+private struct PortExtensionSection: View {
+    @ObservedObject var m: VNAModel
+    @ObservedObject var cable: CableSetup
+
+    var body: some View {
+        let ext = m.portExtension
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Port extension").font(.headline)
+                Spacer()
+                if ext.isOn {
+                    Button("Off") { m.setPortExtension(PortExtension()) }
+                        .controlSize(.small)
+                }
+            }
+            Text("With a cable after the calibration plane, readings are of the cable and what is at its end: a short turns round the Smith chart as the frequency rises. Taking the cable's delay out puts the plane at its end.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text("Length")
+                    NumberField(label: "Extension length in metres", value: ext.length(velocityFactor: cable.velocityFactor), range: -10...200, decimals: 4) { len in
+                        var e = ext
+                        e.delay = PortExtension.delay(length: len, velocityFactor: cable.velocityFactor)
+                        m.setPortExtension(e)
+                    }
+                    .frame(width: 84)
+                    Text("m at velocity factor \(Fmt.field(cable.velocityFactor, maxDecimals: 3))").font(.caption).foregroundStyle(.secondary)
+                }
+                GridRow {
+                    Text("Delay")
+                    NumberField(label: "Extension delay in nanoseconds", value: ext.delay * 1e9, range: -100...1000, decimals: 4) { ns in
+                        var e = ext
+                        e.delay = ns * 1e-9
+                        m.setPortExtension(e)
+                    }
+                    .frame(width: 84)
+                    Text("ns one way").font(.caption).foregroundStyle(.secondary)
+                }
+                GridRow {
+                    Text("Loss")
+                    NumberField(label: "Extension loss in dB at 1 GHz", value: ext.lossAt1GHz, range: 0...30, decimals: 3) { db in
+                        var e = ext
+                        e.lossAt1GHz = db
+                        m.setPortExtension(e)
+                    }
+                    .frame(width: 84)
+                    Text("dB one way at 1 GHz").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button("Set From an Open or Short at Its End") {
+                if let problem = m.portExtensionFromSweep() { m.message = problem }
+            }
+            .controlSize(.small)
+            .disabled(m.sweep == nil)
+            .help("Put an open or a short at the end of the cable and sweep; this reads the cable's delay and loss from that sweep")
+        }
     }
 }

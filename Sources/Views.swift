@@ -199,6 +199,16 @@ struct SweepSettings: View {
                 .help("More points show narrower features and take longer: about 15 ms a point")
                 Text(duration).font(.caption).foregroundStyle(.secondary).gridCellColumns(2)
             }
+            GridRow {
+                Text("Average")
+                Picker("Average", selection: Binding(get: { m.averaging }, set: { m.setAveraging($0) })) {
+                    ForEach(SweepAverager.choices, id: \.self) { Text($0 == 1 ? "Off" : "\($0) sweeps").tag($0) }
+                }
+                .labelsHidden()
+                .help("Show the mean of the last few sweeps: less noise, slower to follow a change. Any change of settings starts it over.")
+                Text(m.averaging > 1 ? "the mean of \(m.averageDepth) of \(m.averaging)" : "")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).gridCellColumns(2)
+            }
         }
     }
 
@@ -254,6 +264,16 @@ struct ControlPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Caption("Calibration")
                 CalibrationPicker(m: m)
+                if m.portExtension.isOn {
+                    Button { Shared.ui.show(.calibration) } label: {
+                        Label("Plane moved out \(CableTool.metres(m.portExtension.length(velocityFactor: Shared.cableSetup.velocityFactor))) (\(Fmt.seconds(m.portExtension.delay)))",
+                              systemImage: "arrow.right.to.line")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Brand.accent)
+                    .help("Port extension is on. Click to change it in the Calibrate tool.")
+                }
             }
 
             SweepButton(m: m)

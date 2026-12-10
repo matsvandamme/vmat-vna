@@ -73,7 +73,27 @@ struct ChartAxis: Equatable {
     }
 }
 
+extension TraceKind {
+    /// Fixed scales to choose from on a chart's menu, as (lower, upper).
+    var scalePresets: [(Double, Double)] {
+        switch self {
+        case .s11dB: return [(-10, 0), (-20, 0), (-30, 0), (-40, 0), (-60, 0)]
+        case .s21dB: return [(-3, 0), (-10, 0), (-40, 0), (-80, 0), (-100, 10)]
+        case .swr: return [(1, 1.5), (1, 2), (1, 3), (1, 5), (1, 10)]
+        case .phase, .s21Phase: return [(-180, 180)]
+        case .resistance: return [(0, 100), (0, 200), (0, 500), (0, 1000)]
+        case .reactance: return [(-50, 50), (-100, 100), (-250, 250), (-500, 500)]
+        case .groupDelay: return [(0, 5), (0, 20), (0, 50), (0, 100), (0, 500)]
+        }
+    }
+}
+
 enum ChartMath {
+    /// A fixed scale with round steps.
+    static func fixedAxis(_ lower: Double, _ upper: Double) -> ChartAxis {
+        ChartAxis(lower: lower, upper: upper, step: niceStep(upper - lower, target: 5))
+    }
+
     /// A round step that divides `span` into about `target` parts: 1, 2 or 5 times a power of ten.
     static func niceStep(_ span: Double, target: Int = 5) -> Double {
         guard span > 0, span.isFinite else { return 1 }

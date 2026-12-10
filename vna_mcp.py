@@ -222,11 +222,22 @@ TOOLS = [
 APP_TOOLS = [
     {
         "name": "set_sweep",
-        "description": "Set the app's sweep without waiting for a result: range, points, and continuous sweeping on "
-                       "or off." + APP_NOTE,
+        "description": "Set the app's sweep without waiting for a result: range, points, continuous sweeping on "
+                       "or off, averaging over 1 (off), 2, 4, 8 or 16 sweeps, and the port extension: the one-way delay "
+                       "in seconds (and loss in dB at 1 GHz) of a cable after the calibration plane, taken out so the "
+                       "readings are of what is at its end (0 switches it off)." + APP_NOTE,
         "inputSchema": {"type": "object", "properties": {
             "start_hz": HZ, "stop_hz": HZ, "points": {"type": "integer", "minimum": 11, "maximum": 1601},
-            "continuous": {"type": "boolean"}}},
+            "continuous": {"type": "boolean"}, "averaging": {"type": "integer", "enum": [1, 2, 4, 8, 16]},
+            "port_extension_s": {"type": "number", "minimum": -1e-7, "maximum": 1e-6},
+            "port_extension_loss_db": {"type": "number", "minimum": 0, "maximum": 30}}},
+    },
+    {
+        "name": "measure_port_extension",
+        "description": "Set the port extension from the last sweep, which must have been taken with an open or a short "
+                       "at the end of the cable to be taken out (ask the person to fit one and sweep first). Later "
+                       "readings are then of what is at the cable's end." + APP_NOTE,
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "set_markers",
@@ -680,7 +691,10 @@ def call_tool(name, a):
 def call_app_tool(client, status, name, a):
     if name == "set_sweep":
         need_connected(status)
-        return client.call("POST", "/settings", {k: a[k] for k in ("start_hz", "stop_hz", "points", "continuous") if k in a})
+        keys = ("start_hz", "stop_hz", "points", "continuous", "averaging", "port_extension_s", "port_extension_loss_db")
+        return client.call("POST", "/settings", {k: a[k] for k in keys if k in a})
+    if name == "measure_port_extension":
+        return client.call("POST", "/port_extension/measure", {})
     if name == "set_markers":
         if not any(k in a for k in ("freqs_hz", "lowest_swr", "swr_edges")):
             return client.call("GET", "/markers")

@@ -6,6 +6,7 @@ enum Shared {
     static let ui = UIState()
     static let chartPrefs = ChartPrefs()
     static let hover = ChartHover()
+    static let zoom = ZoomSelection()
     static let wizard = CalWizard(model)
     static let logSetup = LogSetup()
     static let cableSetup = CableSetup()

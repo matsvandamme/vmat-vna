@@ -42,6 +42,7 @@ struct TraceChart: View {
     @ObservedObject var m: VNAModel
     @ObservedObject var prefs: ChartPrefs
     let hover: ChartHover
+    @ObservedObject var zoom = Shared.zoom
     let slot: Int
     /// The band being tuned for is shaded on the chart.
     var showBand = false
@@ -61,7 +62,7 @@ struct TraceChart: View {
         let inView = references.flatMap { r in r.freqs.indices.filter { r.freqs[$0] >= from && r.freqs[$0] <= to }.map { r.values[$0] } }
         // (A limit gets a little of the side it forbids, so its line isn't on the chart's edge.)
         let beyond = limits.map { $0.value + ($0.side == .below ? 1 : -1) * (kind == .swr ? 0.25 : 3) }
-        let axis = ChartMath.axis(kind, values: missing ? [] : values + inView + beyond)
+        let axis = prefs.scales[slot] ?? ChartMath.axis(kind, values: missing ? [] : values + inView + beyond)
         VStack(alignment: .leading, spacing: 2) {
             TraceHeader(m: m, prefs: prefs, hover: hover, slot: slot)
             GeometryReader { geo in
@@ -98,10 +99,35 @@ struct TraceChart: View {
                     }
                 }
                 // Click or drag: the active marker goes there (the first click adds marker 1).
+                // ⌥-drag: pick a range to sweep.
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                    if zoom.slot == slot || (zoom.slot == nil && NSEvent.modifierFlags.contains(.option) && drag.translation == .zero) {
+                        zoom.slot = slot
+                        zoom.from = drag.startLocation.x
+                        zoom.to = drag.location.x
+                        return
+                    }
                     guard let sweep, let i = sweep.index(nearest: layout.freq(at: drag.location.x)) else { return }
                     m.placeMarker(at: sweep.freqs[i])
+                }.onEnded { drag in
+                    guard zoom.slot == slot else { return }
+                    zoom.slot = nil
+                    guard abs(drag.location.x - drag.startLocation.x) > 6 else { return }
+                    m.zoom(to: layout.freq(at: drag.startLocation.x), layout.freq(at: drag.location.x))
                 })
+                .overlay(alignment: .topLeading) {
+                    if zoom.slot == slot {
+                        let a = min(zoom.from, zoom.to), b = max(zoom.from, zoom.to)
+                        Rectangle()
+                            .fill(Brand.accent.opacity(0.12))
+                            .overlay(Rectangle().stroke(Brand.accent.opacity(0.6), lineWidth: 1))
+                            .frame(width: max(b - a, 1), height: layout.plot.height)
+                            .offset(x: a, y: layout.plot.minY)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contextMenu { ChartMenu(m: m, prefs: prefs, slot: slot) }
+                .help("Click to place the active marker. ⌥-drag to sweep a range. Right-click for the scale and zoom.")
             }
             .frame(minHeight: 96)
         }
@@ -235,6 +261,31 @@ struct TraceChart: View {
     private func spoken(_ kind: TraceKind) -> String {
         guard let sweep = m.sweep, let focus = m.focus, sweep.freqs.indices.contains(focus.reading.index) else { return "No sweep yet" }
         return "\(kind.text(kind.value(sweep, focus.reading.index))) at \(Fmt.hz(focus.reading.freq, maxDecimals: 3))"
+    }
+}
+
+/// A chart's right-click menu: its vertical scale, and zooming out.
+private struct ChartMenu: View {
+    let m: VNAModel
+    let prefs: ChartPrefs
+    let slot: Int
+
+    var body: some View {
+        let kind = prefs.kinds[slot]
+        Picker("Scale", selection: Binding(get: { prefs.scales[slot].map { "\($0.lower),\($0.upper)" } ?? "auto" },
+                                           set: { tag in
+                                               let p = tag.split(separator: ",").compactMap { Double($0) }
+                                               prefs.setScale(p.count == 2 ? (p[0], p[1]) : nil, slot: slot)
+                                           })) {
+            Text("Automatic").tag("auto")
+            ForEach(kind.scalePresets, id: \.0) { lo, hi in
+                Text("\(kind.text(lo)) to \(kind.text(hi))").tag("\(lo),\(hi)")
+            }
+        }
+        Divider()
+        Button("Zoom Out") { m.zoomOut() }
+        Button("Back to the Range Before") { m.zoomBack() }
+            .disabled(!m.canZoomBack)
     }
 }
 

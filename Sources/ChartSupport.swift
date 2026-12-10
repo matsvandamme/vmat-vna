@@ -125,6 +125,13 @@ struct ReferenceLegend: View {
     }
 }
 
+/// A frequency range being picked with ⌥-drag on a chart, to sweep it.
+final class ZoomSelection: ObservableObject {
+    @Published var slot: Int?
+    @Published var from: CGFloat = 0
+    @Published var to: CGFloat = 0
+}
+
 /// The point of the sweep under the pointer, on whichever chart it is over. Every chart shows
 /// it, so a dip on one can be found on the others and on the Smith chart.
 final class ChartHover: ObservableObject {
@@ -150,11 +157,26 @@ final class ChartPrefs: ObservableObject {
 
     @Published private(set) var kinds: [TraceKind]
     @Published var showSmith: Bool { didSet { Prefs.store.set(showSmith, forKey: "showSmith") } }
+    /// A fixed vertical scale per chart, or nil for automatic. Goes back to automatic when
+    /// the chart is given another quantity.
+    @Published private(set) var scales: [ChartAxis?] = [nil, nil, nil]
 
     init() {
         let saved = (Prefs.store.stringArray(forKey: "chartKinds") ?? []).compactMap(TraceKind.init(rawValue:))
         kinds = saved.count == 3 ? saved : Self.defaults
         showSmith = Prefs.store.object(forKey: "showSmith") as? Bool ?? true
+        let stored = Prefs.store.stringArray(forKey: "chartScales") ?? []
+        scales = (0..<3).map { i in
+            guard i < stored.count else { return nil }
+            let parts = stored[i].split(separator: ",").compactMap { Double($0) }
+            return parts.count == 2 && parts[1] > parts[0] ? ChartMath.fixedAxis(parts[0], parts[1]) : nil
+        }
+    }
+
+    func setScale(_ range: (Double, Double)?, slot: Int) {
+        guard scales.indices.contains(slot) else { return }
+        scales[slot] = range.map { ChartMath.fixedAxis($0.0, $0.1) }
+        Prefs.store.set(scales.map { $0.map { "\($0.lower),\($0.upper)" } ?? "auto" }, forKey: "chartScales")
     }
 
     /// The charts a filter is read from.
@@ -165,6 +187,7 @@ final class ChartPrefs: ObservableObject {
     func setKind(_ kind: TraceKind, slot: Int) {
         guard kinds.indices.contains(slot), kinds[slot] != kind else { return }
         kinds[slot] = kind
+        setScale(nil, slot: slot)
         Prefs.store.set(kinds.map(\.rawValue), forKey: "chartKinds")
     }
 }

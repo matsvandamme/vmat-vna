@@ -149,7 +149,7 @@ final class APIServer {
         ("GET", "/status", "the analyser, the sweep settings, the calibration in use, markers, limits"),
         ("GET", "/sweep", "the sweep on the charts: what it says, and every point (data=0 leaves the points out)"),
         ("POST", "/sweep", "run a sweep and wait for it: start_hz, stop_hz, points, all optional"),
-        ("POST", "/settings", "start_hz, stop_hz, points, continuous, calibration (a set's name, or \"device\")"),
+        ("POST", "/settings", "start_hz, stop_hz, points, continuous, calibration (a set's name, or \"device\"), averaging, port_extension_s, port_extension_loss_db"),
         ("GET", "/analysis", "the sweep on the charts read with your thresholds: swr=2, drop_db=3"),
         ("GET", "/markers", "the markers and their readings"),
         ("POST", "/markers", "replace them: freqs_hz, or lowest_swr, or swr_edges"),
@@ -169,6 +169,7 @@ final class APIServer {
         ("POST", "/calibration/cancel", "abandon the calibration being made"),
         ("POST", "/calibration/delete", "delete a set: name"),
         ("GET", "/filter", "the sweep read as a filter from S21: kind, loss, bandwidths, Q, shape, ripple, delay; at=f1,f2 for rejection"),
+        ("POST", "/port_extension/measure", "set the port extension from the sweep on the charts, taken with an open or short at the cable's end"),
         ("GET", "/cable", "the sweep read as a cable on port 1: length, loss, reflections along it; vf=0.66, length_m"),
         ("GET", "/component", "a component on port 1: series and parallel equivalents, Q, resonances; at=freq_hz"),
         ("GET", "/log", "the log: what it follows, how many readings, and their lowest, highest, mean and last"),
@@ -237,6 +238,16 @@ final class APIServer {
                 m.setPoints(points)
             }
             if let continuous = json["continuous"] as? Bool { m.setContinuous(continuous) }
+            if let n = number("averaging").map({ Int($0) }) {
+                guard SweepAverager.choices.contains(n) else { return bad("averaging must be 1, 2, 4, 8 or 16") }
+                m.setAveraging(n)
+            }
+            if number("port_extension_s") != nil || number("port_extension_loss_db") != nil {
+                var e = m.portExtension
+                if let d = number("port_extension_s") { e.delay = d }
+                if let l = number("port_extension_loss_db") { e.lossAt1GHz = l }
+                m.setPortExtension(e)
+            }
             reply(200, m.statusDict())
 
         case ("GET", "/analysis"):
@@ -397,6 +408,10 @@ final class APIServer {
             let at = (req.query["at"] ?? "").split(separator: ",").compactMap { Double($0) }
             guard let d = m.filterDict(rejectionAt: at) else { return refused(FilterReading.problem(m.sweep) ?? "This sweep can't be read as a filter") }
             reply(200, d)
+
+        case ("POST", "/port_extension/measure"):
+            if let problem = m.portExtensionFromSweep() { return refused(problem) }
+            reply(200, m.statusDict()["port_extension"] ?? NSNull())
 
         case ("GET", "/cable"):
             let vf = Double(req.query["vf"] ?? "") ?? Shared.cableSetup.velocityFactor

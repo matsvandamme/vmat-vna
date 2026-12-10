@@ -80,7 +80,10 @@ extension VNAModel {
     func statusDict() -> [String: Any] {
         var d: [String: Any] = [
             "app": "VMAT VNA", "version": Self.appVersion, "connected": connected, "demo": demo,
-            "sweep": ["start_hz": start, "stop_hz": stop, "points": points, "continuous": continuous, "sweeping": sweeping],
+            "sweep": ["start_hz": start, "stop_hz": stop, "points": points, "continuous": continuous, "sweeping": sweeping,
+                      "averaging": averaging, "averaged_over": averageDepth],
+            "port_extension": ["on": portExtension.isOn, "delay_s": JSONValue.number(portExtension.delay, digits: 15),
+                               "loss_db_at_1ghz": JSONValue.number(portExtension.lossAt1GHz, digits: 4)],
             "calibration": calibrationDict(),
             "making_calibration": calibrating,
             "tuning": tuning,

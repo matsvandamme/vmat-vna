@@ -104,6 +104,12 @@ final class VNAModel: ObservableObject {
     @Published private(set) var progress = 0.0
     @Published private(set) var sweep: Sweep? { didSet { judge() } }
 
+    // After calibration: the reference plane moved out along a cable, and averaging.
+    @Published private(set) var portExtension: PortExtension
+    @Published private(set) var averaging: Int
+    /// How many sweeps the one on the charts is the mean of.
+    @Published private(set) var averageDepth = 0
+
     // Calibration
     @Published private(set) var calSource: CalSource
     @Published private(set) var calSets: [CalInfo] = []
@@ -203,6 +209,7 @@ final class VNAModel: ObservableObject {
     private var logStartedContinuous = false
     /// The local API's requests for a sweep, answered with the next one that completes.
     private var sweepWaiters: [(Result<Sweep, Error>) -> Void] = []
+    private var averager = SweepAverager()
     /// Several settings are changing together: one sweep afterwards, not one for each.
     private var batching = false
     private var changedWhileBatching = false
@@ -220,6 +227,10 @@ final class VNAModel: ObservableObject {
         }
         points = Self.pointChoices.contains(d.integer(forKey: "points")) ? d.integer(forKey: "points") : 201
         calSource = (d.string(forKey: "calSource")).flatMap { $0.isEmpty ? nil : CalSource.set($0) } ?? .device
+        portExtension = (d.string(forKey: "portExtension")?.data(using: .utf8)).flatMap { try? JSONDecoder().decode(PortExtension.self, from: $0) } ?? PortExtension()
+        let averageOver = SweepAverager.choices.contains(d.integer(forKey: "averaging")) ? d.integer(forKey: "averaging") : 1
+        averaging = averageOver
+        averager.count = averageOver
         // The band tuned for: the European 868 MHz band until another is chosen.
         let band = (d.object(forKey: "tuneStart") as? Double ?? 863e6, d.object(forKey: "tuneStop") as? Double ?? 870e6)
         tuneStart = band.0
@@ -432,6 +443,8 @@ final class VNAModel: ObservableObject {
     /// What is on the charts no longer matches what was asked for: sweep again, abandoning a
     /// sweep that is under way.
     private func settingsChanged() {
+        averager.reset()
+        averageDepth = 0
         if batching { changedWhileBatching = true; return }
         guard connected, !calibrating else { return }
         if sweeping {
@@ -440,6 +453,26 @@ final class VNAModel: ObservableObject {
         } else {
             runSweep()
         }
+    }
+
+    /// The ranges zoomed from, to go back to.
+    private var rangeHistory: [(start: Double, stop: Double)] = []
+    var canZoomBack: Bool { !rangeHistory.isEmpty }
+
+    /// Sweeps a range picked on a chart, remembering the one before.
+    func zoom(to a: Double, _ b: Double) {
+        guard !tuning, !(logging && logNarrow) else { message = "The sweep is set by \(tuning ? "tuning" : "the log") now"; return }
+        rangeHistory.append((start, stop))
+        if rangeHistory.count > 20 { rangeHistory.removeFirst() }
+        setRange(start: min(a, b), stop: max(a, b))
+    }
+
+    /// Twice the span, about the same centre.
+    func zoomOut() { zoom(to: centre - span, centre + span) }
+
+    func zoomBack() {
+        guard let last = rangeHistory.popLast() else { return }
+        setRange(start: last.start, stop: last.stop)
     }
 
     func setCentre(_ f: Double) { setRange(start: f - span / 2, stop: f + span / 2) }
@@ -564,7 +597,7 @@ final class VNAModel: ObservableObject {
         if !sweeping, !sweepWaiters.isEmpty { runSweep() }
     }
 
-    private func finish(_ result: Sweep?, interpolated: Bool) {
+    private func finish(_ measured: Sweep?, interpolated: Bool) {
         sweeping = false
         if rerun {
             rerun = false
@@ -572,7 +605,9 @@ final class VNAModel: ObservableObject {
             return
         }
         // nil: stopped part-way. What was on the charts stays.
-        guard let result else { return answerWaiters(.failure(VNAError.refused("The sweep was stopped"))) }
+        guard let measured else { return answerWaiters(.failure(VNAError.refused("The sweep was stopped"))) }
+        let result = averager.add(portExtension.apply(measured))
+        averageDepth = averager.depth
         sweep = result
         if result.allZero {
             refuse("Every reading is zero: \(Fmt.hz(start, maxDecimals: 3)) to \(Fmt.hz(stop, maxDecimals: 3)) is outside "
@@ -834,6 +869,46 @@ final class VNAModel: ObservableObject {
         let terms = try set.terms()
         loadedSet = (set, terms, modified)
         return (set, terms)
+    }
+
+    // MARK: Port extension and averaging
+
+    func setAveraging(_ n: Int) {
+        guard n != averaging, SweepAverager.choices.contains(n) else { return }
+        averaging = n
+        averager.count = n
+        Prefs.store.set(n, forKey: "averaging")
+        settingsChanged()
+    }
+
+    func setPortExtension(_ ext: PortExtension) {
+        var e = ext
+        e.delay = min(max(e.delay, -100e-9), 1e-6)
+        e.lossAt1GHz = min(max(e.lossAt1GHz, 0), 30)
+        guard e != portExtension else { return }
+        portExtension = e
+        let text = (try? JSONEncoder().encode(e)).flatMap { String(data: $0, encoding: .utf8) }
+        Prefs.store.set(text, forKey: "portExtension")
+        settingsChanged()
+    }
+
+    /// Sets the port extension from the sweep on the charts, taken with an open or a short at
+    /// the end of the cable: its delay and loss are what the cable adds. Returns why it
+    /// couldn't, or nil.
+    @discardableResult
+    func portExtensionFromSweep() -> String? {
+        guard let sweep, !sweep.allZero else { return "Sweep first, with an open or a short at the end of the cable" }
+        guard let r = CableReading.from(sweep, velocityFactor: 1) else { return "This sweep has no reflection to read a cable from" }
+        // Measured with the extension in use, what is left over adds to it.
+        var e = portExtension
+        e.delay += r.roundTrip / 2
+        let leftover = r.loss / (max(r.lossAt, 1) / 1e9).squareRoot()
+        e.lossAt1GHz = max(0, e.lossAt1GHz + leftover)
+        let median = sweep.s11.map(\.magnitude).sorted()[sweep.count / 2]
+        guard median > 0.5 else { return "Little is reflected: put an open or a short at the end of the cable, then try again" }
+        setPortExtension(e)
+        note("Port extension set: \(Fmt.seconds(e.delay)) one way, \(Fmt.db(e.lossAt1GHz, decimals: 2)) dB at 1 GHz")
+        return nil
     }
 
     // MARK: Logging
