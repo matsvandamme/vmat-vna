@@ -1,0 +1,45 @@
+/* The parts of the engine interface every image has: identity, display ID, backlight. */
+
+#include <libopencm3/stm32/desig.h>
+
+#include "../common/engine.h"
+#include "../common/out.h"
+#include "lcd.h"
+
+#define DBGMCU_IDCODE (*(volatile uint32_t *)0xE0042000u)
+
+void engine_uid(char out[25])
+{
+    uint32_t id[3];
+    desig_get_unique_id(id);
+    for (int i = 0; i < 3; i++) fmt_hex(out + 8 * i, id[i], 8);
+    out[24] = 0;
+}
+
+uint32_t engine_mcu_idcode(void) { return DBGMCU_IDCODE; }
+
+uint32_t engine_lcd_id(void) { return lcd_id(); }
+
+void engine_backlight(double duty) { backlight_set(duty); }
+
+double engine_backlight_duty(void) { return backlight_duty(); }
+
+#if IMAGE == 1
+/* Image 1 measures nothing. */
+int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
+{
+    (void)freq;
+    (void)with_s21;
+    (void)r;
+    return -1;
+}
+
+int engine_gains(double gain[4], bool measure_again)
+{
+    (void)gain;
+    (void)measure_again;
+    return -1;
+}
+
+uint32_t engine_battery_mv(void) { return 0; }
+#endif

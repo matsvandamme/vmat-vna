@@ -1,0 +1,20 @@
+/* The board: clocks, time, pins shared by every image (docs/firmware-hardware.md, sections 0 and 8). */
+#ifndef BOARD_H
+#define BOARD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Takes over from the bootloader: vector table, peripherals back to reset, 72 MHz from the
+ * 12 MHz crystal, a 1 kHz tick, the heartbeat on PA8, interrupts on. */
+void board_init(void);
+/* False when the crystal didn't start: the board then runs from the internal 8 MHz clock and
+ * USB can't work. */
+bool board_has_crystal(void);
+
+uint32_t millis(void);
+void delay_ms(uint32_t ms);
+/* Busy wait of about `us` microseconds at 72 MHz. */
+void delay_us(uint32_t us);
+
+#endif

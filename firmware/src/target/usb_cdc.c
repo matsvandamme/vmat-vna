@@ -1,0 +1,269 @@
+#include "usb_cdc.h"
+
+#include <libopencm3/cm3/nvic.h>
+#include <libopencm3/stm32/gpio.h>
+#include <libopencm3/stm32/rcc.h>
+#include <libopencm3/usb/cdc.h>
+#include <libopencm3/usb/usbd.h>
+
+#include "board.h"
+
+#define EP_DATA_OUT 0x01
+#define EP_DATA_IN 0x81
+#define EP_COMM 0x82
+#define PACKET 64
+
+static usbd_device *dev;
+static volatile bool configured;
+
+static const struct usb_device_descriptor device = {
+    .bLength = USB_DT_DEVICE_SIZE,
+    .bDescriptorType = USB_DT_DEVICE,
+    .bcdUSB = 0x0200,
+    .bDeviceClass = USB_CLASS_CDC,
+    .bDeviceSubClass = 0,
+    .bDeviceProtocol = 0,
+    .bMaxPacketSize0 = 64,
+    .idVendor = 0x0483,
+    .idProduct = 0x5740,
+    .bcdDevice = 0x0200,
+    .iManufacturer = 1,
+    .iProduct = 2,
+    .iSerialNumber = 3,
+    .bNumConfigurations = 1,
+};
+
+static const struct usb_endpoint_descriptor comm_endpoint[] = {{
+    .bLength = USB_DT_ENDPOINT_SIZE,
+    .bDescriptorType = USB_DT_ENDPOINT,
+    .bEndpointAddress = EP_COMM,
+    .bmAttributes = USB_ENDPOINT_ATTR_INTERRUPT,
+    .wMaxPacketSize = 8,
+    .bInterval = 16,
+}};
+
+static const struct usb_endpoint_descriptor data_endpoints[] = {
+    {
+        .bLength = USB_DT_ENDPOINT_SIZE,
+        .bDescriptorType = USB_DT_ENDPOINT,
+        .bEndpointAddress = EP_DATA_OUT,
+        .bmAttributes = USB_ENDPOINT_ATTR_BULK,
+        .wMaxPacketSize = PACKET,
+        .bInterval = 0,
+    },
+    {
+        .bLength = USB_DT_ENDPOINT_SIZE,
+        .bDescriptorType = USB_DT_ENDPOINT,
+        .bEndpointAddress = EP_DATA_IN,
+        .bmAttributes = USB_ENDPOINT_ATTR_BULK,
+        .wMaxPacketSize = PACKET,
+        .bInterval = 0,
+    },
+};
+
+static const struct {
+    struct usb_cdc_header_descriptor header;
+    struct usb_cdc_call_management_descriptor call_mgmt;
+    struct usb_cdc_acm_descriptor acm;
+    struct usb_cdc_union_descriptor cdc_union;
+} __attribute__((packed)) cdc_functional = {
+    .header = {.bFunctionLength = sizeof(struct usb_cdc_header_descriptor),
+               .bDescriptorType = CS_INTERFACE,
+               .bDescriptorSubtype = USB_CDC_TYPE_HEADER,
+               .bcdCDC = 0x0110},
+    .call_mgmt = {.bFunctionLength = sizeof(struct usb_cdc_call_management_descriptor),
+                  .bDescriptorType = CS_INTERFACE,
+                  .bDescriptorSubtype = USB_CDC_TYPE_CALL_MANAGEMENT,
+                  .bmCapabilities = 0,
+                  .bDataInterface = 1},
+    .acm = {.bFunctionLength = sizeof(struct usb_cdc_acm_descriptor),
+            .bDescriptorType = CS_INTERFACE,
+            .bDescriptorSubtype = USB_CDC_TYPE_ACM,
+            .bmCapabilities = 2},
+    .cdc_union = {.bFunctionLength = sizeof(struct usb_cdc_union_descriptor),
+                  .bDescriptorType = CS_INTERFACE,
+                  .bDescriptorSubtype = USB_CDC_TYPE_UNION,
+                  .bControlInterface = 0,
+                  .bSubordinateInterface0 = 1},
+};
+
+static const struct usb_interface_descriptor comm_interface[] = {{
+    .bLength = USB_DT_INTERFACE_SIZE,
+    .bDescriptorType = USB_DT_INTERFACE,
+    .bInterfaceNumber = 0,
+    .bAlternateSetting = 0,
+    .bNumEndpoints = 1,
+    .bInterfaceClass = USB_CLASS_CDC,
+    .bInterfaceSubClass = USB_CDC_SUBCLASS_ACM,
+    .bInterfaceProtocol = USB_CDC_PROTOCOL_AT,
+    .iInterface = 0,
+    .endpoint = comm_endpoint,
+    .extra = &cdc_functional,
+    .extralen = sizeof(cdc_functional),
+}};
+
+static const struct usb_interface_descriptor data_interface[] = {{
+    .bLength = USB_DT_INTERFACE_SIZE,
+    .bDescriptorType = USB_DT_INTERFACE,
+    .bInterfaceNumber = 1,
+    .bAlternateSetting = 0,
+    .bNumEndpoints = 2,
+    .bInterfaceClass = USB_CLASS_DATA,
+    .bInterfaceSubClass = 0,
+    .bInterfaceProtocol = 0,
+    .iInterface = 0,
+    .endpoint = data_endpoints,
+}};
+
+static const struct usb_interface interfaces[] = {
+    {.num_altsetting = 1, .altsetting = comm_interface},
+    {.num_altsetting = 1, .altsetting = data_interface},
+};
+
+static const struct usb_config_descriptor config = {
+    .bLength = USB_DT_CONFIGURATION_SIZE,
+    .bDescriptorType = USB_DT_CONFIGURATION,
+    .wTotalLength = 0,
+    .bNumInterfaces = 2,
+    .bConfigurationValue = 1,
+    .iConfiguration = 0,
+    .bmAttributes = 0xC0,  /* self-powered */
+    .bMaxPower = 50,       /* 100 mA */
+    .interface = interfaces,
+};
+
+static const char *const strings[] = {USB_VENDOR, USB_PRODUCT, USB_SERIAL};
+
+static uint8_t control_buffer[128];
+
+/* Received bytes, written by the USB interrupt and read by the main loop. */
+static volatile uint8_t rx[512];
+static volatile uint16_t rx_head, rx_tail;
+/* Bytes for the host, written by the main loop and sent by the interrupt. */
+static volatile uint8_t tx[2048];
+static volatile uint16_t tx_head, tx_tail;
+static volatile bool tx_busy;
+
+static enum usbd_request_return_codes control(usbd_device *d, struct usb_setup_data *req, uint8_t **buf, uint16_t *len,
+                                              usbd_control_complete_callback *complete)
+{
+    (void)d;
+    (void)complete;
+    (void)buf;
+    switch (req->bRequest) {
+    case USB_CDC_REQ_SET_CONTROL_LINE_STATE:
+        return USBD_REQ_HANDLED;
+    case USB_CDC_REQ_SET_LINE_CODING:
+        /* The baud rate means nothing to a USB serial port: accepted and ignored. */
+        return *len < sizeof(struct usb_cdc_line_coding) ? USBD_REQ_NOTSUPP : USBD_REQ_HANDLED;
+    default:
+        return USBD_REQ_NOTSUPP;
+    }
+}
+
+/* Sends the next packet from the queue if the endpoint is free. Interrupt context, or with the
+ * USB interrupt masked. */
+static void kick(void)
+{
+    if (tx_busy || !configured || tx_head == tx_tail) return;
+    uint8_t packet[PACKET];
+    uint16_t n = 0, t = tx_tail;
+    while (n < PACKET && t != tx_head) {
+        packet[n++] = tx[t];
+        t = (uint16_t)((t + 1) % sizeof tx);
+    }
+    if (usbd_ep_write_packet(dev, EP_DATA_IN, packet, n) == n) {
+        tx_tail = t;
+        tx_busy = true;
+    }
+}
+
+static void data_in(usbd_device *d, uint8_t ep)
+{
+    (void)d;
+    (void)ep;
+    tx_busy = false;
+    kick();
+}
+
+static void data_out(usbd_device *d, uint8_t ep)
+{
+    (void)ep;
+    uint8_t packet[PACKET];
+    uint16_t n = usbd_ep_read_packet(d, EP_DATA_OUT, packet, sizeof packet);
+    for (uint16_t i = 0; i < n; i++) {
+        uint16_t next = (uint16_t)((rx_head + 1) % sizeof rx);
+        if (next == rx_tail) break;  /* full: the rest is dropped */
+        rx[rx_head] = packet[i];
+        rx_head = next;
+    }
+}
+
+static void set_config(usbd_device *d, uint16_t value)
+{
+    (void)value;
+    usbd_ep_setup(d, EP_DATA_OUT, USB_ENDPOINT_ATTR_BULK, PACKET, data_out);
+    usbd_ep_setup(d, EP_DATA_IN, USB_ENDPOINT_ATTR_BULK, PACKET, data_in);
+    usbd_ep_setup(d, EP_COMM, USB_ENDPOINT_ATTR_INTERRUPT, 16, NULL);
+    usbd_register_control_callback(d, USB_REQ_TYPE_CLASS | USB_REQ_TYPE_INTERFACE,
+                                   USB_REQ_TYPE_TYPE | USB_REQ_TYPE_RECIPIENT, control);
+    tx_busy = false;
+    configured = true;
+}
+
+/* A bus reset: the host configures the device again before data flows. */
+static void on_reset(void)
+{
+    configured = false;
+    tx_busy = false;
+    tx_head = tx_tail = 0;
+}
+
+void usb_lp_can_rx0_isr(void) { usbd_poll(dev); }
+
+void usb_cdc_init(void)
+{
+    /* PC10 switches the pull-up on D+. Low for a moment first, so the host sees a fresh device. */
+    gpio_clear(GPIOC, GPIO10);
+    gpio_set_mode(GPIOC, GPIO_MODE_OUTPUT_50_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, GPIO10);
+    delay_ms(100);
+    rcc_periph_clock_enable(RCC_USB);
+    dev = usbd_init(&st_usbfs_v1_usb_driver, &device, &config, strings, 3, control_buffer, sizeof control_buffer);
+    usbd_register_set_config_callback(dev, set_config);
+    usbd_register_reset_callback(dev, on_reset);
+    nvic_set_priority(NVIC_USB_LP_CAN_RX0_IRQ, 0x40);
+    nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+    gpio_set(GPIOC, GPIO10);  /* as the stock firmware: high, then the host enumerates */
+}
+
+bool usb_cdc_configured(void) { return configured; }
+
+int usb_cdc_getc(void)
+{
+    if (rx_head == rx_tail) return -1;
+    uint8_t c = rx[rx_tail];
+    rx_tail = (uint16_t)((rx_tail + 1) % sizeof rx);
+    return c;
+}
+
+void usb_cdc_write(const char *s, size_t n)
+{
+    uint32_t waited_from = millis();
+    while (n) {
+        uint16_t next = (uint16_t)((tx_head + 1) % sizeof tx);
+        if (next == tx_tail) {
+            nvic_disable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+            kick();
+            nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+            if (!configured || millis() - waited_from > 200) return;  /* nobody is reading */
+            continue;
+        }
+        tx[tx_head] = (uint8_t)*s++;
+        tx_head = next;
+        n--;
+        waited_from = millis();
+    }
+    nvic_disable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+    kick();
+    nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+}

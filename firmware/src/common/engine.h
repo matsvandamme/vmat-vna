@@ -1,0 +1,39 @@
+/* What the shell commands ask of the hardware. The analyser's receiver implements it
+ * (src/target/receiver.c); the host tests put a simulated one behind it. */
+#ifndef ENGINE_H
+#define ENGINE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+struct cplx {
+    double re, im;
+};
+
+/* The four receiver states of one point (docs/firmware-hardware.md, section 1). */
+struct reading {
+    struct cplx a1, a2, a3, a4;   /* port 1 reflection, reference, the subtracted port-1 state, port 2 */
+    uint8_t gain_band;            /* the gain index states 1 to 3 ran at */
+    uint8_t gain_used;            /* the gain index state 4 ended at */
+    bool clipped;                 /* state 4 still clipped at the lowest gain */
+};
+
+#define ENGINE_MIN_HZ 50000u
+#define ENGINE_MAX_HZ 3000000000u
+
+/* Measures one point: returns 0, or -1 when the hardware can't. */
+int engine_measure(uint32_t freq, bool with_s21, struct reading *r);
+/* The relative gain of each of the four gain steps (reference state at 2.6 GHz), measured at
+ * start-up and by the `gains` command; returns 0 when they are known. */
+int engine_gains(double gain[4], bool measure_again);
+uint32_t engine_battery_mv(void);
+/* The MCU's 96-bit unique ID as 24 hex digits, and the core and revision ID registers. */
+void engine_uid(char out[25]);
+uint32_t engine_mcu_idcode(void);
+/* The display's three ID bytes, packed 0x00XXYYZZ. */
+uint32_t engine_lcd_id(void);
+/* Backlight duty 0..1. */
+void engine_backlight(double duty);
+double engine_backlight_duty(void);
+
+#endif
