@@ -8,6 +8,8 @@
 #   test_shell      the firmware's shell on a pseudo-terminal, and vna.py's driver against it
 #   images          the two images build, and pass the checks in tools/check_image.py
 #   test_check_image  those checks refuse images with flash keys, bad vectors, or too large
+#   qemu_smoke      each image starts in QEMU behind the bootloader's hand-over and gets through
+#                   board_init (skipped without qemu-system-arm)
 set -e
 cd "$(dirname "$0")"
 OUT=../build/firmware/host
@@ -43,6 +45,7 @@ if make -s all >"$OUT/make.log" 2>&1; then
     done
     echo "$([ $checked = 2 ] && echo 'ok  ' || echo FAIL) images: $checked of 2 built and pass tools/check_image.py"
     python3 tests/test_check_image.py ../build/firmware/image1/update.bin ../build/firmware/image1/firmware.elf "$NM" || status=1
+    for i in 1 2; do tests/qemu_smoke.sh $i 2>/dev/null || status=1; done
 else
     cat "$OUT/make.log"
     echo "FAIL images"
