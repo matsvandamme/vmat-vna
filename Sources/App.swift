@@ -150,6 +150,21 @@ struct FileMenu: View {
 }
 
 /// View menu: the two side panes, the tools, and the charts.
+/// Help menu: the manual and the tour.
+struct HelpMenu: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("VMAT VNA Help") { openWindow(id: "manual") }
+            .keyboardShortcut("?", modifiers: .command)
+        Button("Take the Tour") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            Shared.ui.startTour()
+        }
+    }
+}
+
 struct ViewMenu: View {
     @ObservedObject var ui: UIState
     @ObservedObject var prefs: ChartPrefs
@@ -192,7 +207,13 @@ struct VMATVNAApp: App {
             CommandGroup(before: .toolbar) { ViewMenu(ui: Shared.ui, prefs: Shared.chartPrefs) }
             // Where New would be: the app has one analyser to show, and saves sweeps instead.
             CommandGroup(replacing: .newItem) { FileMenu(m: Shared.model) }
+            CommandGroup(replacing: .help) { HelpMenu() }
         }
+
+        Window("VMAT VNA Help", id: "manual") {
+            ManualView()
+        }
+        .defaultSize(width: 860, height: 580)
 
         Settings {
             SettingsView()

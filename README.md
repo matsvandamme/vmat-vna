@@ -36,6 +36,8 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 
 When the app quits it gives the analyser back as it found it: its own sweep range, its own correction switched on.
 
+**Help › VMAT VNA Help** (⌘?) describes every feature; a short guided tour runs on the first launch and again from **Help › Take the Tour**.
+
 | Shortcut | Action |
 |---|---|
 | ⌘R / ⇧⌘R | Sweep once / sweep continuously |

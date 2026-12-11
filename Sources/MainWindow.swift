@@ -63,6 +63,32 @@ final class UIState: ObservableObject {
         self.tool = tool
         if !showInspector { showInspector = true }
     }
+
+    // The guided tour (Tour.swift).
+    @Published private(set) var tourStep: Int?
+    private(set) var baseline = TourSnapshot()
+    /// The tour has been shown once: it doesn't start by itself again.
+    var welcomeShown: Bool {
+        get { Prefs.store.bool(forKey: "welcomeShown") }
+        set { Prefs.store.set(newValue, forKey: "welcomeShown") }
+    }
+
+    func startTour() { go(0) }
+
+    func go(_ i: Int) {
+        guard Tour.steps.indices.contains(i) else { return endTour() }
+        baseline = TourSnapshot(Shared.model)
+        let step = Tour.steps[i]
+        if let tool = step.tool { show(tool) }
+        if step.spots.contains(.toolPanel), !showInspector { showInspector = true }
+        if !Set(step.spots).isDisjoint(with: [.meters, .sweep, .sweepButton, .calibration]), !showControls { showControls = true }
+        tourStep = i
+    }
+
+    func endTour() {
+        tourStep = nil
+        welcomeShown = true
+    }
 }
 
 struct ContentView: View {
@@ -88,6 +114,7 @@ struct ContentView: View {
                 Divider()
             }
             ChartPane(m: m, prefs: Shared.chartPrefs, ui: ui, hover: Shared.hover)
+                .tourSpot(.charts)
                 .frame(minWidth: 520)
         }
         .frame(minHeight: 640)
@@ -98,6 +125,19 @@ struct ContentView: View {
         .toolbar { MainToolbar(m: m, ui: ui, prefs: Shared.chartPrefs) }
         .modifier(NoTitleInToolbar())
         .sheet(isPresented: $wizard.showing) { CalibrationWizardView(w: wizard, m: m).tint(Brand.accent) }
+        .overlayPreferenceValue(TourAnchors.self) { anchors in
+            TourOverlay(m: m, ui: ui, anchors: anchors)
+        }
+        .animation(.easeInOut(duration: 0.2), value: ui.tourStep)
+        .onAppear {
+            // VMATVNA_TOUR_STEP=n opens the tour at step n (screenshots); a picture of the window
+            // otherwise never has it. On the first launch it starts by itself.
+            if let n = ProcessInfo.processInfo.environment["VMATVNA_TOUR_STEP"].flatMap(Int.init) {
+                ui.go(n)
+            } else if Prefs.snapshotPath == nil, !ui.welcomeShown, ui.tourStep == nil {
+                ui.startTour()
+            }
+        }
         .tint(Brand.accent)
     }
 }
@@ -298,5 +338,6 @@ struct ToolPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .tourSpot(.toolPanel)
     }
 }

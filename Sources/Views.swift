@@ -232,34 +232,38 @@ struct ControlPanel: View {
                 LimitsVerdict(m: m)
             }
             .opacity(m.connected ? 1 : 0.4)
+            .tourSpot(.meters)
 
-            SweepSettings(m: m)
+            VStack(alignment: .leading, spacing: 18) {
+                SweepSettings(m: m)
 
-            GlassGroup(on: look.glass, spacing: 0) {
-                VStack(alignment: .leading, spacing: gap) {
-                    Caption("Bands")
-                    HStack(spacing: gap) {
-                        ForEach(Band.presets) { band in
-                            Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
-                                .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3))")
+                GlassGroup(on: look.glass, spacing: 0) {
+                    VStack(alignment: .leading, spacing: gap) {
+                        Caption("Bands")
+                        HStack(spacing: gap) {
+                            ForEach(Band.presets) { band in
+                                Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
+                                    .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3))")
+                            }
+                        }
+                        // Bands of your own, and the button that keeps the range being swept as one.
+                        HStack(spacing: gap) {
+                            ForEach(m.bands) { band in
+                                Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
+                                    .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3)). Right-click to remove it.")
+                                    .contextMenu { Button("Remove “\(band.title)”", role: .destructive) { m.removeBand(band) } }
+                            }
+                            Button { m.keepBand() } label: { Image(systemName: "plus") }
+                                .disabled(m.bands.count >= VNAModel.maxBands)
+                                .help("Keep the range being swept as a band of your own")
+                                .accessibilityLabel("Keep this range as a band")
                         }
                     }
-                    // Bands of your own, and the button that keeps the range being swept as one.
-                    HStack(spacing: gap) {
-                        ForEach(m.bands) { band in
-                            Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
-                                .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3)). Right-click to remove it.")
-                                .contextMenu { Button("Remove “\(band.title)”", role: .destructive) { m.removeBand(band) } }
-                        }
-                        Button { m.keepBand() } label: { Image(systemName: "plus") }
-                            .disabled(m.bands.count >= VNAModel.maxBands)
-                            .help("Keep the range being swept as a band of your own")
-                            .accessibilityLabel("Keep this range as a band")
-                    }
+                    .glassButton(look.glass)
+                    .controlSize(look.glass ? .small : .regular)
                 }
-                .glassButton(look.glass)
-                .controlSize(look.glass ? .small : .regular)
             }
+            .tourSpot(.sweep)
 
             VStack(alignment: .leading, spacing: 6) {
                 Caption("Calibration")
@@ -275,8 +279,10 @@ struct ControlPanel: View {
                     .help("Port extension is on. Click to change it in the Calibrate tool.")
                 }
             }
+            .tourSpot(.calibration)
 
             SweepButton(m: m)
+                .tourSpot(.sweepButton)
             if m.continuous {
                 Caption("Sweeping continuously. Press the button, or ⌘., to stop.")
             }
