@@ -118,6 +118,7 @@ Only after B and C went well.
 
 ## If something goes wrong
 
-- **The analyser shows only the bootloader's text.** Either the drive was left dirty, or the new image doesn't start. Hold the middle button and switch on: update mode starts whatever the image does. If the drive appears but macOS can't read it, erase it from Disk Utility as MS-DOS (FAT) (the bootloader's drive is the analyser's raw storage, so this is allowed; the screenshots and files on it are lost), then copy the stock `update.bin` onto it.
+- **The analyser shows only the bootloader's text.** Either the drive was left dirty, or the new image doesn't start. Hold the middle button and switch on: update mode starts whatever the image does. If the drive appears and macOS can read it, run First Aid on it in Disk Utility, then copy the stock `update.bin` onto it again.
+- **The drive appears but macOS can't read it.** Stop there and don't erase anything yet. The drive is the analyser's raw storage and can be formatted again, but it has to be in the layout the bootloader expects (one FAT volume from the very start, no partition table), and the command that does that erases whichever disk it is pointed at. Do it together with me, with `diskutil list` checked first so it is certainly the analyser's 16 MB drive.
 - **Update mode doesn't start.** Switch off, wait ten seconds, hold the middle button firmly before switching on. The bootloader reads the button before anything else; no image can prevent that.
 - **The only thing that can't be undone over USB** is damage to the bootloader itself or the option bytes. Neither image contains code that could do it: the build refuses any image with the flash keys in it.
