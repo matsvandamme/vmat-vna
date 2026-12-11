@@ -112,6 +112,8 @@ struct TimeDomain: Equatable {
         let floor = v.sorted()[v.count / 2]
         let strongest = v.max() ?? floor
         var found: [Reflection] = []
+        // At the reference plane itself (distance 0) a reflection has nothing before it to rise from.
+        if v[0] > v[1], v[0] > floor + 6, v[0] > strongest - 40 { found.append(Reflection(distance: d[0], time: 0, level: v[0])) }
         for i in 1..<(v.count - 1) where v[i] >= v[i - 1] && v[i] > v[i + 1] && v[i] > floor + 6 && v[i] > strongest - 40 {
             found.append(Reflection(distance: d[i], time: Double(i) * dt, level: v[i]))
         }

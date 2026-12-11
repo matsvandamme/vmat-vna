@@ -60,6 +60,10 @@ func transmission(_ freqs: [Double], db: (Double) -> Double, delay: Double = 0, 
         equal(FilterReading.from(lp)?.kind, .lowPass)
         check(FilterReading.from(lp)?.band3?.lower == nil && FilterReading.from(lp)?.band3?.upper != nil, "only the upper edge")
         check(FilterReading.from(lp)?.centre == nil && FilterReading.from(lp)?.q == nil, "no centre or Q without both edges")
+        // A low-pass whose stopband ends on the noise floor: the lowest reading is somewhere in
+        // the noise, far below the last one, and it is still a low-pass, not a notch.
+        let noisy = transmission(freqs, db: { f in f < 420e6 ? -0.5 : max(-0.5 - 80 * (f - 420e6) / 20e6, -85 + 15 * sin(f / 1.3e6)) })
+        equal(FilterReading.from(noisy)?.kind, .lowPass)
         let hp = transmission(freqs, db: { f in f > 450e6 ? -0.5 : -0.5 - 60 * (450e6 - f) / 50e6 })
         equal(FilterReading.from(hp)?.kind, .highPass)
 

@@ -176,6 +176,9 @@ final class NanoVNAF2: VNADevice {
     func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool) {
         // A slot that isn't a number recalls slot 0 on this firmware: check it here.
         guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        // First the analyser's own state again (its range, its correction on), so "nothing
+        // changed" means its own calibration, not a range the app happened to scan last.
+        try restore()
         let before = (current(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
         _ = try shell.command("recall \(slot)", timeout: 5)
         let after = (current(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
@@ -188,6 +191,9 @@ final class NanoVNAF2: VNADevice {
 
     func save(slot: Int) throws {
         guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        // A slot keeps the sweep too: the analyser's own, with its correction on, not the last
+        // range the app scanned.
+        try restore()
         _ = try shell.command("save \(slot)", timeout: 10)
     }
 

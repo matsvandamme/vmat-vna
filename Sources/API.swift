@@ -185,7 +185,25 @@ final class APIServer {
         let m = model
         func bad(_ msg: String) { reply(400, ["error": msg]) }
         func refused(_ msg: String) { reply(409, ["error": msg]) }
-        func number(_ key: String) -> Double? { (json[key] as? NSNumber)?.doubleValue }
+        /// A number, not a true or false (JSON's booleans arrive as numbers too).
+        func number(_ key: String) -> Double? {
+            guard let n = json[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+            return n.doubleValue
+        }
+        /// A whole number that fits; anything else is refused below rather than rounded or trapped.
+        func integer(_ key: String) -> Int? {
+            guard let d = number(key), d == d.rounded(), abs(d) < 1e9 else { return nil }
+            return Int(d)
+        }
+        // A count or a slot that isn't a whole number is a mistake to point out, not to guess at:
+        // "slot": 0.9 must not quietly become slot 0.
+        for key in ["points", "slot", "save_slot", "averaging"] where json[key] != nil && integer(key) == nil {
+            return bad("\(key) must be a whole number")
+        }
+        for key in ["start_hz", "stop_hz", "freq_hz", "interval_s", "sweep_width_hz", "port_extension_s", "port_extension_loss_db", "swr_edges"]
+            where json[key] != nil && number(key) == nil {
+            return bad("\(key) must be a number")
+        }
         /// The sweep on the charts, as /sweep gives it.
         func sweepReply(_ sweep: Sweep, data: Bool, swr: Double = 2, drop: Double = 3) -> [String: Any] {
             var d = m.summaryDict(sweep, swr: swr, drop: drop)
@@ -204,7 +222,7 @@ final class APIServer {
             reply(200, sweepReply(sweep, data: req.query["data"] != "0"))
 
         case ("POST", "/sweep"):
-            let points = number("points").map { Int($0) }
+            let points = integer("points")
             let wantData = json["data"] as? Bool ?? true
             // Long enough for the slowest sweep, and for one that is already running to end first.
             let patience = 30 + Double(points ?? m.points) * 0.06
@@ -227,18 +245,18 @@ final class APIServer {
                     return refused("There is no calibration named “\(name)”")
                 }
             }
-            if m.tuning, number("start_hz") != nil || number("stop_hz") != nil || number("points") != nil {
-                return refused("Tuning is running in the app, with its own sweep. Stop it first.")
+            if let lock = m.sweepLock, number("start_hz") != nil || number("stop_hz") != nil || integer("points") != nil {
+                return refused(lock)
             }
             if number("start_hz") != nil || number("stop_hz") != nil {
                 m.setRange(start: number("start_hz") ?? m.start, stop: number("stop_hz") ?? m.stop)
             }
-            if let points = number("points").map({ Int($0) }) {
+            if let points = integer("points") {
                 guard (SweepPlan.minPoints...1601).contains(points) else { return bad("points must be \(SweepPlan.minPoints) to 1601") }
                 m.setPoints(points)
             }
             if let continuous = json["continuous"] as? Bool { m.setContinuous(continuous) }
-            if let n = number("averaging").map({ Int($0) }) {
+            if let n = integer("averaging") {
                 guard SweepAverager.choices.contains(n) else { return bad("averaging must be 1, 2, 4, 8 or 16") }
                 m.setAveraging(n)
             }
@@ -297,7 +315,7 @@ final class APIServer {
                 m.setTuneBand(start: number("start_hz") ?? m.tuneStart, stop: number("stop_hz") ?? m.tuneStop)
             }
             if let width = number("sweep_width_hz") { m.setTuneSpan(width) }
-            if let points = number("points").map({ Int($0) }) {
+            if let points = integer("points") {
                 guard VNAModel.tunePointChoices.contains(points) else { return bad("points must be 51, 101 or 201") }
                 m.setTunePoints(points)
             }
@@ -355,9 +373,9 @@ final class APIServer {
             guard let name = (json["name"] as? String) ?? (onDevice ? "" : nil) else {
                 return bad("Give name, and optionally start_hz, stop_hz, points, through, replace; or on_device: true and save_slot")
             }
-            let slot = number("save_slot").map { Int($0) }
+            let slot = integer("save_slot")
             let problem = wizard.begin(name: name, start: number("start_hz") ?? SweepPlan.minHz, stop: number("stop_hz") ?? SweepPlan.maxHz,
-                                       points: number("points").map { Int($0) } ?? (onDevice ? 101 : 1001), through: json["through"] as? Bool ?? false,
+                                       points: integer("points") ?? (onDevice ? 101 : 1001), through: json["through"] as? Bool ?? false,
                                        replacing: json["replace"] as? Bool ?? false, onDevice: onDevice, slot: slot)
             if let problem { return refused(problem) }
             reply(200, wizard.stateDict())
@@ -444,7 +462,7 @@ final class APIServer {
             reply(200, m.logDict())
 
         case ("POST", "/device/recall"), ("POST", "/device/save"):
-            guard let slot = number("slot").map({ Int($0) }), DeviceCal.slots.contains(slot) else { return bad("Give slot: 0 to 6") }
+            guard let slot = integer("slot"), DeviceCal.slots.contains(slot) else { return bad("Give slot: 0 to 6") }
             let done: (Bool, String) -> Void = { ok, text in
                 ok ? reply(200, ["done": text, "calibration": m.calibrationDict(), "sweep": m.statusDict()["sweep"] ?? NSNull()]) : refused(text)
             }

@@ -175,7 +175,13 @@ final class CalWizard: ObservableObject {
         }
     }
 
-    func cancel() { close() }
+    func cancel() {
+        let emptied = run.onDevice && stage == .standards && !run.measurements.isEmpty
+        close()
+        if emptied {
+            m.message = "The analyser's own calibration was emptied when the first standard was measured. Recall a slot to load one again."
+        }
+    }
 
     private func close() {
         showing = false

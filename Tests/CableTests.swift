@@ -50,6 +50,10 @@ func near(_ got: Double?, _ want: Double, _ tolerance: Double, _ what: @autoclos
         // Twice as far at velocity factor 1.32: the distance scales with it.
         near(TimeDomain.from(cable, velocityFactor: 1.32)?.peaks.first?.distance, 2.0, 0.02)
 
+        // A mismatch right at the reference plane (an SWR 3 load on the port) is found at 0 m.
+        let plane = Sweep(freqs: freqs, s11: freqs.map { _ in Complex(0.5) }, s21: freqs.map { _ in .zero })
+        near(TimeDomain.from(plane, velocityFactor: 0.66)?.peaks.first?.distance, 0, 1e-9, "at the plane:")
+
         // A matched load: nothing stands out.
         let load = Sweep(freqs: freqs, s11: freqs.map { _ in Complex(0.001) }, s21: freqs.map { _ in .zero })
         check((TimeDomain.from(load, velocityFactor: 0.66)?.peaks.first?.level ?? -99) < -40, "a load reflects next to nothing")

@@ -101,7 +101,10 @@ struct FilterReading: Equatable {
         case (_?, nil): r.kind = .highPass
         default: r.kind = .flat
         }
-        if r.kind != .bandPass, ends - low > 10, deepest > 0, deepest < sweep.count - 1 {
+        // A notch: both ends of the sweep pass (within 3 dB of the peak) and something in
+        // between is far below them. (A low- or high-pass ends in its stopband instead.)
+        let bothPass = (gains.first ?? -.infinity) > top - 3 && (gains.last ?? -.infinity) > top - 3
+        if r.kind != .bandPass, bothPass, ends - low > 10, deepest > 0, deepest < sweep.count - 1 {
             r.kind = .bandStop
             r.notchFreq = sweep.freqs[deepest]
             r.notchDepth = top - low

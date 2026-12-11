@@ -337,6 +337,7 @@ final class VNAModel: ObservableObject {
 
     private func dropConnection(_ why: String) {
         deviceEpoch += 1
+        rerun = false
         identity = nil
         battery = nil
         sweeping = false
@@ -362,6 +363,7 @@ final class VNAModel: ObservableObject {
 
     /// Before the app quits: the analyser gets its own sweep range and correction back.
     func shutdown() {
+        if logging { stopLogging() }
         requestCancel(true)
         queue.sync { try? self.device?.restore() }
     }
@@ -373,6 +375,9 @@ final class VNAModel: ObservableObject {
     func setDemo(_ on: Bool) {
         guard on != demo else { return }
         if on, connected { message = "Demo mode is for when no analyser is connected"; return }
+        if tuning { stopTuning() }
+        if logging { stopLogging() }
+        rerun = false
         requestCancel(true)
         deviceEpoch += 1
         connecting = false
@@ -395,6 +400,14 @@ final class VNAModel: ObservableObject {
         if on {
             calSource = .device
             setRange(start: demoDUT.suggestedRange.lowerBound, stop: demoDUT.suggestedRange.upperBound)
+        } else {
+            // Back to the real analyser's own settings, as they were before demo mode.
+            let d = Prefs.store
+            start = min(max(d.object(forKey: "start") as? Double ?? 800e6, SweepPlan.minHz), SweepPlan.maxHz)
+            stop = min(max(d.object(forKey: "stop") as? Double ?? 940e6, start + 1000), SweepPlan.maxHz)
+            points = Self.pointChoices.contains(d.integer(forKey: "points")) ? d.integer(forKey: "points") : 201
+            let saved = d.string(forKey: "calSource") ?? ""
+            calSource = saved.isEmpty || !calSets.contains(where: { $0.name == saved }) ? .device : .set(saved)
         }
         nextRetry = .distantPast
     }
@@ -413,8 +426,27 @@ final class VNAModel: ObservableObject {
 
     // MARK: The sweep range
 
+    /// Why the sweep can't be changed by hand now, or nil: tuning and a narrow log set it.
+    var sweepLock: String? {
+        if tuning { return "Tuning sets the sweep now. Stop tuning first (⌘.)." }
+        if logging, logNarrow { return "The log has narrowed the sweep to its frequency. Stop the log first." }
+        return nil
+    }
+
     /// Sets the range, kept inside the analyser's band with the stop above the start.
     func setRange(start newStart: Double, stop newStop: Double) {
+        if let lock = sweepLock { message = lock; return }
+        applyRange(start: newStart, stop: newStop, remember: !demo)
+    }
+
+    func setPoints(_ n: Int) {
+        if let lock = sweepLock { message = lock; return }
+        applyPoints(n, remember: true)
+    }
+
+    /// The range without asking: for tuning, the log and the analyser's own calibration.
+    /// `remember`: kept for the next launch (a visit such as tuning's isn't).
+    private func applyRange(start newStart: Double, stop newStop: Double, remember: Bool) {
         var a = min(max(newStart.rounded(), SweepPlan.minHz), SweepPlan.maxHz)
         var b = min(max(newStop.rounded(), SweepPlan.minHz), SweepPlan.maxHz)
         if a > b { swap(&a, &b) }
@@ -425,18 +457,17 @@ final class VNAModel: ObservableObject {
         guard a != start || b != stop else { return }
         start = a
         stop = b
-        // The sweep used for tuning is a visit: what is remembered is where it came from.
-        if !demo, !tuning {
+        if remember {
             Prefs.store.set(a, forKey: "start")
             Prefs.store.set(b, forKey: "stop")
         }
         settingsChanged()
     }
 
-    func setPoints(_ n: Int) {
+    private func applyPoints(_ n: Int, remember: Bool) {
         guard n != points, n >= SweepPlan.minPoints else { return }
         points = n
-        if !tuning { Prefs.store.set(n, forKey: "points") }
+        if remember { Prefs.store.set(n, forKey: "points") }
         settingsChanged()
     }
 
@@ -461,7 +492,7 @@ final class VNAModel: ObservableObject {
 
     /// Sweeps a range picked on a chart, remembering the one before.
     func zoom(to a: Double, _ b: Double) {
-        guard !tuning, !(logging && logNarrow) else { message = "The sweep is set by \(tuning ? "tuning" : "the log") now"; return }
+        if let lock = sweepLock { message = lock; return }
         rangeHistory.append((start, stop))
         if rangeHistory.count > 20 { rangeHistory.removeFirst() }
         setRange(start: min(a, b), stop: max(a, b))
@@ -584,7 +615,12 @@ final class VNAModel: ObservableObject {
         guard connected else { return no("The analyser isn't connected") }
         guard !calibrating else { return no("A calibration is being made in the app") }
         let changes = newStart != nil || newStop != nil || newPoints != nil
-        if tuning, changes { return no("Tuning is running in the app, with its own sweep. Stop it first.") }
+        if changes, let lock = sweepLock { return no(lock) }
+        if changes, logging { return no("A log is running in the app on this sweep. Stop it first, or sweep without changing the range.") }
+        if case let .set(name) = calSource, let set = calSets.first(where: { $0.name == name }),
+           (newStart ?? start) < set.start || (newStop ?? stop) > set.stop {
+            return no("Calibration “\(name)” covers \(Fmt.hz(set.start, maxDecimals: 3)) to \(Fmt.hz(set.stop, maxDecimals: 3)). Choose a range inside it, or another calibration.")
+        }
         if let n = newPoints, !(SweepPlan.minPoints...(Self.pointChoices.last ?? 1601)).contains(n) {
             return no("A sweep has \(SweepPlan.minPoints) to \(Self.pointChoices.last ?? 1601) points")
         }
@@ -641,6 +677,8 @@ final class VNAModel: ObservableObject {
     /// From here until endCalibration the analyser measures standards, not sweeps.
     func beginCalibration() {
         stopSweeping()
+        rerun = false
+        answerWaiters(.failure(VNAError.refused("A calibration was started in the app")))
         calibrating = true
         calProgress = 0
     }
@@ -648,7 +686,13 @@ final class VNAModel: ObservableObject {
     func endCalibration() {
         cancelMeasurement()
         calibrating = false
-        queue.async { (self.device as? SimulatedVNA)?.standard = nil }
+        let epoch = deviceEpoch
+        queue.async {
+            (self.device as? SimulatedVNA)?.standard = nil
+            // A calibration in the analyser that was abandoned has emptied its own: say what it holds now.
+            guard let list = try? self.device?.deviceCalibration() else { return }
+            DispatchQueue.main.async { if epoch == self.deviceEpoch, list != self.deviceCal { self.deviceCal = list } }
+        }
         runSweep()
     }
 
@@ -750,9 +794,9 @@ final class VNAModel: ObservableObject {
         if !demo { Prefs.store.set("", forKey: "calSource") }
         loadedSet = nil
         together {
-            setRange(start: Double(range.start), stop: Double(range.stop))
+            applyRange(start: Double(range.start), stop: Double(range.stop), remember: !demo)
             // The analyser's calibration has its own points; the app's choices are near enough.
-            setPoints(Self.pointChoices.min { abs($0 - range.points) < abs($1 - range.points) } ?? points)
+            applyPoints(Self.pointChoices.min { abs($0 - range.points) < abs($1 - range.points) } ?? points, remember: true)
             changedWhileBatching = true  // the correction changed, even if the range didn't
         }
     }
@@ -764,7 +808,7 @@ final class VNAModel: ObservableObject {
             if ok { note(text) } else { message = text }
             completion?(ok, text)
         }
-        guard connected, !calibrating, !tuning else { return done(false, "The analyser isn't free for that now") }
+        guard connected, !calibrating, sweepLock == nil else { return done(false, sweepLock ?? "The analyser isn't free for that now") }
         guard DeviceCal.slots.contains(slot) else { return done(false, "The analyser has slots 0 to 6") }
         stopSweeping()
         let epoch = deviceEpoch
@@ -779,10 +823,15 @@ final class VNAModel: ObservableObject {
                 switch result {
                 case let .success((r, list)):
                     self.deviceCal = list
-                    self.useDeviceRange(r.range)
                     let range = "\(Fmt.hz(Double(r.range.start), maxDecimals: 3)) – \(Fmt.hz(Double(r.range.stop), maxDecimals: 3))"
-                    done(true, r.changed ? "Recalled slot \(slot): the analyser's own calibration over \(range), now in use."
-                                         : "Slot \(slot) is empty, or holds what was loaded already: the analyser's calibration over \(range) is in use.")
+                    if r.changed {
+                        self.useDeviceRange(r.range)
+                        done(true, "Recalled slot \(slot): the analyser's own calibration over \(range), now in use.")
+                    } else {
+                        // Nothing loaded: the calibration in use and the sweep stay as they were.
+                        self.settingsChanged()
+                        done(true, "Slot \(slot) is empty, or holds what the analyser has loaded already (\(range)). Nothing changed.")
+                    }
                 case let .failure(error):
                     done(false, error.localizedDescription)
                 }
@@ -964,8 +1013,8 @@ final class VNAModel: ObservableObject {
         if let (a, b) = narrowRange {
             beforeLogging = (start, stop, points)
             together {
-                setRange(start: a, stop: b)
-                setPoints(Self.narrowLogPoints)
+                applyRange(start: a, stop: b, remember: false)
+                applyPoints(Self.narrowLogPoints, remember: false)
             }
         }
         // Readings more often than a sweep takes: sweep without a break, and take them as due.
@@ -989,8 +1038,8 @@ final class VNAModel: ObservableObject {
         if let before = beforeLogging {
             beforeLogging = nil
             together {
-                setRange(start: before.start, stop: before.stop)
-                setPoints(before.points)
+                applyRange(start: before.start, stop: before.stop, remember: !demo)
+                applyPoints(before.points, remember: true)
             }
         }
         if let logFile { note("Logged \(logSamples.count) readings to “\(logFile.lastPathComponent)”") }
@@ -1002,6 +1051,7 @@ final class VNAModel: ObservableObject {
         // A little slack, so a reading due during the sweep isn't put off to the next one.
         guard now.addingTimeInterval(0.25) >= nextLogDue else { return }
         guard let sample = LogSample.from(sweep, target: logTarget, at: now) else {
+            nextLogDue = now.addingTimeInterval(logInterval)
             logMisses += 1
             if logMisses == 1 { message = "This sweep has no reading \(logTarget.title). The log goes on, and leaves a gap." }
             return
@@ -1103,8 +1153,8 @@ final class VNAModel: ObservableObject {
         if let before = beforeTuning {
             beforeTuning = nil
             together {
-                setRange(start: before.start, stop: before.stop)
-                setPoints(before.points)
+                applyRange(start: before.start, stop: before.stop, remember: !demo)
+                applyPoints(before.points, remember: true)
             }
         }
     }
@@ -1125,8 +1175,8 @@ final class VNAModel: ObservableObject {
         if a < room.lowerBound { (a, b) = (room.lowerBound, b + room.lowerBound - a) }
         if b > room.upperBound { (a, b) = (a - (b - room.upperBound), room.upperBound) }
         together {
-            setRange(start: a, stop: b)
-            setPoints(tunePoints)
+            applyRange(start: a, stop: b, remember: false)
+            applyPoints(tunePoints, remember: false)
         }
     }
 

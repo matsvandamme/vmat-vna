@@ -264,8 +264,16 @@ final class FakeShell: Shell {
         check(fromZero.changed && fromZero.range == .init(start: 100_000_000, stop: 200_000_000, points: 101), "slot 0: \(fromZero)")
         let fromSix = try analyser.recall(slot: 6)
         check(fromSix.changed && fromSix.range.start == 400_000_000, "slot 6 holds what was saved: \(fromSix)")
+        // The app scanned elsewhere, raw, with a set of its own: an empty slot still reports
+        // the analyser's own range, with its correction back on, and nothing changed.
+        _ = try analyser.scan(.init(start: 2_000_000_000, stop: 2_100_000_000, points: 21), raw: true)
         let empty = try analyser.recall(slot: 3)
         check(!empty.changed && empty.range.start == 400_000_000, "an empty slot changes nothing: \(empty)")
+        check(own.correction && own.sweep.0 == 400_000_000, "the analyser is back on its own range, corrected")
+        // Saving does the same first, so the slot keeps the analyser's own sweep.
+        _ = try analyser.scan(.init(start: 2_000_000_000, stop: 2_100_000_000, points: 21), raw: true)
+        try analyser.save(slot: 5)
+        check(own.slots[5].map { $0.sweep.0 == 400_000_000 } ?? false, "slot 5 holds the analyser's own range")
         for bad in [-1, 7] {
             do {
                 _ = try analyser.recall(slot: bad)
