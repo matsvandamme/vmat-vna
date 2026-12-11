@@ -418,7 +418,8 @@ class NanoVNA:
         if not MIN_POINTS <= points <= MAX_POINTS:
             raise ValueError(f"a scan takes {MIN_POINTS} to {MAX_POINTS} points")
         self._moved = True
-        lines = self.command(f"scan {start:d} {stop:d} {points:d} 7", timeout=self.timeout + points * 0.05)
+        # Up to about 140 ms a point on the open firmware with `avg 16` (the stock one: 25 ms at most).
+        lines = self.command(f"scan {start:d} {stop:d} {points:d} 7", timeout=self.timeout + points * 0.25)
         freqs, s11, s21 = [], [], []
         for line in lines:
             n = line.split()
@@ -498,7 +499,8 @@ class NanoVNA:
         self.command("cal reset" if first else "cal off")
         self._correction_off = not first
         freqs, s11, s21 = self.scan(int(start), int(stop), int(points))
-        self.checked(f"cal {DEVICE_STEPS[standard]}", timeout=10)
+        # The open firmware measures the standard itself, averaged: up to about 45 s.
+        self.checked(f"cal {DEVICE_STEPS[standard]}", timeout=90)
         # Between steps (and after them) the device stays on the calibration's range: closing
         # the port must not move it back.
         self.home = (int(start), int(stop), int(points))

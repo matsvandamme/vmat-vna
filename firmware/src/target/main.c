@@ -50,6 +50,14 @@ static void status(void)
 #if IMAGE >= 2
     n = fmt_u32(b, receiver_last_freq());
     memcpy(b + n, " Hz", 4);
+#if IMAGE >= 3
+    if (sweep_averaging() > 1) {
+        n += 3;
+        memcpy(b + n, ", averaging ", 12);
+        n += 12;
+        b[n + fmt_u32(b + n, sweep_averaging())] = 0;
+    }
+#endif
     line(11, "Last point:", b, FG);
 #endif
 #if IMAGE >= 3

@@ -14,6 +14,21 @@
 int stub_measurements;
 enum stub_dut stub_dut = STUB_ANTENNA;
 bool stub_errors;
+double stub_noise;  /* standard deviation of the noise added to each raw reading, re and im */
+
+/* Gaussian noise from a fixed-seed generator, so a test run repeats exactly. */
+static double gauss(void)
+{
+    static uint64_t x = 0x9E3779B97F4A7C15ull;
+    double sum = 0;
+    for (int k = 0; k < 12; k++) {  /* Irwin-Hall: near enough to normal, unit variance */
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        sum += (double)(x >> 11) / 9007199254740992.0;
+    }
+    return sum - 6;
+}
 
 static void polar(double mag, double rad, double *re, double *im)
 {
@@ -78,6 +93,12 @@ int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
     stub_measurements++;
     double m11r, m11i, m21r, m21i;
     reads(freq, &m11r, &m11i, &m21r, &m21i);
+    if (stub_noise > 0) {
+        m11r += stub_noise * gauss();
+        m11i += stub_noise * gauss();
+        m21r += stub_noise * gauss();
+        m21i += stub_noise * gauss();
+    }
     memset(r, 0, sizeof *r);
     r->a2.re = 2.0e9;
     r->a2.im = 1.0e9;

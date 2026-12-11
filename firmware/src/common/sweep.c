@@ -54,6 +54,33 @@ void sweep_raw(const struct reading *r, struct cplx *s11, struct cplx *s21)
     }
 }
 
+static uint8_t averaging = 1;
+
+void sweep_set_averaging(uint8_t n)
+{
+    if (n < 1) n = 1;
+    if (n > SWEEP_MAX_AVERAGING) n = SWEEP_MAX_AVERAGING;
+    averaging = n;
+}
+
+uint8_t sweep_averaging(void) { return averaging; }
+
+int sweep_measure(uint32_t f, bool with_s21, struct cplx *s11, struct cplx *s21)
+{
+    struct cplx sum11 = {0, 0}, sum21 = {0, 0};
+    for (uint8_t k = 0; k < averaging; k++) {
+        struct reading r;
+        if (engine_measure(f, with_s21, &r) != 0) return -1;
+        struct cplx a, b;
+        sweep_raw(&r, &a, &b);
+        sum11 = c_add(sum11, a);
+        sum21 = c_add(sum21, b);
+    }
+    *s11 = (struct cplx){sum11.re / averaging, sum11.im / averaging};
+    *s21 = (struct cplx){sum21.re / averaging, sum21.im / averaging};
+    return 0;
+}
+
 void sweep_store(uint16_t i, uint16_t count, struct cplx s11, struct cplx s21)
 {
     if (i >= SWEEP_MAX_POINTS) return;
@@ -120,13 +147,11 @@ int cal_take(enum cal_standard which)
     bool transmission = which == CAL_THRU || which == CAL_ISOLN;
     for (uint16_t i = 0; i < cal_sweep.points; i++) {
         uint32_t f = sweep_frequency(cal_sweep.start, cal_sweep.stop, cal_sweep.points, i);
-        struct reading r;
-        if (engine_measure(f, transmission, &r) != 0) {
+        struct cplx s11, s21;
+        if (sweep_measure(f, transmission, &s11, &s21) != 0) {
             taken &= (uint8_t)~(1u << which);
             return -1;
         }
-        struct cplx s11, s21;
-        sweep_raw(&r, &s11, &s21);
         standard[which][i] = pack(transmission ? s21 : s11);
     }
     taken |= (uint8_t)(1u << which);

@@ -29,6 +29,16 @@ void sweep_set(uint32_t start, uint32_t stop, uint16_t points);
  * was measured at when the gains are known. */
 void sweep_raw(const struct reading *r, struct cplx *s11, struct cplx *s21);
 
+/* Averaging (images 3 on): each point measured this many times and the raw S11 and S21 averaged
+ * as complex numbers, as the stock firmware averages its ratios. 1 to SWEEP_MAX_AVERAGING. */
+#define SWEEP_MAX_AVERAGING 16
+void sweep_set_averaging(uint8_t n);
+uint8_t sweep_averaging(void);
+
+/* One point as `scan` and the calibration steps take it: measured `averaging` times, the raw S11
+ * and S21 averaged. Returns 0, or -1 when the receiver fails. */
+int sweep_measure(uint32_t f, bool with_s21, struct cplx *s11, struct cplx *s21);
+
 /* What `scan` keeps of each point for `data 0` and `data 1`. */
 void sweep_store(uint16_t i, uint16_t count, struct cplx s11, struct cplx s21);
 

@@ -28,12 +28,22 @@ static void to_pty(const char *s, size_t n)
 }
 
 /* Host only: `dut antenna|open|short|load|thru` puts that on the simulated ports, `dut errors on|off`
- * switches the simulated analyser's error terms. */
+ * switches the simulated analyser's error terms, `dut noise {sd}` adds noise to every raw reading,
+ * and `dut count` prints how many points the receiver has measured. */
 static void cmd_dut(int argc, char **argv)
 {
     static const char *const names[] = {"antenna", "open", "short", "load", "thru"};
     if (argc == 2 && strcmp(argv[0], "errors") == 0) {
         stub_errors = strcmp(argv[1], "on") == 0;
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "noise") == 0) {
+        stub_noise = atof(argv[1]);
+        return;
+    }
+    if (argc == 1 && strcmp(argv[0], "count") == 0) {
+        out_u32((uint32_t)stub_measurements);
+        out_crlf();
         return;
     }
     for (int i = 0; argc == 1 && i < 5; i++) {
@@ -42,7 +52,7 @@ static void cmd_dut(int argc, char **argv)
             return;
         }
     }
-    out_line("usage: dut antenna|open|short|load|thru | dut errors on|off");
+    out_line("usage: dut antenna|open|short|load|thru | dut errors on|off | dut noise {sd} | dut count");
 }
 
 static struct shell_cmd table[64];

@@ -193,12 +193,9 @@ static void cmd_scan(int argc, char **argv)
     bool raw = (mask & MASK_RAW) || !cal_is_on();
     for (uint16_t i = 0; i < n; i++) {
         uint32_t f = sweep_frequency(a, b, (uint16_t)n, i);
-        struct reading r;
         struct cplx s11 = {0, 0}, s21 = {0, 0};
-        if (engine_measure(f, with_s21, &r) == 0) {
-            sweep_raw(&r, &s11, &s21);
-            if (!raw) cal_correct(f, s11, s21, &s11, &s21);  /* zeros outside the calibrated range */
-        }
+        if (sweep_measure(f, with_s21, &s11, &s21) == 0 && !raw)
+            cal_correct(f, s11, s21, &s11, &s21);  /* zeros outside the calibrated range */
         sweep_store(i, (uint16_t)n, s11, s21);
         if (!print) continue;
         if (mask & MASK_FREQ) {
@@ -232,6 +229,23 @@ static void cmd_data(int argc, char **argv)
 #endif
 
 #if IMAGE >= 3
+/* `avg [1-16]`: how many times each point is measured and averaged, for `scan` and the calibration
+ * steps. Without a number it prints the setting. Each step multiplies the time a sweep takes. */
+static void cmd_avg(int argc, char **argv)
+{
+    uint32_t n;
+    if (argc == 0) {
+        out_u32(sweep_averaging());
+        out_crlf();
+        return;
+    }
+    if (argc != 1 || !number(argv[0], 1, SWEEP_MAX_AVERAGING, &n)) {
+        out_line("usage: avg [1-16]");
+        return;
+    }
+    sweep_set_averaging((uint8_t)n);
+}
+
 /* `cal`: the stock words, but each step measures its standard over the current sweep (the stock
  * firmware copies the last scan instead), and the result lives in RAM until power-off. */
 static void cmd_cal(int argc, char **argv)
@@ -475,6 +489,9 @@ const struct shell_cmd commands[] = {
     {"gains", "usage: gains: measure the four gain steps at 2.6 GHz", cmd_gains},
     {"ifsign", "usage: ifsign [1|-1]: direction of the detector's rotation", cmd_ifsign},
     {"data", "usage: data [array]", cmd_data},
+#endif
+#if IMAGE >= 3
+    {"avg", "usage: avg [1-16]: measurements averaged per point", cmd_avg},
 #endif
 #if IMAGE >= 4
     {"save", "usage: save {id}", cmd_save},

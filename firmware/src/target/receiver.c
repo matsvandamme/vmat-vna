@@ -168,6 +168,8 @@ static uint32_t last_freq;
 
 static void set_frequency(uint32_t f)
 {
+    /* Already there and settled (a point measured again for averaging): nothing to do. */
+    if (f == last_freq && source != SOURCE_NONE) return;
     struct si5351_write w[12];
     if (f < SI5351_TOP_HZ) {
         if (source != SOURCE_SI5351) {

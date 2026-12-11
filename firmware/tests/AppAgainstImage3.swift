@@ -43,7 +43,7 @@ struct AppAgainstImage3 {
 
         let shell = try SerialShell(path: path)
         let vna = try NanoVNAF2(shell: shell)
-        equal(vna.identity.firmware, "open-0.3.0-i\(image)")
+        equal(vna.identity.firmware, "open-0.4.0-i\(image)")
         _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
 
         // The app's steps: the first standard empties the old calibration, then each standard is

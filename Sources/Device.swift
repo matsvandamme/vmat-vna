@@ -135,7 +135,9 @@ final class NanoVNAF2: VNADevice {
             _ = try shell.command("cal on", timeout: 3)
             correctionOff = false
         }
-        let lines = try shell.command("scan \(s.start) \(s.stop) \(s.points) 7", timeout: 3 + Double(s.points) * 0.05)
+        // The stock firmware takes about 25 ms a point at most; the open firmware with `avg 16`
+        // about 140 ms. A slow answer is waited for; only a dead one runs into this.
+        let lines = try shell.command("scan \(s.start) \(s.stop) \(s.points) 7", timeout: 3 + Double(s.points) * 0.25)
         var sweep = Sweep(freqs: [], s11: [], s21: [], raw: raw)
         for line in lines {
             let n = line.split(separator: " ").compactMap { Double($0) }
@@ -172,8 +174,9 @@ final class NanoVNAF2: VNADevice {
 
     func takeStandard(_ standard: CalStandard) throws {
         guard let step = DeviceCal.step(standard) else { throw VNAError.refused("The analyser has no \(standard.rawValue) step") }
-        // The open firmware measures the standard here (the stock one copies the last scan).
-        try checked("cal \(step)", timeout: 10)
+        // The open firmware measures the standard here (the stock one copies the last scan), up to
+        // 301 points with up to 16 measurements each: about 45 s at the most.
+        try checked("cal \(step)", timeout: 90)
     }
 
     func finishCalibration(_ range: SweepPlan.Segment) throws {

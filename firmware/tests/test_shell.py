@@ -55,9 +55,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.3.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.4.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.3.0-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.4.0-i2\r\nch> ", "backspace")
 
     def test_info_keeps_the_stock_layout(self):
         lines = self.talk("info\r").decode().split("\r\n")
@@ -117,7 +117,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.3.0-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.4.0-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -148,7 +148,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.3.0-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.4.0-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -201,7 +201,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.3.0-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.4.0-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -295,6 +295,36 @@ class Image3(unittest.TestCase):
         unsaved = self.vna.finish_device_calibration(self.START, self.STOP, 51, slot=1)
         self.assertTrue(unsaved.startswith("save: "), unsaved)
         self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
+
+    def test_averaging(self):
+        count = lambda: int(self.vna.command("dut count")[0])
+        self.assertEqual(self.vna.command("avg"), ["1"], "one measurement a point by default")
+        for bad in ("0", "17", "x", "2 3"):
+            self.assertIn("usage: avg", " ".join(self.vna.command("avg " + bad)))
+        self.vna.command("avg 4")
+        self.assertEqual(self.vna.command("avg"), ["4"])
+        before = count()
+        self.vna.command("scan 800000000 900000000 11 7")
+        self.assertEqual(count() - before, 44, "each of 11 points measured four times")
+        before = count()
+        self.vna.command("sweep 800000000 900000000 21")
+        self.vna.command("dut open")
+        self.vna.command("cal open")
+        self.assertEqual(count() - before, 84, "the calibration steps average too")
+        # Noise: sixteen measurements a point scatter about a quarter as much as one.
+        self.vna.command("dut antenna")
+        self.vna.command("dut noise 0.01")
+
+        def scatter():
+            a, b = (self.vna.sweep(800e6, 900e6, 101, raw=True) for _ in range(2))
+            return sum(abs(x - y) for x, y in zip(a.s11, b.s11)) / len(a.s11)
+
+        self.vna.command("avg 1")
+        one = scatter()
+        self.vna.command("avg 16")
+        sixteen = scatter()
+        self.assertLess(sixteen, one / 3, f"avg 16 scatters {sixteen:.5f}, avg 1 {one:.5f}")
+        self.assertGreater(sixteen, one / 6, "about a quarter, as averaging 16 should give")
 
     def test_a_new_range_starts_a_new_set(self):
         self.vna.command("dut open")

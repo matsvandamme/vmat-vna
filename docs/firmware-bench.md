@@ -153,6 +153,14 @@ Built and tested on the Mac only. Each stage must pass before the next; stop at 
 5. **Across a power cycle:** switch off and on. Slot 0 is empty, so nothing is calibrated at start. In the app, recall slot 2: the calibration and its range come back; the through or a standard reads as it did.
 6. Back to stock with step C: the stock slots 0, 1 and 6 still hold their calibrations; slot 2 reads as empty.
 
+## Step G: averaging (image 4, version 0.4.0)
+
+Built and tested on the Mac only. With image 4 0.4.0 on and the through connected:
+
+1. Ten corrected sweeps of 858 – 878 MHz, 101 points, at `avg 1`, then at `avg 4` and `avg 16`, through the analyser's own calibration (make one first, slot 2). Compare the spread between sweeps with the stock firmware's (`firmware/bench/2026-12-11/stock-060/through-10-sweeps-858-878.json`: per point 0.017 dB and 0.16° typically). Averaging *n* should divide it by about √*n*: 0.0085 dB at 4, 0.004 dB at 16.
+2. The time per sweep at each setting (about 1.3 s, 3.6 s and 14 s at 101 points with S21).
+3. A calibration made at `avg 4` and then used at `avg 1`: it should read as well as before, only noisier.
+
 ## If something goes wrong
 
 - **The analyser shows only the bootloader's text.** Either the drive was left dirty, or the new image doesn't start. Hold the middle button and switch on: update mode starts whatever the image does. If the drive appears and macOS can read it, run First Aid on it in Disk Utility, then copy the stock `update.bin` onto it again.
