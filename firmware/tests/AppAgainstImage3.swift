@@ -1,9 +1,10 @@
-// VMAT VNA's own device code (Sources/Device.swift and Serial.swift, unchanged) against image 3's
-// shell on a pseudo-terminal (tests/host_shell.c, built with IMAGE=3): the calibration "in the
-// analyser" made step for step the way the app makes it (Model.measure, finishDeviceCalibration),
-// then corrected, raw and out-of-range sweeps the way the app asks for them.
+// VMAT VNA's own device code (Sources/Device.swift and Serial.swift, unchanged) against image 3's or
+// 4's shell on a pseudo-terminal (tests/host_shell.c, built with IMAGE=3 or 4): the calibration "in
+// the analyser" made step for step the way the app makes it (Model.measure, finishDeviceCalibration),
+// then corrected, raw and out-of-range sweeps the way the app asks for them; then the save slots,
+// refused by image 3 and kept by image 4.
 //
-//   swiftc ... firmware/tests/AppAgainstImage3.swift -o app_vs_image3 && app_vs_image3 path/to/host_shell_3
+//   swiftc ... firmware/tests/AppAgainstImage3.swift -o app_vs_image3 && app_vs_image3 path/to/host_shell_N N
 
 import Foundation
 
@@ -24,25 +25,25 @@ struct AppAgainstImage3 {
         // before finish(), which exits, and on any error.
         do {
             try server.run()
-            try run(out)
+            try run(out, image: Int(CommandLine.arguments.dropFirst(2).first ?? "3") ?? 3)
         } catch {
-            print("FAIL app_vs_image3: \(error)")
+            print("FAIL app_vs_image\(CommandLine.arguments.dropFirst(2).first ?? "3"): \(error)")
             server.terminate()
             exit(1)
         }
         server.terminate()
         server.waitUntilExit()
-        finish("app_vs_image3")
+        finish("app_vs_image" + (CommandLine.arguments.dropFirst(2).first ?? "3"))
     }
 
-    static func run(_ out: Pipe) throws {
+    static func run(_ out: Pipe, image: Int) throws {
         var first = Data()
         while !first.contains(0x0A) { first.append(out.fileHandleForReading.availableData) }
         let path = String(decoding: first.prefix { $0 != 0x0A }, as: UTF8.self)
 
         let shell = try SerialShell(path: path)
         let vna = try NanoVNAF2(shell: shell)
-        equal(vna.identity.firmware, "open-0.2.0-i3")
+        equal(vna.identity.firmware, "open-0.3.0-i\(image)")
         _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
 
         // The app's steps: the first standard empties the old calibration, then each standard is
@@ -78,14 +79,31 @@ struct AppAgainstImage3 {
         let outside = try vna.scan(.init(start: 700_000_000, stop: 750_000_000, points: 11), raw: false)
         check(outside.s11.allSatisfy { $0 == Complex(0) } && outside.s21.allSatisfy { $0 == Complex(0) }, "zeros outside")
 
-        // No storage in image 3: a slot is refused in the firmware's own words.
-        do {
-            try vna.save(slot: 1)
-            check(false, "save should be refused")
-        } catch let VNAError.refused(why) {
-            check(why.hasPrefix("save:"), why)
+        if image == 3 {
+            // No storage in image 3: a slot is refused in the firmware's own words.
+            do {
+                try vna.save(slot: 1)
+                check(false, "save should be refused")
+            } catch let VNAError.refused(why) {
+                check(why.hasPrefix("save:"), why)
+            }
+            let recalled = try? vna.recall(slot: 1)
+            check(recalled == nil, "recall is refused too")
+        } else {
+            // Image 4 keeps it: saved as the app saves (its own range, correction on), then an empty
+            // slot changes nothing, and the saved one comes back with its range.
+            try vna.save(slot: 2)
+            let empty = try vna.recall(slot: 5)
+            check(!empty.changed, "an empty slot changes nothing")
+            _ = try shell.command("cal reset", timeout: 3)
+            equal(try vna.deviceCalibration(), [])
+            let back = try vna.recall(slot: 2)
+            check(back.changed, "slot 2 loads")
+            equal(back.range, range, "with the calibration's range")
+            equal(try vna.deviceCalibration().sorted(), ["load", "open", "short", "thru"])
+            let again = try vna.scan(range, raw: false)
+            let worst = zip(again.freqs, again.s11).map { ($1 - truth($0)).magnitude }.max() ?? 1
+            check(worst < 1e-4, "corrected through the recalled calibration: \(worst)")
         }
-        let recalled = try? vna.recall(slot: 1)
-        check(recalled == nil, "recall is refused too")
     }
 }

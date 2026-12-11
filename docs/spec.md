@@ -157,7 +157,7 @@ Where it stands, 2026-12-11: M0 to M6 are built, plus averaging, port extension,
 
 On the real analyser: M3 (calibrations made by the owner with the wizard); M4 tuning, limits, kept sweeps and markers, and M5's API and MCP server, through the app; the device's own calibration and save slots (the flow run with the open port as every standard, not saved); M6 logging, and the filter, cable and component read-outs on the open port. Only in demo mode so far: a real antenna tuned, a filter or cable measured, a through calibration (corrected S21), and the help and tour. The device's measured behaviour is in docs/device-protocol.md.
 
-Firmware, 2026-12-11: images 1 and 2 ran on the analyser (recovery rehearsed first, stock 0.6.0 put back afterwards; docs/firmware-bench.md). Image 3, sweeps and a calibration in RAM that the app's device calibration drives unchanged, is built and tested on the Mac; storage follows in image 4 (docs/firmware-plan.md).
+Firmware, 2026-12-11: images 1 and 2 ran on the analyser (recovery rehearsed first, stock 0.6.0 put back afterwards; docs/firmware-bench.md). Image 3, sweeps and a calibration that the app's device calibration drives unchanged, ran on the analyser the same afternoon; image 4 adds seven save slots in internal flash and is built and tested on the Mac (docs/firmware-plan.md).
 
 ## 7. Open points
 

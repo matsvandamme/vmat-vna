@@ -13,4 +13,12 @@ extern bool stub_errors;
 /* The device's own S11 and S21 at f, whatever the error terms. */
 void stub_truth(double f, double *s11r, double *s11i, double *s21r, double *s21i);
 
+/* The simulated internal flash (image 4). */
+#include <stdint.h>
+extern int stub_flash_writes;
+extern int stub_flash_fail_after;
+extern uint32_t stub_flash_lowest, stub_flash_highest;
+void stub_flash_reset(void);
+uint8_t *stub_flash_at(uint32_t addr);
+
 #endif

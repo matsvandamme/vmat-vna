@@ -9,6 +9,10 @@
 #include "engine.h"
 #include "out.h"
 #include "version.h"
+#if IMAGE >= 4
+#include "flash_window.h"
+#include "storage.h"
+#endif
 
 /* A whole number from the shell, in range; false if it isn't one. */
 static bool number(const char *s, uint32_t lo, uint32_t hi, uint32_t *v)
@@ -45,6 +49,15 @@ static void cmd_info(int argc, char **argv)
     out_line("Build time:   " __DATE__ " - " __TIME__);
     out_line("Firmware:     " FW_DESCRIPTION);
     out_line("License:      GPL-3.0-or-later");
+#if IMAGE >= 4
+    /* Which chip: the core's ID register and the flash size it reports (the writer refuses
+     * anything but 512 KB). */
+    out_str("MCU:          IDCODE 0x");
+    out_hex(engine_mcu_idcode(), 8);
+    out_str(", flash ");
+    out_u32(engine_flash_size_kb());
+    out_line(" KB");
+#endif
 }
 
 static void cmd_sn(int argc, char **argv)
@@ -261,6 +274,68 @@ static void cmd_cal(int argc, char **argv)
     out_line("usage: cal [load|open|short|thru|isoln|done|reset|on|off]");
 }
 
+#if IMAGE >= 4
+/* A slot number: 0 to 6 only (the stock firmware reads a word that isn't a number as slot 0). */
+static bool slot_arg(int argc, char **argv, const char *usage, int *slot)
+{
+    uint32_t n;
+    if (argc != 1 || !number(argv[0], 0, STORAGE_SLOTS - 1, &n)) {
+        out_line(usage);
+        return false;
+    }
+    *slot = (int)n;
+    return true;
+}
+
+/* `save {0-6}`: the calibration in use into a slot of internal flash. Nothing printed when it
+ * worked, as in the stock firmware; a line starting "save:" when not. */
+static void cmd_save(int argc, char **argv)
+{
+    int slot;
+    if (!slot_arg(argc, argv, "usage: save {id}", &slot)) return;
+    const char *why = storage_save(slot);
+    if (why) {
+        out_str("save: ");
+        out_line(why);
+    }
+}
+
+/* `recall {0-6}`: a slot's calibration and its sweep, switched on. An empty slot (or one the stock
+ * firmware wrote) changes nothing and prints nothing, as in the stock firmware. */
+static void cmd_recall(int argc, char **argv)
+{
+    int slot;
+    if (!slot_arg(argc, argv, "usage: recall {id}", &slot)) return;
+    const char *why;
+    if (storage_recall(slot, &why) < 0) {
+        out_str("recall: ");
+        out_line(why);
+    }
+}
+
+/* `flash test`: erases, writes and reads back the last page of flash, which no slot uses, then
+ * erases it again. The first thing to run on a new unit, before any `save`. */
+static void cmd_flash(int argc, char **argv)
+{
+    if (argc != 1 || strcmp(argv[0], "test") != 0) {
+        out_line("usage: flash test");
+        return;
+    }
+    static uint8_t pattern[FLASH_PAGE];
+    for (uint32_t i = 0; i < FLASH_PAGE; i++) pattern[i] = (uint8_t)(i * 7 + 0x5A);
+    const char *why = engine_flash_write_page(FLASH_TEST_PAGE, pattern);
+    const uint8_t *back = engine_flash_map(FLASH_TEST_PAGE);
+    if (!why && (!back || memcmp(back, pattern, FLASH_PAGE) != 0)) why = "the page didn't read back as written";
+    for (uint32_t i = 0; i < FLASH_PAGE; i++) pattern[i] = 0xFF;
+    const char *erase = engine_flash_write_page(FLASH_TEST_PAGE, pattern);
+    if (why || erase) {
+        out_str("flash test: ");
+        out_line(why ? why : erase);
+        return;
+    }
+    out_line("flash test: ok, page 0x0807F800 erased, written, read back and erased again");
+}
+#else
 /* No storage in this image: the calibration is kept until power-off. Both say so, in a line that
  * starts with the command's name, which VMAT VNA and vna.py report as a refusal. */
 static void cmd_save(int argc, char **argv)
@@ -276,6 +351,7 @@ static void cmd_recall(int argc, char **argv)
     (void)argv;
     out_line("recall: this firmware has no saved calibrations");
 }
+#endif
 #else
 /* `cal`: this image has no calibration; it takes the words the stock firmware does and does
  * nothing with them, so software that switches the correction on and off keeps working. */
@@ -383,7 +459,11 @@ const struct shell_cmd commands[] = {
     {"pwm", "usage: pwm {0.0-1.0}", cmd_pwm},
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},
 #if IMAGE >= 3
+#if IMAGE >= 4
+    {"cal", "usage: cal [load|open|short|thru|isoln|done|reset|on|off]", cmd_cal},
+#else
     {"cal", "usage: cal [load|open|short|thru|isoln|done|reset|on|off] (kept in RAM)", cmd_cal},
+#endif
 #else
     {"cal", "usage: cal [load|open|short|thru|done|reset|on|off] (no calibration in this image)", cmd_cal},
 #endif
@@ -396,7 +476,11 @@ const struct shell_cmd commands[] = {
     {"ifsign", "usage: ifsign [1|-1]: direction of the detector's rotation", cmd_ifsign},
     {"data", "usage: data [array]", cmd_data},
 #endif
-#if IMAGE >= 3
+#if IMAGE >= 4
+    {"save", "usage: save {id}", cmd_save},
+    {"recall", "usage: recall {id}", cmd_recall},
+    {"flash", "usage: flash test", cmd_flash},
+#elif IMAGE == 3
     {"save", "usage: save {id} (no storage in this image)", cmd_save},
     {"recall", "usage: recall {id} (no storage in this image)", cmd_recall},
 #endif

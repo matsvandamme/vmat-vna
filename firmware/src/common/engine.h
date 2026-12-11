@@ -34,6 +34,11 @@ uint32_t engine_mcu_idcode(void);
 uint32_t engine_lcd_id(void);
 /* The `lcd` command: looks at the display bus and panel by hand. */
 void engine_lcd_probe(int argc, char **argv);
+/* Internal flash (image 4): where to read an address (NULL outside the calibration area), the
+ * one writer (erases and programs a 2 KB page inside it; NULL, or why not), and the chip's size. */
+const uint8_t *engine_flash_map(uint32_t addr);
+const char *engine_flash_write_page(uint32_t addr, const uint8_t *data);
+uint32_t engine_flash_size_kb(void);
 /* Backlight duty 0..1. */
 void engine_backlight(double duty);
 double engine_backlight_duty(void);

@@ -1,6 +1,6 @@
 # Open firmware for the NanoVNA-F V2
 
-A new firmware for SYSJOINT's NanoVNA-F V2, written from the documented hardware facts in [docs/firmware-study.md](../docs/firmware-study.md) and [docs/firmware-hardware.md](../docs/firmware-hardware.md). No SYSJOINT code is in it. Images 1 and 2 ran on the analyser on 2026-12-11 ([docs/firmware-bench.md](../docs/firmware-bench.md) is the checklist, with what was found; the measurements are in `bench/`); image 3 has been built and tested on the Mac only. [docs/firmware-plan.md](../docs/firmware-plan.md) is the plan.
+A new firmware for SYSJOINT's NanoVNA-F V2, written from the documented hardware facts in [docs/firmware-study.md](../docs/firmware-study.md) and [docs/firmware-hardware.md](../docs/firmware-hardware.md). No SYSJOINT code is in it. Images 1 and 2 ran on the analyser on 2026-12-11 ([docs/firmware-bench.md](../docs/firmware-bench.md) is the checklist, with what was found; the measurements are in `bench/`); image 3 ran on it the same afternoon; image 4 has been built and tested on the Mac only. [docs/firmware-plan.md](../docs/firmware-plan.md) is the plan.
 
 It is installed the way SYSJOINT's updates are: copied as `update.bin` onto the drive the analyser shows in update mode. Its bootloader (Bootloader V2.0) stays as it is and is never written, so the stock firmware can always be put back the same way.
 
@@ -11,15 +11,16 @@ It is installed the way SYSJOINT's updates are: copied as `update.bin` onto the 
 | **Image 1** | The display: a screen of text with the firmware version, the panel's ID bytes, the MCU's ID and unique ID, the clock source, a seconds counter and the USB state. A USB serial port with the stock identity and the stock shell framing, answering `help`, `version`, `info`, `SN`, `LCD_ID`, `resolution`, `pwm`, `sweep` and `cal` (both accepted, nothing measured), and `lcd` to look at the display bus and panel by hand. A heartbeat on PA8. No measuring. | about 17 KB |
 | **Image 2** | Image 1 plus the receiver: both ADF4350s and the Si5351, the four receiver switch states, the gain steps, ADC1 at 300 kS/s into a DMA ring, the 12 kHz Hann-windowed detector. `scan` prints **raw** S11 = A1/A2 − A3/A2 and S21 = A4/A2 in the stock format (frequency, S11, S21, six decimals); `ratios {Hz}` prints every receiver state as a ratio; `gains` measures the four gain steps; `vbat`, `frequencies`, `data 0` and `1` (the last scan), and `ifsign` for the detector's direction. No calibration. | about 35 KB |
 | **Image 3** | Image 2 plus the stock shell's sweep and calibration: `scan` with the stock output masks and **bit 16 for raw readings** whatever the calibration; `data 0` to `6` as the stock firmware has them (the last scan; the raw readings of open, short, load, through and isolation, resampled to the current sweep); `cal open|short|load|thru|isoln|done|reset|on|off`, where each step **measures its standard** over the current sweep (the stock firmware copies the last scan) and `cal done` works out the three-term correction for S11 and an enhanced-response correction for S21, or says why it can't (missing standards, or standards that read alike). Corrected readings outside the calibrated range are zeros, and a change of range switches the correction back on, as in the stock firmware, which VMAT VNA and `vna.py` rely on. The calibration lives in RAM: `save` and `recall` say there is no storage, and it is gone at power-off. Up to 301 points. | about 37 KB |
+| **Image 4** | Image 3 plus **seven save slots in internal flash**, at the stock firmware's slot addresses (slot *n* at `0x08048800` + *n* × 30 KB), using only the pages a calibration needs: `save {0-6}` and `recall {0-6}` as in the stock firmware (nothing printed when they work; an empty slot changes nothing), slot 0 loaded at start-up. A slot holds the raw readings of the standards with a CRC-32; it starts with its own magic number, so the stock firmware reads it as empty and this firmware reads a stock slot as empty. A save writes the first page last, so one cut short leaves an empty slot, not half a calibration. `flash test` exercises the last page of flash (outside every slot); `info` adds the chip's IDCODE and flash size. Saving into a slot replaces the stock calibration that was there; slots not saved into keep theirs. | about 39 KB |
 
-No image contains code that writes internal flash, the option bytes or the SPI flash; the build refuses one that does (below). Both leave the SPI flash, the touch controller and the SPI2 companion chip deselected and untouched.
+Images 1 to 3 contain no code that writes internal flash; image 4 has exactly one function that does, `flash_write_page` in `src/target/flash.c`, which refuses every page outside `0x08048800`–`0x0807FFFF` before it unlocks anything (so the bootloader, the firmware and the stock settings page with the touch calibration can't be reached) and only writes when the chip reports 512 KB of flash. No image writes the option bytes or the SPI flash; the build refuses one that could (below). All leave the SPI flash, the touch controller and the SPI2 companion chip deselected and untouched.
 
 `vna.py` works with all three: `vna.py id` on image 1, `status` and raw `sweep` on image 2, and on image 3 also the analyser's own calibration (`vna.py cal device`), which VMAT VNA makes from its Calibrate tool ("In the analyser") as with the stock firmware. A slot can't be chosen: image 3 refuses `save`, and the app and `vna.py` say so.
 
 ## Building
 
 ```sh
-make          # the images: build/firmware/image1/update.bin, image2/ and image3/, with .sha256 files
+make          # the images: build/firmware/image1/update.bin to image4/, with .sha256 files
 ./test.sh     # the host tests, then the images and their checks, then the QEMU smoke test
 ```
 
@@ -34,10 +35,11 @@ The images are reproducible: their build date is the last commit's, so the same 
 - the initial stack pointer outside 0x20000000–0x2000FFFF;
 - a reset vector that isn't Thumb or isn't inside the image as loaded at 0x08010000;
 - an image of 229 376 bytes or more (it would reach the stock settings and calibration slots at 0x08048000);
-- the flash unlock keys 0x45670123 and 0xCDEF89AB, or the option-byte keys 0x08192A3B and 0x4C5D6E7F, anywhere in it at any alignment; without them the flash can't be unlocked, so the bootloader can't be overwritten;
-- the addresses of the flash key registers as words, and any linked symbol that programs, erases or unlocks flash.
+- the option-byte keys 0x08192A3B and 0x4C5D6E7F, or the address of their register, anywhere in it at any alignment;
+- the flash unlock keys 0x45670123 and 0xCDEF89AB, or the address of their register, anywhere outside the function `flash_write_page` (and anywhere at all in an image without it);
+- any other linked symbol that programs, erases or unlocks flash.
 
-`tests/test_check_image.py` makes sure it refuses each of those.
+A compiler may build a constant from another one (it makes the second key from the first) or reach a register as the controller's base plus an offset, which no scan of the image's bytes can see. So `tools/check_sources.py` checks the sources too: only `src/target/flash.c` may contain the flash keys or name the flash controller's key, control, status or address registers, and no file may contain the option-byte keys. `tests/test_check_image.py` and `tests/test_check_sources.py` make sure each refuses what it should.
 
 ## Tests
 
@@ -48,10 +50,12 @@ The images are reproducible: their build date is the last commit's, so the same 
 | `test_units` | ADF4350 register words for 868 MHz, its LO, 2.6 GHz, 1.5 GHz, 500 MHz and 140 MHz against values worked out from the stock firmware's facts; over 135 MHz – 3 GHz the VCO stays in range and the LO is exactly 12 kHz above. The detector: DC drops out exactly, a tone's amplitude and phase come out right for both rotation directions, ratios between two tones, a block that wraps round the ring. Number formatting. Sweep frequencies. |
 | `si5351` | The Si5351 register writes for 22 frequencies from 10 kHz to 135 MHz against an independent Python reference (AN619), and every plan decoded back: stimulus and LO within 2 Hz, the IF within 2 Hz of 12 kHz, PLLs 600–900 MHz, dividers in their legal ranges. |
 | `hann_vs_stock` | The detector window against the stock firmware's table (read only from the git-ignored vendor folder; skipped without it): same length, same two IF cycles, peak within 5 %, shapes within 0.063 of the peak (ours is a plain periodic Hann; the stock one is a little different). |
+| `check_sources`, `test_check_sources` | The flash keys and registers appear only in `src/target/flash.c`; the check refuses them in six other places it is shown. |
+| `test_storage` | Image 4's flash window refuses the bootloader, the firmware, the settings page, partial pages, the option bytes and the end of flash; slots saved and recalled in a simulated flash bit for bit, only the slot's own pages written, a stock slot and an empty one read as empty, a damaged one refused with the calibration in use kept, a save cut off half-way leaving an empty slot, and the largest calibration (301 points, five standards) fitting its slot. |
 | `cal_vs_vnacal` | The calibration maths (`src/common/calibration.c`) against the project's `vnacal.py` on 2 000 random analysers and devices: the same corrected S11 and S21 to 1e-15, and the same refusal of standards that read alike. |
 | `test_shell` | The firmware's own shell code on a pseudo-terminal, with a simulated receiver: echo, CR LF, the `ch> ` prompt, the `scan` line format with its trailing space, the point limits, usage messages; then `vna.py`'s driver against it, for each image. For image 3 the simulated analyser gets known error terms and the open, short, load and through are swapped in by a host-only `dut` command: a calibration made with `vna.py`'s own steps takes the error terms out again (to 1e-4 on the calibration's points, 2e-3 between them), `cal off`/`on`, the raw mask bit, a change of range, zeros outside the range, the data arrays, and the refusals. |
-| `app_vs_image3` | VMAT VNA's own device code (`Sources/Device.swift` and `Serial.swift`, unchanged) against image 3's shell: the calibration "in the analyser" made the way the app makes it, then corrected, raw and out-of-range sweeps, and `save` refused. |
-| `images`, `test_check_image` | The three images build and pass the checks above; the checks refuse ten kinds of bad image. |
+| `app_vs_image3`, `app_vs_image4` | VMAT VNA's own device code (`Sources/Device.swift` and `Serial.swift`, unchanged) against image 3's and image 4's shells: the calibration "in the analyser" made the way the app makes it, then corrected, raw and out-of-range sweeps; `save` refused by image 3, and kept and recalled by image 4. |
+| `images`, `test_check_image` | The four images build and pass the checks above; the checks refuse fourteen kinds of bad image and pass image 4's writer. |
 | `qemu_smoke` | Each image boots in QEMU (an STM32F2 board: Cortex-M3, flash at 0x08000000) behind a stand-in for the bootloader's hand-over, reaches `main`, points the vector table at 0x08010000 and gets through the clock and tick set-up without a fault. It says nothing about the display, USB or receiver, whose registers that chip doesn't have. |
 
 ## Layout
@@ -63,6 +67,8 @@ src/common/             portable C, also compiled on the Mac for the tests
   commands.c            the commands of each image (IMAGE=1, 2 or 3)
   sweep.c               the sweep, the data arrays, the calibration kept in RAM
   calibration.c         the error-term maths (the same as vnacal.py)
+  storage.c             image 4: the slot format, save and recall
+  flash_window.h        image 4: the only pages that may be written
   adf4350.c si5351.c    synthesizer settings (what to write, not how)
   detector.c            the Hann tables and the block correlation
   engine.h              what the commands ask of the hardware
@@ -71,10 +77,11 @@ src/target/             the analyser
   board.c               hand-over, clocks, tick
   lcd.c                 FSMC, NT35510 init, text, backlight
   usb_cdc.c             USB serial port
-  receiver.c            images 2 and 3: synthesizers, switches, ADC, detector clock
+  receiver.c            images 2 to 4: synthesizers, switches, ADC, detector clock
+  flash.c               image 4: the one function that writes internal flash
 tests/                  host tests, the app's device code against image 3, the QEMU smoke test
 bench/                  measurements from the analyser, by date
-tools/                  libopencm3 fetch, image checks
+tools/                  libopencm3 fetch, image and source checks
 ```
 
 ## The USB identity: a choice to make before publishing

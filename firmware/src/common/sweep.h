@@ -40,6 +40,11 @@ uint16_t sweep_data(int array, uint16_t i, struct cplx *v);
 
 /* ---- calibration, in RAM ---- */
 
+/* A complex number as the arrays keep it. */
+struct fcplx {
+    float re, im;
+};
+
 enum cal_standard { CAL_OPEN, CAL_SHORT, CAL_LOAD, CAL_THRU, CAL_ISOLN, CAL_STANDARDS };
 
 /* The stock words for each standard, in the order `cal` lists them. */
@@ -64,6 +69,15 @@ uint8_t cal_taken(void);   /* bit n: standard n taken */
 bool cal_is_done(void);
 bool cal_is_on(void);
 struct sweep_settings cal_range(void);
+
+/* For storage (image 4): a standard's raw readings, SWEEP_MAX_POINTS long, of which the
+ * calibration's sweep uses the first ones. */
+struct fcplx *cal_standard(enum cal_standard which);
+
+/* Puts a stored calibration back after its readings were copied into cal_standard(): its sweep,
+ * what was taken. Works it out, switches it on and makes its sweep the current one, as the stock
+ * firmware's recall does. Returns NULL, or why not (then nothing is calibrated). */
+const char *cal_restore(struct sweep_settings range, uint8_t taken_mask);
 
 /* Corrected S11 and S21 at f from raw readings. Returns false, and zeros, outside the calibrated
  * range: the stock firmware answers zeros there, and software reads zeros as "outside". */

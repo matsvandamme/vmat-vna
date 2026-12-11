@@ -8,6 +8,9 @@
 #include "../common/out.h"
 #include "../common/shell.h"
 #include "../common/sweep.h"
+#if IMAGE >= 4
+#include "../common/storage.h"
+#endif
 #include "../common/version.h"
 #include "board.h"
 #include "lcd.h"
@@ -59,7 +62,7 @@ static void status(void)
         n += w;
         b[n++] = ' ';
     }
-    const char *state = cal_is_on() ? "- on (RAM)" : cal_is_done() ? "- off" : n ? "- not done" : "none";
+    const char *state = cal_is_on() ? (IMAGE >= 4 ? "- on" : "- on (RAM)") : cal_is_done() ? "- off" : n ? "- not done" : "none";
     memcpy(b + n, state, strlen(state) + 1);
     line(12, "Calibration:", b, cal_is_on() ? ACCENT : FG);
 #endif
@@ -81,8 +84,10 @@ int main(void)
     line(3, "Image:     ", "1, display and USB only", FG);
 #elif IMAGE == 2
     line(3, "Image:     ", "2, receiver diagnostics (raw, no calibration)", FG);
-#else
+#elif IMAGE == 3
     line(3, "Image:     ", "3, sweeps and calibration (kept in RAM)", FG);
+#else
+    line(3, "Image:     ", "4, sweeps, calibration and saved slots", FG);
 #endif
     hex_line(4, "Panel ID:  ", id, 6);
     hex_line(5, "MCU ID:    ", engine_mcu_idcode(), 8);
@@ -98,6 +103,11 @@ int main(void)
     line(10, "Si5351:    ", synth ? "answers on I2C" : "NO ANSWER on I2C", synth ? FG : RGB565(255, 90, 80));
     double g[4];
     engine_gains(g, true);
+#if IMAGE >= 4
+    /* The stock firmware starts calibrated: this one loads slot 0 when it holds one of its own. */
+    const char *ignored;
+    storage_recall(0, &ignored);
+#endif
 #endif
 
     uint32_t next = 0;

@@ -2,7 +2,7 @@
 pseudo-terminal (tests/host_shell.c): its framing is checked against what the stock firmware does
 (docs/device-protocol.md), and vna.py's driver is run against it.
 
-    python3 tests/test_shell.py path/to/host_shell path/to/host_shell_image1 path/to/host_shell_image3
+    python3 tests/test_shell.py path/to/host_shell path/to/host_shell_image1 path/to/host_shell_image3 path/to/host_shell_image4
 """
 import os
 import re
@@ -21,6 +21,7 @@ import vna  # noqa: E402
 SERVER = None
 SERVER_1 = None
 SERVER_3 = None
+SERVER_4 = None
 PROMPT = b"ch> "
 
 
@@ -54,9 +55,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.2.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.3.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.2.0-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.3.0-i2\r\nch> ", "backspace")
 
     def test_info_keeps_the_stock_layout(self):
         lines = self.talk("info\r").decode().split("\r\n")
@@ -116,7 +117,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.2.0-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.3.0-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -147,7 +148,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.2.0-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.3.0-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -162,9 +163,10 @@ class Image3(unittest.TestCase):
     VMAT VNA drive the stock firmware's own calibration (Device.swift, vna.py)."""
 
     START, STOP, POINTS = 800_000_000, 940_000_000, 141
+    IMAGE = 3
 
     def setUp(self):
-        self.proc = subprocess.Popen([SERVER_3], stdout=subprocess.PIPE, text=True)
+        self.proc = subprocess.Popen([SERVER_3 if self.IMAGE == 3 else SERVER_4], stdout=subprocess.PIPE, text=True)
         port = self.proc.stdout.readline().strip()
         self.addCleanup(self.proc.stdout.close)
         self.addCleanup(self.proc.wait)
@@ -199,7 +201,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], "open-0.2.0-i3")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.3.0-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -302,10 +304,59 @@ class Image3(unittest.TestCase):
         self.assertEqual(self.vna.device_calibration(), ["short"], "the open was over another range")
 
 
+class Image4(Image3):
+    """Image 4: everything image 3 does, and seven slots in (simulated) internal flash."""
+
+    IMAGE = 4
+
+    def test_refusals(self):
+        # What image 4 still refuses: a set it can't solve, a slot that isn't 0 to 6, nothing to save.
+        self.vna.command("dut open")
+        for n, standard in enumerate(["open", "short", "load"]):
+            self.vna.device_calibration_step(standard, self.START, self.STOP, 51, first=n == 0)
+        self.assertIn("cal done: open, short and load read alike", " ".join(self.vna.command("cal done")))
+        self.assertIn("save: no calibration to keep", " ".join(self.vna.command("save 1")))
+        self.assertIn("usage: save", " ".join(self.vna.command("save 7")))
+        self.assertIn("usage: recall", " ".join(self.vna.command("recall x")), "not slot 0, as the stock firmware does")
+        with self.assertRaisesRegex(vna.DeviceRefused, "^save: "):
+            self.vna.save(3)
+
+    def test_a_slot_refused_after_the_calibration_is_made(self):
+        # On image 4 the slot is kept: no warning.
+        for standard in ("open", "short", "load"):
+            self.vna.command("dut " + standard)
+            self.vna.device_calibration_step(standard, self.START, self.STOP, 51, first=standard == "open")
+        self.assertIsNone(self.vna.finish_device_calibration(self.START, self.STOP, 51, slot=1))
+
+    def test_slots(self):
+        self.calibrate()
+        self.vna.save(2)
+        self.vna.command("cal reset")
+        self.vna.command("sweep 100000000 200000000 51")
+        self.assertEqual(self.vna.device_calibration(), [])
+        # Empty, and the stock firmware's (slot 1 of the simulated flash has its magic): nothing changes.
+        self.assertEqual(self.vna.recall(5), ((100_000_000, 200_000_000, 51), False))
+        self.assertEqual(self.vna.command("recall 1"), [])
+        self.assertEqual(self.vna.device_calibration(), [])
+        # The saved one: its calibration and its range, switched on.
+        rng, changed = self.vna.recall(2)
+        self.assertTrue(changed)
+        self.assertEqual(rng, (self.START, self.STOP, self.POINTS))
+        self.assertNear(self.vna.sweep(self.START, self.STOP, self.POINTS), 1e-4, "through the recalled calibration")
+
+    def test_info_and_flash_test(self):
+        lines = self.vna.command("info")
+        self.assertEqual(lines[0], "Model:        NanoVNA-F_V2", "the stock layout first")
+        self.assertTrue(any(l.startswith("MCU:          IDCODE 0x") and l.endswith("flash 512 KB") for l in lines))
+        self.assertEqual(self.vna.command("flash test"), ["flash test: ok, page 0x0807F800 erased, written, read back and erased again"])
+        self.assertIn("usage: flash", " ".join(self.vna.command("flash")))
+
+
 if __name__ == "__main__":
     SERVER = sys.argv.pop(1)
     SERVER_1 = sys.argv.pop(1)
     SERVER_3 = sys.argv.pop(1)
+    SERVER_4 = sys.argv.pop(1)
     result = unittest.main(exit=False, verbosity=0).result
     n = result.testsRun
     bad = len(result.failures) + len(result.errors)

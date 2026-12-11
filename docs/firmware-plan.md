@@ -19,12 +19,15 @@ Left for later images, or for after the bench:
 - **Port 2 overload below about 20 MHz** (bench, 2026-12-11). The Si5351 already runs at its lowest drive (2 mA), as in the stock firmware, so the fix isn't a drive setting; it needs a look at what the stock firmware does there (its low-frequency factors) and a bench test.
 - The first start straight after an update keeps the bootloader's screen; a normal start doesn't. The bootloader's hand-over is the same jump either way (read in its code), so the cause is still open.
 
-## Image 4: storage
+## Image 4: storage (built, not yet on the analyser)
+
+Built and tested on the Mac (firmware/README.md), with the slots in the stock slot area as the owner chose on 2026-12-11. What was planned, and how it came out:
 
 - **Storage of the calibration**, the first image that writes internal flash. The rules for it are fixed before a line is written:
   - one function does all flash writes; it refuses any address below `0x08048000` and any range that isn't whole 2 KB pages inside `0x08048000`–`0x0807FFFF`; a host test proves the refusal, and the image check changes from "no flash keys at all" to "flash keys only in that function, which no other code calls";
   - option bytes are never touched: the option-byte keys stay refused by the image check;
-  - it uses the stock calibration-slot area (`0x08048800`–`0x0807CFFF`) with its own format and a magic number. Going back to stock then means the stock firmware finds no valid slots and starts with defaults; that is said in the release notes. If the stock slots must survive, the 12 KB at `0x0807D000`–`0x0807FFFF` holds one set of 301 points instead.
+  - it uses the stock calibration-slot area (`0x08048800`–`0x0807CFFF`), slot *n* at the stock slot *n*'s address, with its own format and magic number; only the pages a calibration needs are written, so a stock slot that isn't saved into stays as it was. The stock firmware accepts a slot only with its own magic (`0x434F4E86`) and checksum (read in its code), so it reads ours as empty. The last page (`0x0807F800`, outside every slot) is the self-test's.
+  - As built: the window is `0x08048800`–`0x0807FFFF` (the settings page at `0x08048000` is outside it); the writer also refuses unless the chip reports 512 KB; the image check allows the keys only inside `flash_write_page`, and since the compiler builds the second key from the first, a source check (`tools/check_sources.py`) allows the keys and flash registers only in `src/target/flash.c`.
 - `save` and `recall` then work as in the stock firmware, slots 0 to 6.
 - The SPI flash is still not written: a damaged filesystem stops the bootloader from starting any firmware.
 

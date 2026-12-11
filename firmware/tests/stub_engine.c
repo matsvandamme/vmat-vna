@@ -118,3 +118,61 @@ void engine_lcd_probe(int argc, char **argv)
 static double duty = 0.5;
 void engine_backlight(double d) { duty = d; }
 double engine_backlight_duty(void) { return duty; }
+
+/* ---- a simulated internal flash for image 4: 0x08048000 to 0x08080000, with the same window as
+ * the real writer, and a stock calibration in slot 1 (its magic, then nothing) ---- */
+
+#include "../src/common/flash_window.h"
+
+#define SIM_BASE 0x08048000u
+#define SIM_SIZE (0x08080000u - SIM_BASE)
+
+static uint8_t sim_flash[SIM_SIZE];
+static bool sim_ready;
+int stub_flash_writes;          /* pages written since the last reset */
+int stub_flash_fail_after = -1; /* fail every write after this many (a cut-off save); -1: never */
+uint32_t stub_flash_lowest = 0xFFFFFFFFu, stub_flash_highest;
+
+static void sim_init(void)
+{
+    if (sim_ready) return;
+    memset(sim_flash, 0xFF, sizeof sim_flash);
+    const uint8_t stock_magic[4] = {0x86, 0x4E, 0x4F, 0x43};  /* 0x434F4E86 */
+    memcpy(sim_flash + (0x08050000u - SIM_BASE), stock_magic, 4);
+    sim_ready = true;
+}
+
+void stub_flash_reset(void)
+{
+    sim_ready = false;
+    sim_init();
+    stub_flash_writes = 0;
+    stub_flash_fail_after = -1;
+    stub_flash_lowest = 0xFFFFFFFFu;
+    stub_flash_highest = 0;
+}
+
+uint8_t *stub_flash_at(uint32_t addr)
+{
+    sim_init();
+    return addr >= SIM_BASE && addr < SIM_BASE + SIM_SIZE ? sim_flash + (addr - SIM_BASE) : 0;
+}
+
+const uint8_t *engine_flash_map(uint32_t addr)
+{
+    return addr >= FLASH_WINDOW_START && addr < FLASH_WINDOW_END ? stub_flash_at(addr) : 0;
+}
+
+const char *engine_flash_write_page(uint32_t addr, const uint8_t *data)
+{
+    sim_init();
+    if (!flash_page_allowed(addr)) return "refused: outside the calibration area";
+    if (stub_flash_fail_after >= 0 && stub_flash_writes >= stub_flash_fail_after) return "the simulated flash stopped";
+    memcpy(stub_flash_at(addr), data, FLASH_PAGE);
+    stub_flash_writes++;
+    if (addr < stub_flash_lowest) stub_flash_lowest = addr;
+    if (addr > stub_flash_highest) stub_flash_highest = addr;
+    return 0;
+}
+
+uint32_t engine_flash_size_kb(void) { return 512; }

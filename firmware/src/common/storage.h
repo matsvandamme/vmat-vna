@@ -1,0 +1,30 @@
+/* The calibration slots in internal flash (image 4): slot n at the stock firmware's slot n
+ * address, 30 KB apart from 0x08048800, using only the pages a calibration needs.
+ *
+ * A slot: a 32-byte header (magic, version, the sweep, which standards, the payload's length and
+ * CRC-32), then the raw readings of each standard taken, as float pairs, in the order open, short,
+ * load, through, isolation. The magic is not the stock firmware's (0x434F4E86), so the stock
+ * firmware takes these slots for empty, and a stock slot is empty to this firmware. */
+#ifndef STORAGE_H
+#define STORAGE_H
+
+#include <stdint.h>
+
+#define STORAGE_SLOTS 7
+#define STORAGE_BASE 0x08048800u
+#define STORAGE_SLOT_SPACING 0x7800u  /* 30 KB, as the stock firmware's slots */
+#define STORAGE_MAGIC 0x33414D56u     /* "VMA3" */
+#define STORAGE_VERSION 1u
+
+/* Keeps the calibration in use in a slot. Returns NULL, or why not. */
+const char *storage_save(int slot);
+
+/* Loads a slot's calibration and its sweep and switches it on. Returns 0, 1 when the slot holds
+ * none of this firmware's calibrations (empty, or a stock one: nothing changes), or -1 when it
+ * holds one that is damaged (*why says how; nothing changes). */
+int storage_recall(int slot, const char **why);
+
+/* CRC-32 (the zlib one), for the tests too. */
+uint32_t storage_crc32(uint32_t crc, const uint8_t *p, uint32_t n);
+
+#endif

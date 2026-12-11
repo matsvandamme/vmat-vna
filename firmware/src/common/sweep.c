@@ -15,10 +15,6 @@ uint32_t sweep_frequency(uint32_t start, uint32_t stop, uint16_t points, uint16_
     return start + (uint32_t)((span * i + (points - 1) / 2) / (points - 1));
 }
 
-struct fcplx {
-    float re, im;
-};
-
 static struct fcplx pack(struct cplx v) { return (struct fcplx){(float)v.re, (float)v.im}; }
 static struct cplx unpack(struct fcplx v) { return (struct cplx){v.re, v.im}; }
 
@@ -166,6 +162,22 @@ uint8_t cal_taken(void) { return taken; }
 bool cal_is_done(void) { return done; }
 bool cal_is_on(void) { return on; }
 struct sweep_settings cal_range(void) { return cal_sweep; }
+
+struct fcplx *cal_standard(enum cal_standard which) { return standard[which]; }
+
+const char *cal_restore(struct sweep_settings range, uint8_t taken_mask)
+{
+    cal_sweep = range;
+    taken = taken_mask;
+    done = on = false;
+    const char *why = cal_done();
+    if (why) {
+        cal_reset();
+        return why;
+    }
+    sweep_now = range;
+    return 0;
+}
 
 bool cal_correct(uint32_t f, struct cplx raw11, struct cplx raw21, struct cplx *s11, struct cplx *s21)
 {

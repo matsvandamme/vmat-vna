@@ -172,7 +172,7 @@ No device needed: the driver tests, in Swift and in Python, talk to stand-ins th
 
 ## Firmware
 
-A new open firmware for this board is in [firmware/](firmware/README.md) (GPL). Its first two images ran on the analyser on 2026-12-11 and the stock firmware went back on afterwards; image 3 (sweeps and a calibration kept in RAM, compatible with this app) is built and tested on the Mac. What is known about the board: [docs/firmware-study.md](docs/firmware-study.md) (recovery, update path, pin map) and [docs/firmware-hardware.md](docs/firmware-hardware.md) (receiver, synthesizers, display, storage, and the bench results). SYSJOINT's firmware images are not part of this repository.
+A new open firmware for this board is in [firmware/](firmware/README.md) (GPL). Its first two images ran on the analyser on 2026-12-11 and the stock firmware went back on afterwards; image 3 (sweeps and a calibration, compatible with this app) ran on it too, and image 4 (seven save slots in the analyser's flash) is built and tested on the Mac. What is known about the board: [docs/firmware-study.md](docs/firmware-study.md) (recovery, update path, pin map) and [docs/firmware-hardware.md](docs/firmware-hardware.md) (receiver, synthesizers, display, storage, and the bench results). SYSJOINT's firmware images are not part of this repository.
 
 ## Protocol notes
 

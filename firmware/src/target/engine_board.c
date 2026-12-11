@@ -5,6 +5,10 @@
 #include "../common/engine.h"
 #include "../common/out.h"
 #include "lcd.h"
+#if IMAGE >= 4
+#include "../common/flash_window.h"
+#include "flash.h"
+#endif
 
 #define DBGMCU_IDCODE (*(volatile uint32_t *)0xE0042000u)
 
@@ -25,6 +29,17 @@ void engine_lcd_probe(int argc, char **argv) { lcd_probe(argc, argv); }
 void engine_backlight(double duty) { backlight_set(duty); }
 
 double engine_backlight_duty(void) { return backlight_duty(); }
+
+#if IMAGE >= 4
+const uint8_t *engine_flash_map(uint32_t addr)
+{
+    return addr >= FLASH_WINDOW_START && addr < FLASH_WINDOW_END ? (const uint8_t *)addr : 0;
+}
+
+const char *engine_flash_write_page(uint32_t addr, const uint8_t *data) { return flash_write_page(addr, data); }
+
+uint32_t engine_flash_size_kb(void) { return flash_size_kb(); }
+#endif
 
 #if IMAGE == 1
 /* Image 1 measures nothing. */
