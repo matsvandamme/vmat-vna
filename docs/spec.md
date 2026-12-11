@@ -153,9 +153,9 @@ Faster sweeps and more points per scan, a raw-data command that does not depend 
 
 Each milestone is checked on the real device before the next one starts.
 
-Where it stands: M0 to M6 are built (M6 on 2026-12-11: logging, filter, cable/time-domain and component tools). M3 was run on the real analyser. M4 (tuning, kept sweeps, limits, own bands, band-edge markers) and M5 (local API, MCP server, command line through the app, assistant setup in Settings) have been run in demo mode only so far.
+Where it stands, 2026-12-11: M0 to M6 are built, plus averaging, port extension, chart scales and zoom, the built-in help and the tour.
 
-The device's own calibration and its save slots were measured on the unit on 2026-12-11 (docs/device-protocol.md) and are in the app, the API, the MCP server and `vna.py`. A device calibration with real standards has not been made yet: the flow was run with the open port for every standard. Starting and stopping logging belongs to M6.
+On the real analyser: M3 (calibrations made by the owner with the wizard); M4 tuning, limits, kept sweeps and markers, and M5's API and MCP server, through the app; the device's own calibration and save slots (the flow run with the open port as every standard, not saved); M6 logging, and the filter, cable and component read-outs on the open port. Only in demo mode so far: a real antenna tuned, a filter or cable measured, a through calibration (corrected S21), and the help and tour. The device's measured behaviour is in docs/device-protocol.md.
 
 ## 7. Open points
 
