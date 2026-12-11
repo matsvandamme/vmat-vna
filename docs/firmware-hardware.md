@@ -397,6 +397,19 @@ Image 4 (`open-0.3.0-i4`), step F of the bench checklist:
 - **Back on stock:** the stock slots 0, 1 and 6 load as before; slot 2 is empty to it. This time the stock firmware started without a calibration loaded (earlier the same day it started with slot 1); the settings page it reloads its slot from is outside image 4's window and was not written. Not settled why.
 - **Port 1 changed during the day:** the owner fitted new SMA connectors. A short reads about 12° further round at 871 MHz than before (40 ps, or about 1 nH), the same for two shorts and on both firmwares, and the bare port's phase moves with frequency (−2° at 900 MHz, −37° at 3 GHz). Calibrations made before the change (stock slots 0, 1 and 6) no longer fit the port.
 
+### Averaging, the same night
+
+Image 4 0.4.0, the through connected, ten corrected sweeps of 858 – 878 MHz (101 points) at each setting, through slot 2's calibration; per-point standard deviation over the ten sweeps:
+
+| | magnitude, typical / worst | phase, typical / worst | per sweep |
+|---|---|---|---|
+| stock 0.6.0 | 0.0165 / 0.073 dB | 0.160 / 0.86° | |
+| `avg 1` | 0.0124 / 0.074 dB | 0.147 / 0.48° | 1.2 s |
+| `avg 4` | 0.0098 / 0.081 dB | 0.085 / 0.27° | 4.0 s |
+| `avg 16` | 0.0068 / 0.082 dB | 0.047 / 0.36° | 14.9 s |
+
+Without averaging the open firmware is a little quieter than stock. Phase noise falls about as 1/√n; magnitude less, and the worst points not at all: part of the magnitude variation is slow (between sweeps, seconds apart), which repeating a point within milliseconds can't remove; averaging whole sweeps (the app's own averaging) can. The through read +0.063 dB on average through a calibration made about 1.5 hours before: slow drift, probably temperature. Data in `firmware/bench/2026-12-11/image4-avg-through-10-sweeps-858-878.json`.
+
 ## Open questions and what would settle them
 
 | Question | What would settle it |

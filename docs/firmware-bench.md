@@ -155,7 +155,7 @@ Built and tested on the Mac only. Each stage must pass before the next; stop at 
 
 ## Step G: averaging (image 4, version 0.4.0)
 
-Built and tested on the Mac only. With image 4 0.4.0 on and the through connected:
+**Done 2026-12-11 night** (results in firmware-hardware.md, "Averaging, the same night"). With image 4 0.4.0 on and the through connected:
 
 1. Ten corrected sweeps of 858 – 878 MHz, 101 points, at `avg 1`, then at `avg 4` and `avg 16`, through the analyser's own calibration (make one first, slot 2). Compare the spread between sweeps with the stock firmware's (`firmware/bench/2026-12-11/stock-060/through-10-sweeps-858-878.json`: per point 0.017 dB and 0.16° typically). Averaging *n* should divide it by about √*n*: 0.0085 dB at 4, 0.004 dB at 16.
 2. The time per sweep at each setting (about 1.3 s, 3.6 s and 14 s at 101 points with S21).
