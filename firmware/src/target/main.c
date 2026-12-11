@@ -7,6 +7,7 @@
 #include "../common/engine.h"
 #include "../common/out.h"
 #include "../common/shell.h"
+#include "../common/sweep.h"
 #include "../common/version.h"
 #include "board.h"
 #include "lcd.h"
@@ -48,6 +49,20 @@ static void status(void)
     memcpy(b + n, " Hz", 4);
     line(11, "Last point:", b, FG);
 #endif
+#if IMAGE >= 3
+    /* The calibration: what is taken, and whether it is in use. */
+    n = 0;
+    for (int k = 0; k < CAL_STANDARDS; k++) {
+        if (!(cal_taken() & (1u << k))) continue;
+        size_t w = strlen(cal_words[k]);
+        memcpy(b + n, cal_words[k], w);
+        n += w;
+        b[n++] = ' ';
+    }
+    const char *state = cal_is_on() ? "- on (RAM)" : cal_is_done() ? "- off" : n ? "- not done" : "none";
+    memcpy(b + n, state, strlen(state) + 1);
+    line(12, "Calibration:", b, cal_is_on() ? ACCENT : FG);
+#endif
 }
 
 int main(void)
@@ -64,8 +79,10 @@ int main(void)
     line(2, "Version:   ", FW_VERSION_STRING, FG);
 #if IMAGE == 1
     line(3, "Image:     ", "1, display and USB only", FG);
-#else
+#elif IMAGE == 2
     line(3, "Image:     ", "2, receiver diagnostics (raw, no calibration)", FG);
+#else
+    line(3, "Image:     ", "3, sweeps and calibration (kept in RAM)", FG);
 #endif
     hex_line(4, "Panel ID:  ", id, 6);
     hex_line(5, "MCU ID:    ", engine_mcu_idcode(), 8);

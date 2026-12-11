@@ -153,19 +153,33 @@ final class NanoVNAF2: VNADevice {
         return Screenshot(rgb565: try shell.bytes("capture", count: w * h * 2, timeout: 30))
     }
 
+    /// A command the stock firmware answers with nothing. The open firmware answers one it can't
+    /// carry out with a line that starts with the command and a colon ("save: ...", "cal done: ...").
+    @discardableResult
+    private func checked(_ command: String, timeout: Double) throws -> [String] {
+        let lines = try shell.command(command, timeout: timeout)
+        let words = command.split(separator: " ")
+        let heads = [String(words[0]) + ":", words.prefix(2).joined(separator: " ") + ":"]
+        if let refusal = lines.first(where: { line in heads.contains { line.hasPrefix($0) } }) {
+            throw VNAError.refused(refusal)
+        }
+        return lines
+    }
+
     func resetCalibration() throws {
         _ = try shell.command("cal reset", timeout: 3)
     }
 
     func takeStandard(_ standard: CalStandard) throws {
         guard let step = DeviceCal.step(standard) else { throw VNAError.refused("The analyser has no \(standard.rawValue) step") }
-        _ = try shell.command("cal \(step)", timeout: 5)
+        // The open firmware measures the standard here (the stock one copies the last scan).
+        try checked("cal \(step)", timeout: 10)
     }
 
     func finishCalibration(_ range: SweepPlan.Segment) throws {
         // The analyser works the calibration out for its current sweep: make sure that is the one.
         _ = try shell.command("sweep \(range.start) \(range.stop) \(range.points)", timeout: 3)
-        _ = try shell.command("cal done", timeout: 10)
+        try checked("cal done", timeout: 10)
         _ = try shell.command("cal on", timeout: 3)
         correctionOff = false
         // The analyser's own calibration holds for this range: that is where it stays.
@@ -180,7 +194,7 @@ final class NanoVNAF2: VNADevice {
         // changed" means its own calibration, not a range the app happened to scan last.
         try restore()
         let before = (current(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
-        _ = try shell.command("recall \(slot)", timeout: 5)
+        try checked("recall \(slot)", timeout: 5)
         let after = (current(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
         let changed = after.0 != before.0 || after.1 != before.1 || after.2 != before.2
         // The analyser now holds this calibration and its range: that is where it stays.
@@ -194,7 +208,7 @@ final class NanoVNAF2: VNADevice {
         // A slot keeps the sweep too: the analyser's own, with its correction on, not the last
         // range the app scanned.
         try restore()
-        _ = try shell.command("save \(slot)", timeout: 10)
+        try checked("save \(slot)", timeout: 10)
     }
 
     /// The analyser's own sweep now.

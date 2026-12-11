@@ -1,33 +1,94 @@
-/* A simulated receiver for the host builds: an antenna resonant at 868 MHz on port 1, half the
- * signal through to port 2, and a fixed leak into state 3. */
+/* A simulated receiver for the host builds. By default: an antenna resonant at 868 MHz on port 1,
+ * half the signal through to port 2, a fixed leak into state 3, and an ideal analyser, so the raw
+ * readings are the device's own S11 and S21.
+ *
+ * For calibration tests, stub_dut puts an open, short, load or through on the ports instead, and
+ * stub_errors adds a known set of error terms that a calibration must take out again. */
 
 #include <math.h>
 #include <string.h>
 
 #include "../src/common/engine.h"
+#include "stub_engine.h"
 
 int stub_measurements;
+enum stub_dut stub_dut = STUB_ANTENNA;
+bool stub_errors;
+
+static void polar(double mag, double rad, double *re, double *im)
+{
+    *re = mag * cos(rad);
+    *im = mag * sin(rad);
+}
+
+/* The device's own S11 and S21 at f. */
+void stub_truth(double f, double *s11r, double *s11i, double *s21r, double *s21i)
+{
+    *s11r = *s11i = *s21r = *s21i = 0;
+    switch (stub_dut) {
+    case STUB_ANTENNA: {
+        /* S11 of a series resonance of 46 ohm, Q 14; half the signal reaches port 2. */
+        double f0 = 868e6;
+        double zr = 46, zi = 46 * 14 * (f / f0 - f0 / f);
+        double nr = zr - 50, ni = zi, dr = zr + 50, di = zi;
+        double d = dr * dr + di * di;
+        *s11r = (nr * dr + ni * di) / d;
+        *s11i = (ni * dr - nr * di) / d;
+        *s21r = 0.5;
+        break;
+    }
+    case STUB_OPEN: *s11r = 1; break;
+    case STUB_SHORT: *s11r = -1; break;
+    case STUB_LOAD: break;
+    case STUB_THRU: *s21r = 1; break;  /* ideal, as the calibration assumes */
+    }
+}
+
+/* What the analyser reads: the truth through the error terms when stub_errors is set. */
+static void reads(double f, double *m11r, double *m11i, double *m21r, double *m21i)
+{
+    double gr, gi, tr, ti;
+    stub_truth(f, &gr, &gi, &tr, &ti);
+    if (!stub_errors) {
+        *m11r = gr, *m11i = gi, *m21r = tr, *m21i = ti;
+        return;
+    }
+    double ghz = f / 1e9;
+    double e00r = 0.1, e00i = 0.05 * ghz;           /* directivity */
+    double e11r, e11i, rr, ri, etr, eti;
+    polar(0.2, ghz, &e11r, &e11i);                   /* source match */
+    polar(0.9, -2 * M_PI * f * 300e-12, &rr, &ri);    /* reflection tracking e10e01 */
+    polar(0.7, -2 * M_PI * f * 500e-12, &etr, &eti);  /* transmission tracking */
+    double exr = 0.002, exi = -0.001;                /* isolation */
+    /* 1 - e11 G */
+    double dr = 1 - (e11r * gr - e11i * gi), di = -(e11r * gi + e11i * gr);
+    double dd = dr * dr + di * di;
+    /* e10e01 G / (1 - e11 G) */
+    double nr = rr * gr - ri * gi, ni = rr * gi + ri * gr;
+    *m11r = e00r + (nr * dr + ni * di) / dd;
+    *m11i = e00i + (ni * dr - nr * di) / dd;
+    /* ex + et S21 / (1 - e11 S11) */
+    double ur = etr * tr - eti * ti, ui = etr * ti + eti * tr;
+    *m21r = exr + (ur * dr + ui * di) / dd;
+    *m21i = exi + (ui * dr - ur * di) / dd;
+}
 
 int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
 {
     stub_measurements++;
-    double f = freq, f0 = 868e6;
-    /* S11 of a series resonance of 46 ohm, Q 14. */
-    double zr = 46, zi = 46 * 14 * (f / f0 - f0 / f);
-    double nr = zr - 50, ni = zi, dr = zr + 50, di = zi;
-    double d = dr * dr + di * di;
-    double gr = (nr * dr + ni * di) / d, gi = (ni * dr - nr * di) / d;
+    double m11r, m11i, m21r, m21i;
+    reads(freq, &m11r, &m11i, &m21r, &m21i);
     memset(r, 0, sizeof *r);
     r->a2.re = 2.0e9;
     r->a2.im = 1.0e9;
     r->a3.re = 1.0e8;
     r->a3.im = -5.0e7;
     /* A1 = A3 + A2 x S11, so that (A1 - A3) / A2 = S11. */
-    r->a1.re = r->a3.re + r->a2.re * gr - r->a2.im * gi;
-    r->a1.im = r->a3.im + r->a2.re * gi + r->a2.im * gr;
+    r->a1.re = r->a3.re + r->a2.re * m11r - r->a2.im * m11i;
+    r->a1.im = r->a3.im + r->a2.re * m11i + r->a2.im * m11r;
     if (with_s21) {
-        r->a4.re = r->a2.re * 0.5;
-        r->a4.im = r->a2.im * 0.5;
+        r->a4.re = r->a2.re * m21r - r->a2.im * m21i;
+        r->a4.im = r->a2.re * m21i + r->a2.im * m21r;
     }
     r->gain_band = r->gain_used = 1;
     return 0;

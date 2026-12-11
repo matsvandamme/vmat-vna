@@ -18,6 +18,8 @@ final class FakeShell: Shell {
     var arrays: [String: [Complex]] = [:]
     var lastScan: [Complex] = []
     var slots: [Int: (taken: [String], sweep: (Int, Int, Int))] = [0: (["load", "open", "short"], (100_000_000, 200_000_000, 101))]
+    /// The open firmware's image 3: no storage, and a calibration it can't solve is refused.
+    var openFirmware = false
 
     /// What an uncorrected reading of g looks like.
     static func raw(_ g: Complex) -> Complex { Complex(0.05, 0.01) + Complex.polar(0.9, -0.4) * g / (Complex.one - Complex(0.1) * g) }
@@ -53,11 +55,16 @@ final class FakeShell: Shell {
                 // Nothing is measured: the last scan is copied.
                 arrays[words[1]] = lastScan
                 if !taken.contains(words[1]) { taken = (taken + [words[1]]).sorted() }
-            case "done": calStop = sweep.1; correction = true
+            case "done":
+                if openFirmware && Set(taken).isSuperset(of: ["open", "short", "load"]) == false {
+                    return ["cal done: needs open, short and load"]
+                }
+                calStop = sweep.1; correction = true
             default: return ["usage: cal [load|open|short|thru|done|reset|on|off]"]
             }
             return []
         case "save", "recall":
+            if openFirmware { return ["\(words[0]): this firmware keeps its calibration in RAM until power-off"] }
             // A word that isn't a number reads as 0, as on the real firmware.
             let slot = words.count > 1 ? (Int(words[1]) ?? 0) : -1
             guard (0...6).contains(slot) else { return ["usage: \(words[0]) {id}"] }
@@ -300,6 +307,28 @@ final class FakeShell: Shell {
         check(back.changed && back.range == range, "the simulated slot 2")
         equal(try sim.deviceCalibration(), ["load", "open", "short"])
         check(!(try sim.recall(slot: 5)).changed, "an empty simulated slot")
+
+        // The open firmware refuses what it can't do in a line that starts with the command: the
+        // app reports it instead of carrying on as if it had worked.
+        let openShell = FakeShell()
+        openShell.openFirmware = true
+        let open = try NanoVNAF2(shell: openShell)
+        for (what, attempt) in [("save", { try open.save(slot: 1) }), ("recall", { _ = try open.recall(slot: 1) })] as [(String, () throws -> Void)] {
+            do {
+                try attempt()
+                check(false, "\(what) should be refused")
+            } catch let VNAError.refused(why) {
+                check(why.hasPrefix(what + ":"), "the firmware's own words: \(why)")
+            }
+        }
+        try open.resetCalibration()
+        try open.takeStandard(.open)
+        do {
+            try open.finishCalibration(range)
+            check(false, "cal done without short and load should be refused")
+        } catch let VNAError.refused(why) {
+            check(why.hasPrefix("cal done:"), "cal done's own words: \(why)")
+        }
 
         // The screen: read by length, 800 × 480 pixels of 16 bits, unpacked to red, green, blue.
         let shot = try vna.screenshot()

@@ -1,0 +1,91 @@
+// VMAT VNA's own device code (Sources/Device.swift and Serial.swift, unchanged) against image 3's
+// shell on a pseudo-terminal (tests/host_shell.c, built with IMAGE=3): the calibration "in the
+// analyser" made step for step the way the app makes it (Model.measure, finishDeviceCalibration),
+// then corrected, raw and out-of-range sweeps the way the app asks for them.
+//
+//   swiftc ... firmware/tests/AppAgainstImage3.swift -o app_vs_image3 && app_vs_image3 path/to/host_shell_3
+
+import Foundation
+
+@main
+struct AppAgainstImage3 {
+    static func truth(_ f: Double) -> Complex {
+        let f0 = 868e6
+        let z = Complex(46, 46 * 14 * (f / f0 - f0 / f))
+        return (z - Complex(50)) / (z + Complex(50))
+    }
+
+    static func main() {
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: CommandLine.arguments[1])
+        let out = Pipe()
+        server.standardOutput = out
+        // The shell must never outlive the test (it would hold test.sh's output open): stopped
+        // before finish(), which exits, and on any error.
+        do {
+            try server.run()
+            try run(out)
+        } catch {
+            print("FAIL app_vs_image3: \(error)")
+            server.terminate()
+            exit(1)
+        }
+        server.terminate()
+        server.waitUntilExit()
+        finish("app_vs_image3")
+    }
+
+    static func run(_ out: Pipe) throws {
+        var first = Data()
+        while !first.contains(0x0A) { first.append(out.fileHandleForReading.availableData) }
+        let path = String(decoding: first.prefix { $0 != 0x0A }, as: UTF8.self)
+
+        let shell = try SerialShell(path: path)
+        let vna = try NanoVNAF2(shell: shell)
+        equal(vna.identity.firmware, "open-0.2.0-i3")
+        _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
+
+        // The app's steps: the first standard empties the old calibration, then each standard is
+        // scanned raw and taken.
+        let range = SweepPlan.Segment(start: 800_000_000, stop: 940_000_000, points: 141)
+        let steps: [(String, CalStandard)] = [("open", .open), ("short", .short), ("load", .load), ("thru", .through)]
+        for (n, (dut, standard)) in steps.enumerated() {
+            _ = try shell.command("dut \(dut)", timeout: 3)
+            if n == 0 { try vna.resetCalibration() }
+            _ = try vna.scan(range, raw: true)
+            try vna.takeStandard(standard)
+        }
+        try vna.finishCalibration(range)
+        equal(try vna.deviceCalibration().sorted(), ["load", "open", "short", "thru"])
+
+        // Corrected: the antenna's own S11, and half the signal through (less port 2's leak,
+        // which the app's steps don't take out: there is no isolation step in the stock set).
+        _ = try shell.command("dut antenna", timeout: 3)
+        let sweep = try vna.scan(range, raw: false)
+        equal(sweep.count, 141)
+        let worst11 = zip(sweep.freqs, sweep.s11).map { ($1 - truth($0)).magnitude }.max() ?? 1
+        let worst21 = sweep.s21.map { ($0 - Complex(0.5)).magnitude }.max() ?? 1
+        check(worst11 < 1e-4, "corrected S11 is the antenna's own: \(worst11)")
+        check(worst21 < 5e-3, "corrected S21 is the antenna's own, less the leak: \(worst21)")
+
+        // Raw, then corrected again: the app's own bookkeeping of `cal off` and `cal on`.
+        let raw = try vna.scan(range, raw: true)
+        check((raw.s11[68] - truth(raw.freqs[68])).magnitude > 0.1, "a raw scan carries the error terms")
+        let again = try vna.scan(range, raw: false)
+        check((again.s11[68] - truth(again.freqs[68])).magnitude < 1e-4, "corrected again after a raw scan")
+
+        // Outside the calibrated range: zeros, which the app reads as "outside".
+        let outside = try vna.scan(.init(start: 700_000_000, stop: 750_000_000, points: 11), raw: false)
+        check(outside.s11.allSatisfy { $0 == Complex(0) } && outside.s21.allSatisfy { $0 == Complex(0) }, "zeros outside")
+
+        // No storage in image 3: a slot is refused in the firmware's own words.
+        do {
+            try vna.save(slot: 1)
+            check(false, "save should be refused")
+        } catch let VNAError.refused(why) {
+            check(why.hasPrefix("save:"), why)
+        }
+        let recalled = try? vna.recall(slot: 1)
+        check(recalled == nil, "recall is refused too")
+    }
+}

@@ -767,19 +767,28 @@ final class VNAModel: ObservableObject {
         let range = SweepPlan.Segment(start: Int(run.start.rounded()), stop: Int(run.stop.rounded()), points: run.points)
         let epoch = deviceEpoch
         queue.async {
-            let result = Result { () throws -> [String] in
+            let result = Result { () throws -> ([String], String?) in
                 guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
                 try device.finishCalibration(range)
-                if let slot { try device.save(slot: slot) }
-                return try device.deviceCalibration()
+                // A firmware without storage (the open firmware's image 3) refuses the slot: the
+                // calibration is made and in use all the same.
+                var unsaved: String?
+                if let slot {
+                    do { try device.save(slot: slot) } catch let VNAError.refused(why) { unsaved = why }
+                }
+                return (try device.deviceCalibration(), unsaved)
             }
             DispatchQueue.main.async {
                 guard epoch == self.deviceEpoch else { return completion("The analyser was disconnected") }
                 switch result {
-                case let .success(list):
+                case let .success((list, unsaved)):
                     self.deviceCal = list
                     self.useDeviceRange(range)
-                    self.note("The analyser's own calibration is made" + (slot.map { " and kept in slot \($0)" } ?? "") + ". It is now in use.")
+                    if let unsaved {
+                        self.note("The analyser's own calibration is made and now in use, but not kept in slot \(slot ?? 0): \(unsaved)")
+                    } else {
+                        self.note("The analyser's own calibration is made" + (slot.map { " and kept in slot \($0)" } ?? "") + ". It is now in use.")
+                    }
                     completion(nil)
                 case let .failure(error):
                     completion(error.localizedDescription)

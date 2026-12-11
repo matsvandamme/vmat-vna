@@ -361,6 +361,18 @@ class NanoVNA:
             lines = lines[1:]
         return [line.rstrip() for line in lines if line.strip()]
 
+    def checked(self, cmd, timeout=None):
+        """A command the stock firmware answers with nothing. The open firmware answers one it
+        can't carry out with a line starting with the command and a colon (`save: ...`,
+        `cal done: ...`); that is raised as DeviceRefused."""
+        lines = self.command(cmd, timeout)
+        words = cmd.split()
+        heads = (words[0] + ":", " ".join(words[:2]) + ":")
+        for line in lines:
+            if line.startswith(heads):
+                raise DeviceRefused(line)
+        return lines
+
     def _identify(self):
         info = {}
         for line in self.command("info"):
@@ -460,7 +472,7 @@ class NanoVNA:
         if slot not in SLOTS:  # the firmware reads a word that isn't a number as slot 0
             raise ValueError("the device has slots 0 to 6")
         before = (self._range_now(), self.device_calibration(), self.command("data 2"))
-        self.command(f"recall {slot:d}")
+        self.checked(f"recall {slot:d}")
         after = (self._range_now(), self.device_calibration(), self.command("data 2"))
         self.home, self._moved = after[0], False  # the device keeps this range now
         return after[0], after != before
@@ -469,7 +481,7 @@ class NanoVNA:
         """Keep the device's own calibration and sweep in save slot 0-6, replacing what it held."""
         if slot not in SLOTS:
             raise ValueError("the device has slots 0 to 6")
-        self.command(f"save {slot:d}", timeout=10)
+        self.checked(f"save {slot:d}", timeout=10)
 
     def device_calibration_step(self, standard, start, stop, points, first=False):
         """Take one standard into the device's own calibration; returns the scan it copied.
@@ -486,7 +498,7 @@ class NanoVNA:
         self.command("cal reset" if first else "cal off")
         self._correction_off = not first
         freqs, s11, s21 = self.scan(int(start), int(stop), int(points))
-        self.command(f"cal {DEVICE_STEPS[standard]}")
+        self.checked(f"cal {DEVICE_STEPS[standard]}", timeout=10)
         # Between steps (and after them) the device stays on the calibration's range: closing
         # the port must not move it back.
         self.home = (int(start), int(stop), int(points))
@@ -502,7 +514,7 @@ class NanoVNA:
         # The device works the calibration out for its current sweep: make sure that is the one.
         self.home = (int(start), int(stop), int(points))
         self.command("sweep %d %d %d" % self.home)
-        self.command("cal done", timeout=10)
+        self.checked("cal done", timeout=10)
         self.command("cal on")
         self._correction_off = False
         self._moved = False
@@ -532,6 +544,10 @@ class NanoVNA:
         for (v,) in struct.iter_unpack("<H", pixels):  # RGB565, little-endian
             rgb += bytes(((v >> 11) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31))
         return png(width, height, bytes(rgb))
+
+
+class DeviceRefused(OSError):
+    """The analyser said it can't do what was asked (the open firmware's `save: ...` and the like)."""
 
 
 class AppError(OSError):

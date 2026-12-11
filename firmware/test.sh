@@ -5,6 +5,8 @@
 #   si5351          the Si5351 plans against an independent reference, decoded back to frequencies
 #   hann_vs_stock   the generated detector window against the stock firmware's table (skipped
 #                   when the SYSJOINT images aren't on this Mac)
+#   cal_vs_vnacal   the calibration maths against vnacal.py on random analysers and devices
+#   app_vs_image3   VMAT VNA's own device code makes and uses a calibration in image 3
 #   test_shell      the firmware's shell on a pseudo-terminal, and vna.py's driver against it
 #   images          the two images build, and pass the checks in tools/check_image.py
 #   test_check_image  those checks refuse images with flash keys, bad vectors, or too large
@@ -16,7 +18,7 @@ OUT=../build/firmware/host
 mkdir -p "$OUT"
 CC=${CC:-cc}
 CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -DIMAGE=2"
-COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c"
+COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c"
 status=0
 
 $CC $CFLAGS -o "$OUT/test_units" tests/test_units.c $COMMON tests/stub_engine.c -lm
@@ -25,27 +27,45 @@ $CC $CFLAGS -o "$OUT/test_units" tests/test_units.c $COMMON tests/stub_engine.c 
 $CC $CFLAGS -o "$OUT/si5351_dump" tests/si5351_dump.c src/common/si5351.c
 python3 tests/si5351_ref.py "$OUT/si5351_dump" || status=1
 
+$CC $CFLAGS -o "$OUT/cal_dump" tests/cal_dump.c src/common/calibration.c -lm
+python3 tests/cal_vs_vnacal.py "$OUT/cal_dump" || status=1
+
 $CC $CFLAGS -o "$OUT/hann_dump" tests/hann_dump.c src/common/detector.c -lm
 python3 tests/hann_vs_stock.py "$OUT/hann_dump" || status=1
 
 $CC $CFLAGS -o "$OUT/host_shell" tests/host_shell.c $COMMON tests/stub_engine.c -lm
 $CC $CFLAGS -UIMAGE -DIMAGE=1 -o "$OUT/host_shell_1" tests/host_shell.c $COMMON tests/stub_engine.c -lm
-python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" 2>/dev/null || status=1
+$CC $CFLAGS -UIMAGE -DIMAGE=3 -o "$OUT/host_shell_3" tests/host_shell.c $COMMON tests/stub_engine.c -lm
+python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" "$OUT/host_shell_3" 2>/dev/null || status=1
+
+# The app's own device code against image 3 (needs swiftc, as the app's tests do).
+if command -v swiftc >/dev/null; then
+    APP=../Sources
+    if swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" $APP/RFMath.swift $APP/Format.swift $APP/Analysis.swift \
+        $APP/Sweep.swift $APP/Calibration.swift $APP/CalibrationRun.swift $APP/Prefs.swift $APP/Simulator.swift $APP/Device.swift \
+        $APP/Serial.swift ../Tests/Support.swift tests/AppAgainstImage3.swift -o "$OUT/app_vs_image3" 2>"$OUT/app_vs_image3.log"; then
+        "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_3" || status=1
+    else
+        cat "$OUT/app_vs_image3.log"
+        echo "FAIL app_vs_image3: didn't compile"
+        status=1
+    fi
+fi
 
 TOOLCHAIN_BIN=$(ls -d "$HOME"/Applications/arm-gnu-toolchain/arm-gnu-toolchain-*/bin 2>/dev/null | head -1)
 NM=${TOOLCHAIN_BIN:+$TOOLCHAIN_BIN/}arm-none-eabi-nm
 if make -s all >"$OUT/make.log" 2>&1; then
     checked=0
-    for i in 1 2; do
+    for i in 1 2 3; do
         if python3 tools/check_image.py ../build/firmware/image$i/update.bin ../build/firmware/image$i/firmware.elf "$NM" >/dev/null; then
             checked=$((checked + 1))
         else
             status=1
         fi
     done
-    echo "$([ $checked = 2 ] && echo 'ok  ' || echo FAIL) images: $checked of 2 built and pass tools/check_image.py"
+    echo "$([ $checked = 3 ] && echo 'ok  ' || echo FAIL) images: $checked of 3 built and pass tools/check_image.py"
     python3 tests/test_check_image.py ../build/firmware/image1/update.bin ../build/firmware/image1/firmware.elf "$NM" || status=1
-    for i in 1 2; do tests/qemu_smoke.sh $i 2>/dev/null || status=1; done
+    for i in 1 2 3; do tests/qemu_smoke.sh $i 2>/dev/null || status=1; done
 else
     cat "$OUT/make.log"
     echo "FAIL images"

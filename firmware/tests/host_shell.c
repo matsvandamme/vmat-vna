@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -12,6 +13,7 @@
 #include "../src/common/detector.h"
 #include "../src/common/out.h"
 #include "../src/common/shell.h"
+#include "stub_engine.h"
 
 static int master;
 
@@ -25,8 +27,36 @@ static void to_pty(const char *s, size_t n)
     }
 }
 
+/* Host only: `dut antenna|open|short|load|thru` puts that on the simulated ports, `dut errors on|off`
+ * switches the simulated analyser's error terms. */
+static void cmd_dut(int argc, char **argv)
+{
+    static const char *const names[] = {"antenna", "open", "short", "load", "thru"};
+    if (argc == 2 && strcmp(argv[0], "errors") == 0) {
+        stub_errors = strcmp(argv[1], "on") == 0;
+        return;
+    }
+    for (int i = 0; argc == 1 && i < 5; i++) {
+        if (strcmp(argv[0], names[i]) == 0) {
+            stub_dut = (enum stub_dut)i;
+            return;
+        }
+    }
+    out_line("usage: dut antenna|open|short|load|thru | dut errors on|off");
+}
+
+static struct shell_cmd table[64];
+
 int main(void)
 {
+    /* The firmware's commands, and `dut`. */
+    int n = 0;
+    while (commands[n].name && n < 62) {
+        table[n] = commands[n];
+        n++;
+    }
+    table[n++] = (struct shell_cmd){"dut", "usage: dut (host tests only)", cmd_dut};
+    table[n] = (struct shell_cmd){0, 0, 0};
     master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0 || grantpt(master) || unlockpt(master)) return 1;
     /* Raw on our side too: what the shell sends must arrive byte for byte. */
@@ -39,7 +69,7 @@ int main(void)
     fflush(stdout);
     detector_init(1);
     out_set(to_pty);
-    shell_init(commands);
+    shell_init(table);
     char buf[256];
     for (;;) {
         ssize_t n = read(master, buf, sizeof buf);

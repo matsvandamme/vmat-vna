@@ -4,23 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "calibration.h"
 #include "detector.h"
 #include "engine.h"
 #include "out.h"
 #include "version.h"
-
-#define MIN_POINTS 11
-#define MAX_POINTS 301
-
-struct sweep_settings sweep_now = {50000, 900000000, 101};
-
-uint32_t sweep_frequency(uint32_t start, uint32_t stop, uint16_t points, uint16_t i)
-{
-    if (points < 2) return start;
-    if (stop < start) return start;
-    uint64_t span = (uint64_t)(stop - start);
-    return start + (uint32_t)((span * i + (points - 1) / 2) / (points - 1));
-}
 
 /* A whole number from the shell, in range; false if it isn't one. */
 static bool number(const char *s, uint32_t lo, uint32_t hi, uint32_t *v)
@@ -118,34 +106,6 @@ static void cmd_pwm(int argc, char **argv)
     engine_backlight(d);
 }
 
-#if IMAGE >= 2
-static struct cplx cdiv(struct cplx a, struct cplx b)
-{
-    double d = b.re * b.re + b.im * b.im;
-    struct cplx r = {0, 0};
-    if (d > 0) {
-        r.re = (a.re * b.re + a.im * b.im) / d;
-        r.im = (a.im * b.re - a.re * b.im) / d;
-    }
-    return r;
-}
-
-/* Raw S11 = (A1 - A3) / A2 and S21 = A4 / A2, the latter brought back to the gain the
- * reference was measured at when the gains are known. */
-static void raw_s(const struct reading *r, struct cplx *s11, struct cplx *s21)
-{
-    struct cplx d = {r->a1.re - r->a3.re, r->a1.im - r->a3.im};
-    *s11 = cdiv(d, r->a2);
-    *s21 = cdiv(r->a4, r->a2);
-    double g[4];
-    if (r->gain_used != r->gain_band && engine_gains(g, false) == 0 && g[r->gain_used] > 0) {
-        double k = g[r->gain_band] / g[r->gain_used];
-        s21->re *= k;
-        s21->im *= k;
-    }
-}
-
-#endif
 
 static void cmd_sweep(int argc, char **argv)
 {
@@ -164,13 +124,11 @@ static void cmd_sweep(int argc, char **argv)
         out_line("usage: sweep [start(Hz)] [stop(Hz)] [points]");
         return;
     }
-    if (n < MIN_POINTS || n > MAX_POINTS) {
+    if (n < SWEEP_MIN_POINTS || n > SWEEP_MAX_POINTS) {
         out_line("sweep points exceeds range 11 - 301");
         return;
     }
-    sweep_now.start = a;
-    sweep_now.stop = b;
-    sweep_now.points = (uint16_t)n;
+    sweep_set(a, b, (uint16_t)n);
 }
 
 #if IMAGE >= 2
@@ -184,6 +142,20 @@ static void cmd_frequencies(int argc, char **argv)
     }
 }
 
+/* `scan` output mask: the stock bits, and one more for raw readings whatever the calibration. */
+#define MASK_FREQ 1
+#define MASK_S11 2
+#define MASK_S21 4
+#define MASK_RAW 16
+
+static void print_pair(struct cplx v)
+{
+    out_fixed(v.re, 6);
+    out_char(' ');
+    out_fixed(v.im, 6);
+    out_char(' ');
+}
+
 static void cmd_scan(int argc, char **argv)
 {
     uint32_t a, b, n = sweep_now.points, mask = 0;
@@ -192,7 +164,7 @@ static void cmd_scan(int argc, char **argv)
         out_line("usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]");
         return;
     }
-    if (n < MIN_POINTS || n > MAX_POINTS) {
+    if (n < SWEEP_MIN_POINTS || n > SWEEP_MAX_POINTS) {
         out_line("sweep points exceeds range 11 - 301");
         return;
     }
@@ -201,38 +173,110 @@ static void cmd_scan(int argc, char **argv)
         a = b;
         b = t;
     }
-    sweep_now.start = a;
-    sweep_now.stop = b;
-    sweep_now.points = (uint16_t)n;
-    /* No data arrays in this image: each point is printed as it is measured. */
+    sweep_set(a, b, (uint16_t)n);
+    bool print = (mask & (MASK_FREQ | MASK_S11 | MASK_S21)) != 0;
+    /* S21 when it is printed, or when nothing is: then the result is read with `data`. */
+    bool with_s21 = (mask & MASK_S21) || !print;
+    bool raw = (mask & MASK_RAW) || !cal_is_on();
     for (uint16_t i = 0; i < n; i++) {
         uint32_t f = sweep_frequency(a, b, (uint16_t)n, i);
         struct reading r;
         struct cplx s11 = {0, 0}, s21 = {0, 0};
-        if (engine_measure(f, (mask & 4) != 0, &r) == 0) raw_s(&r, &s11, &s21);
-        if (!(mask & 7)) continue;
-        if (mask & 1) {
+        if (engine_measure(f, with_s21, &r) == 0) {
+            sweep_raw(&r, &s11, &s21);
+            if (!raw) cal_correct(f, s11, s21, &s11, &s21);  /* zeros outside the calibrated range */
+        }
+        sweep_store(i, (uint16_t)n, s11, s21);
+        if (!print) continue;
+        if (mask & MASK_FREQ) {
             out_u32(f);
             out_char(' ');
         }
-        if (mask & 2) {
-            out_fixed(s11.re, 6);
-            out_char(' ');
-            out_fixed(s11.im, 6);
-            out_char(' ');
-        }
-        if (mask & 4) {
-            out_fixed(s21.re, 6);
-            out_char(' ');
-            out_fixed(s21.im, 6);
-            out_char(' ');
-        }
+        if (mask & MASK_S11) print_pair(s11);
+        if (mask & MASK_S21) print_pair(s21);
+        out_crlf();
+    }
+}
+
+static void cmd_data(int argc, char **argv)
+{
+    uint32_t array = 0;
+    if (argc > 1 || (argc == 1 && !number(argv[0], 0, 6, &array))) {
+        out_line("usage: data [array]");
+        return;
+    }
+    struct cplx v;
+    uint16_t n = sweep_data((int)array, 0, &v);
+    for (uint16_t i = 0; i < n; i++) {
+        sweep_data((int)array, i, &v);
+        out_fixed(v.re, 6);
+        out_char(' ');
+        out_fixed(v.im, 6);
         out_crlf();
     }
 }
 
 #endif
 
+#if IMAGE >= 3
+/* `cal`: the stock words, but each step measures its standard over the current sweep (the stock
+ * firmware copies the last scan instead), and the result lives in RAM until power-off. */
+static void cmd_cal(int argc, char **argv)
+{
+    if (argc == 0) {
+        /* What has been taken, in the stock order, then "cal'ed" once it is worked out. */
+        static const enum cal_standard order[] = {CAL_LOAD, CAL_OPEN, CAL_SHORT, CAL_THRU, CAL_ISOLN};
+        bool any = false;
+        for (size_t i = 0; i < sizeof order / sizeof *order; i++) {
+            if (!(cal_taken() & (1u << order[i]))) continue;
+            if (any) out_char(' ');
+            out_str(cal_words[order[i]]);
+            any = true;
+        }
+        if (cal_is_done()) out_str(any ? " cal'ed" : "cal'ed");
+        if (any || cal_is_done()) out_crlf();
+        return;
+    }
+    if (argc == 1) {
+        for (int k = 0; k < CAL_STANDARDS; k++) {
+            if (strcmp(argv[0], cal_words[k]) == 0) {
+                if (cal_take((enum cal_standard)k) != 0) out_line("cal: the receiver failed");
+                return;
+            }
+        }
+        if (strcmp(argv[0], "done") == 0) {
+            const char *why = cal_done();
+            if (why) out_line(why);
+            return;
+        }
+        if (strcmp(argv[0], "reset") == 0) {
+            cal_reset();
+            return;
+        }
+        if (strcmp(argv[0], "on") == 0 || strcmp(argv[0], "off") == 0) {
+            cal_enable(argv[0][1] == 'n');
+            return;
+        }
+    }
+    out_line("usage: cal [load|open|short|thru|isoln|done|reset|on|off]");
+}
+
+/* No storage in this image: the calibration is kept until power-off. Both say so, in a line that
+ * starts with the command's name, which VMAT VNA and vna.py report as a refusal. */
+static void cmd_save(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    out_line("save: this firmware keeps its calibration in RAM until power-off; nothing was saved");
+}
+
+static void cmd_recall(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    out_line("recall: this firmware has no saved calibrations");
+}
+#else
 /* `cal`: this image has no calibration; it takes the words the stock firmware does and does
  * nothing with them, so software that switches the correction on and off keeps working. */
 static void cmd_cal(int argc, char **argv)
@@ -244,6 +288,7 @@ static void cmd_cal(int argc, char **argv)
     }
     out_line("usage: cal [load|open|short|thru|done|reset|on|off]");
 }
+#endif
 
 #if IMAGE >= 2
 static void cmd_vbat(int argc, char **argv)
@@ -277,11 +322,11 @@ static void cmd_ratios(int argc, char **argv)
         out_line("measurement failed");
         return;
     }
-    print_ratio("A1/A2 ", cdiv(r.a1, r.a2));
-    print_ratio("A3/A2 ", cdiv(r.a3, r.a2));
-    print_ratio("A4/A2 ", cdiv(r.a4, r.a2));
+    print_ratio("A1/A2 ", c_div(r.a1, r.a2));
+    print_ratio("A3/A2 ", c_div(r.a3, r.a2));
+    print_ratio("A4/A2 ", c_div(r.a4, r.a2));
     struct cplx s11, s21;
-    raw_s(&r, &s11, &s21);
+    sweep_raw(&r, &s11, &s21);
     print_ratio("S11   ", s11);
     print_ratio("S21   ", s21);
     out_str("|A2|   ");
@@ -307,8 +352,8 @@ static void cmd_gains(int argc, char **argv)
         out_str("gain ");
         out_u32((uint32_t)i);
         out_str(": |A2| ");
-        out_fixed(g[i], 0);
-        out_str("  ");
+        out_fixed(g[i] / 1e6, 3);  /* in millions: the number printer stops at 4e9 */
+        out_str(" M  ");
         out_fixed(g[1] > 0 ? 20 * log10(g[i] / g[1]) : 0, 2);
         out_line(" dB from step 1");
     }
@@ -337,7 +382,11 @@ const struct shell_cmd commands[] = {
     {"lcd", "usage: lcd regs|id|rd|reg|cmd|data|bcr|btr|bwtr|reset|init|fill|text|pix (display bring-up)", cmd_lcd},
     {"pwm", "usage: pwm {0.0-1.0}", cmd_pwm},
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},
+#if IMAGE >= 3
+    {"cal", "usage: cal [load|open|short|thru|isoln|done|reset|on|off] (kept in RAM)", cmd_cal},
+#else
     {"cal", "usage: cal [load|open|short|thru|done|reset|on|off] (no calibration in this image)", cmd_cal},
+#endif
 #if IMAGE >= 2
     {"frequencies", "usage: frequencies", cmd_frequencies},
     {"scan", "usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]", cmd_scan},
@@ -345,6 +394,11 @@ const struct shell_cmd commands[] = {
     {"ratios", "usage: ratios {frequency(Hz)}: the receiver states as ratios", cmd_ratios},
     {"gains", "usage: gains: measure the four gain steps at 2.6 GHz", cmd_gains},
     {"ifsign", "usage: ifsign [1|-1]: direction of the detector's rotation", cmd_ifsign},
+    {"data", "usage: data [array]", cmd_data},
+#endif
+#if IMAGE >= 3
+    {"save", "usage: save {id} (no storage in this image)", cmd_save},
+    {"recall", "usage: recall {id} (no storage in this image)", cmd_recall},
 #endif
     {NULL, NULL, NULL},
 };

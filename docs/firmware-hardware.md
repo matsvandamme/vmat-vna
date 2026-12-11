@@ -1,6 +1,6 @@
 # Hardware reference for a new firmware (F1b)
 
-2026-12-10. Second pass of static analysis, after [firmware-study.md](firmware-study.md). Nothing was flashed and nothing was sent to the device. Sources: SYSJOINT's 0.6.0 app image (the build on the unit), the bootloader inside the 0.2.0 full-flash image ("Bootloader V2.0"), the chips' public datasheets, and the open ancestors for names.
+2026-12-10. Second pass of static analysis, after [firmware-study.md](firmware-study.md). Nothing was flashed and nothing was sent to the device for it; the "Bench results" section was added on 2026-12-11, after the open firmware's first run on the unit. Sources: SYSJOINT's 0.6.0 app image (the build on the unit), the bootloader inside the 0.2.0 full-flash image ("Bootloader V2.0"), the chips' public datasheets, and the open ancestors for names.
 
 Status words: **Established** (read in the code, address given), **Inferred** (follows from the code or a datasheet but not traced end to end), **Not determined**. Addresses are in the 0.6.0 app unless they start with `0x0800`, which is the bootloader.
 

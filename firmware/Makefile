@@ -1,6 +1,6 @@
 # Builds the open firmware for the NanoVNA-F V2.
 #
-#   make            both images: build/firmware/image1/update.bin and image2/update.bin, checked
+#   make            the images: build/firmware/image1/update.bin, image2/ and image3/, checked
 #   make test       the host tests (firmware/test.sh)
 #   make clean
 #
@@ -36,16 +36,17 @@ LDFLAGS = $(ARCH) -nostartfiles --specs=nano.specs -Wl,--gc-sections -Tld/nanovn
 LIBS := -lopencm3_stm32f1 -lm
 
 COMMON := src/common/out.c src/common/shell.c src/common/commands.c src/common/font8x8.c src/common/detector.c \
-	src/common/adf4350.c src/common/si5351.c
+	src/common/adf4350.c src/common/si5351.c src/common/calibration.c src/common/sweep.c
 TARGET := src/target/board.c src/target/lcd.c src/target/usb_cdc.c src/target/engine_board.c src/target/main.c src/target/syscalls.c
 SOURCES_1 := $(COMMON) $(TARGET)
 SOURCES_2 := $(COMMON) $(TARGET) src/target/receiver.c
+SOURCES_3 := $(SOURCES_2)
 HEADERS := $(wildcard src/common/*.h src/target/*.h)
 
 .PHONY: all test clean
 # Keep the ELF files (with their symbols) next to the images.
 .SECONDARY:
-all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin
+all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin $(OUT)/image3/update.bin
 
 $(OPENCM3)/lib/libopencm3_stm32f1.a:
 	PREFIX=$(PREFIX) TOOLCHAIN_BIN=$(TOOLCHAIN_BIN) tools/fetch-libopencm3.sh

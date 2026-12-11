@@ -121,6 +121,25 @@ Only after B and C went well.
 4. Image 2 is already usable with VMAT VNA: open the app, make a **new** calibration in it (the old sets were made from the stock firmware's readings and don't fit), and measure with it. The app's "the analyser's own calibration" means nothing with image 2: there is none.
 5. Go back with step C when done, or leave image 2 on: the stock firmware can be put back at any time the same way.
 
+## Step E: image 3, sweeps and a calibration in RAM
+
+Built and tested on the Mac only. About 20 minutes, with the open, short, load and through cable at hand.
+
+1. Update with **image 3** (`build/firmware/image3/update.bin`). After the first start (which may keep the bootloader's screen, as in step B), switch off and on once more: the screen shows `Image: 3, sweeps and calibration (kept in RAM)` and a `Calibration: none` line.
+2. Over USB, without the app:
+
+   ```sh
+   python3 vna.py id                       # NanoVNA-F_V2 open-0.2.0-i3 <24 hex digits>
+   python3 vna.py sweep --start 800M --stop 940M --points 141 --raw -o ~/Desktop/image3-raw.s2p
+   ```
+
+3. In VMAT VNA: the Calibrate tool, **In the analyser**, 858 – 878 MHz, 101 points, with the through, **no slot**. Each step now measures for 1 to 3 seconds (the stock firmware's steps return at once). The analyser's screen shows `Calibration: open short load thru - on (RAM)` at the end.
+4. Check the calibration with the standards themselves: with the load on, SWR near 1.0 and return loss above 35 dB; with the open and the short, |S11| near 1 on opposite sides of the Smith chart; with the through, S21 near 0 dB and 0°.
+5. Then the antenna, against the same antenna measured with your stock-firmware calibration (redo "868MHz ISM" first, see the bench results): the two sweeps should agree within the noise.
+6. What image 3 doesn't do yet: it has no storage (a slot is refused, and the calibration is gone at power-off), and port 2 still overloads below about 20 MHz.
+
+Go back with step C when done.
+
 ## If something goes wrong
 
 - **The analyser shows only the bootloader's text.** Either the drive was left dirty, or the new image doesn't start. Hold the middle button and switch on: update mode starts whatever the image does. If the drive appears and macOS can read it, run First Aid on it in Disk Utility, then copy the stock `update.bin` onto it again.

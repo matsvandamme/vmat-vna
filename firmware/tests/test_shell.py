@@ -2,7 +2,7 @@
 pseudo-terminal (tests/host_shell.c): its framing is checked against what the stock firmware does
 (docs/device-protocol.md), and vna.py's driver is run against it.
 
-    python3 tests/test_shell.py path/to/host_shell path/to/host_shell_image1
+    python3 tests/test_shell.py path/to/host_shell path/to/host_shell_image1 path/to/host_shell_image3
 """
 import os
 import re
@@ -20,6 +20,7 @@ import vna  # noqa: E402
 
 SERVER = None
 SERVER_1 = None
+SERVER_3 = None
 PROMPT = b"ch> "
 
 
@@ -53,9 +54,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.1.1-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.2.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.1.1-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.2.0-i2\r\nch> ", "backspace")
 
     def test_info_keeps_the_stock_layout(self):
         lines = self.talk("info\r").decode().split("\r\n")
@@ -115,7 +116,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.1.1-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.2.0-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -146,7 +147,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.1.1-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.2.0-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -156,9 +157,145 @@ class Image1(unittest.TestCase):
             proc.stdout.close()
 
 
+class Image3(unittest.TestCase):
+    """Image 3: sweeps with data arrays and a calibration in RAM, driven the way vna.py and
+    VMAT VNA drive the stock firmware's own calibration (Device.swift, vna.py)."""
+
+    START, STOP, POINTS = 800_000_000, 940_000_000, 141
+
+    def setUp(self):
+        self.proc = subprocess.Popen([SERVER_3], stdout=subprocess.PIPE, text=True)
+        port = self.proc.stdout.readline().strip()
+        self.addCleanup(self.proc.stdout.close)
+        self.addCleanup(self.proc.wait)
+        self.addCleanup(self.proc.kill)
+        self.vna = vna.NanoVNA(port)
+        self.addCleanup(self.vna.close)
+        # The simulated analyser has known error terms: raw readings are not the device's own.
+        self.vna.command("dut errors on")
+
+    def calibrate(self, through=True, isolation=True, start=START, stop=STOP, points=POINTS):
+        steps = ["open", "short", "load"] + (["through"] if through else [])
+        for n, standard in enumerate(steps):
+            self.vna.command("dut " + ("thru" if standard == "through" else standard))
+            self.vna.device_calibration_step(standard, start, stop, points, first=n == 0)
+        if through and isolation:
+            # Not a step the stock firmware has (so not one the app sends): image 3 takes it.
+            self.vna.command("dut load")
+            self.vna.command("cal isoln")
+        self.vna.finish_device_calibration(start, stop, points)
+        self.vna.command("dut antenna")
+
+    @staticmethod
+    def truth(f):
+        f0 = 868e6
+        z = complex(46, 46 * 14 * (f / f0 - f0 / f))
+        return (z - 50) / (z + 50), 0.5
+
+    def assertNear(self, sweep, tolerance, what):
+        for f, s11, s21 in zip(sweep.freqs, sweep.s11, sweep.s21):
+            g, t = self.truth(f)
+            self.assertLess(abs(s11 - g), tolerance, f"{what}: S11 at {f}")
+            self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
+
+    def test_identity(self):
+        self.assertEqual(self.vna.identity["firmware"], "open-0.2.0-i3")
+        self.assertEqual(self.vna.device_calibration(), [])
+
+    def test_calibration_takes_out_the_error_terms(self):
+        raw = self.vna.sweep(self.START, self.STOP, self.POINTS, raw=True)
+        g, _ = self.truth(868e6)
+        i = raw.freqs.index(868_000_000)
+        self.assertGreater(abs(raw.s11[i] - g), 0.1, "raw readings carry the error terms")
+        self.calibrate()
+        self.assertEqual(sorted(self.vna.device_calibration()), ["isoln", "load", "open", "short", "thru"])
+        self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
+        # On the calibration's own points.
+        self.assertNear(self.vna.sweep(self.START, self.STOP, self.POINTS), 1e-4, "calibrated points")
+        # Between them: the error terms are interpolated.
+        self.assertNear(self.vna.sweep(self.START, self.STOP, 51), 2e-3, "interpolated points")
+        self.assertNear(self.vna.sweep(830e6, 900e6, 101), 2e-3, "a narrower range inside")
+
+    def test_the_apps_steps_without_isolation(self):
+        # Exactly what VMAT VNA and vna.py send: no isolation, so port 2's leak (0.002) stays in S21.
+        self.calibrate(isolation=False)
+        self.assertEqual(sorted(self.vna.device_calibration()), ["load", "open", "short", "thru"])
+        self.assertNear(self.vna.sweep(self.START, self.STOP, self.POINTS), 5e-3, "without isolation")
+
+    def test_raw_mask_and_correction_switching(self):
+        self.calibrate()
+        corrected = self.vna.command(f"scan 868000000 868000000 11 7")[0].split()
+        raw = self.vna.command(f"scan 868000000 868000000 11 23")[0].split()
+        g, _ = self.truth(868e6)
+        self.assertAlmostEqual(complex(float(corrected[1]), float(corrected[2])), g, places=3)
+        self.assertGreater(abs(complex(float(raw[1]), float(raw[2])) - g), 0.1, "mask bit 16: raw")
+        self.vna.command("cal off")
+        off = self.vna.command(f"scan 868000000 868000000 11 7")[0].split()
+        self.assertEqual(off, raw, "cal off: raw, the same scan stays raw")
+        # A change of range or points switches the correction back on, as in the stock firmware.
+        self.vna.command("sweep 850000000 890000000 41")
+        back = self.vna.command(f"scan 868000000 868000000 11 7")[0].split()
+        self.assertEqual(back, corrected)
+
+    def test_outside_the_calibration_is_zero(self):
+        self.calibrate(through=False)
+        sweep = self.vna.sweep(700e6, 750e6, 11)
+        self.assertTrue(all(v == 0 for v in sweep.s11 + sweep.s21), "zeros outside the calibrated range")
+        self.assertTrue(sweep.outside_device_cal, "vna.py reads that as outside the device's calibration")
+        # Without a through, S21 is the raw reading less nothing: not corrected.
+        inside = self.vna.sweep(self.START, self.STOP, self.POINTS)
+        self.assertNotAlmostEqual(abs(inside.s21[70]), 0.5, places=2)
+
+    def test_data_arrays(self):
+        self.calibrate()
+        self.vna.command("dut open")
+        self.vna.command("cal off")
+        lines = self.vna.command("scan 800000000 940000000 141 3")
+        open_raw = [complex(*map(float, l.split()[1:3])) for l in lines]
+        self.vna.command("cal on")
+        data2 = [complex(*map(float, l.split())) for l in self.vna.command("data 2")]
+        self.assertEqual(len(data2), 141)
+        self.assertLess(max(abs(a - b) for a, b in zip(open_raw, data2)), 1e-5, "data 2 holds the open's raw readings")
+        self.vna.command("sweep 800000000 940000000 51")
+        self.assertEqual(len(self.vna.command("data 4")), 51, "resampled to the current sweep")
+        self.vna.command("dut antenna")
+        self.vna.command("scan 800000000 940000000 51")
+        data0 = self.vna.command("data 0")
+        self.assertEqual(len(data0), 51, "a scan without output mask fills data 0")
+        self.assertIn("usage: data", " ".join(self.vna.command("data 7")))
+
+    def test_refusals(self):
+        # Three identical "standards" can't be solved: the stock firmware answered with zeros.
+        self.vna.command("dut open")
+        for n, standard in enumerate(["open", "short", "load"]):
+            self.vna.device_calibration_step(standard, self.START, self.STOP, 51, first=n == 0)
+        reply = " ".join(self.vna.command("cal done"))
+        self.assertIn("cal done: open, short and load read alike", reply)
+        self.assertNotIn("cal'ed", " ".join(self.vna.command("cal")))
+        self.assertIn("needs open, short and load", " ".join(self.vna.command("cal reset") + self.vna.command("cal done")))
+        self.assertTrue(" ".join(self.vna.command("save 1")).startswith("save: "))
+        self.assertTrue(" ".join(self.vna.command("recall 1")).startswith("recall: "))
+        # vna.py raises them, in the firmware's words.
+        with self.assertRaisesRegex(vna.DeviceRefused, "^save: "):
+            self.vna.save(1)
+        with self.assertRaisesRegex(vna.DeviceRefused, "^recall: "):
+            self.vna.recall(1)
+        with self.assertRaisesRegex(vna.DeviceRefused, "^cal done: "):
+            self.vna.finish_device_calibration(self.START, self.STOP, 51)
+        self.assertIn("usage: cal", " ".join(self.vna.command("cal bogus")))
+
+    def test_a_new_range_starts_a_new_set(self):
+        self.vna.command("dut open")
+        self.vna.device_calibration_step("open", self.START, self.STOP, 51, first=True)
+        self.vna.command("dut short")
+        self.vna.device_calibration_step("short", 100_000_000, 200_000_000, 51)
+        self.assertEqual(self.vna.device_calibration(), ["short"], "the open was over another range")
+
+
 if __name__ == "__main__":
     SERVER = sys.argv.pop(1)
     SERVER_1 = sys.argv.pop(1)
+    SERVER_3 = sys.argv.pop(1)
     result = unittest.main(exit=False, verbosity=0).result
     n = result.testsRun
     bad = len(result.failures) + len(result.errors)

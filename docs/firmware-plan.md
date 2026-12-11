@@ -1,24 +1,31 @@
 # The open firmware: the plan after images 1 and 2
 
-Images 1 and 2 are built and tested on the Mac but have not run on the analyser ([firmware-bench.md](firmware-bench.md) is the checklist). This is the order for what follows. Each image is a step that can be tried and taken back on its own, through the stock update drive, and each stays under 229 376 bytes so the stock settings and calibration slots survive a return to stock.
+Images 1 and 2 ran on the analyser on 2026-12-11 ([firmware-bench.md](firmware-bench.md), findings in [firmware-hardware.md](firmware-hardware.md), "Bench results"). This is the order for what follows. Each image is a step that can be tried and taken back on its own, through the stock update drive, and each stays under 229 376 bytes so the stock settings and calibration slots survive a return to stock.
 
-## Image 3: the sweep engine, compatible with the stock shell
+## Image 3: the sweep engine and a calibration in RAM (built, not yet on the analyser)
+
+Done, and tested on the Mac (firmware/README.md):
 
 - Data arrays for the sweep in RAM, so `data 0..6` and `scan` with output masks behave as the stock firmware's (docs/device-protocol.md), and the app and `vna.py` work unchanged.
-- **More than 301 points.** RAM allows about 2 000 points of S11 and S21 as complex floats (16 bytes each, 32 KB), and `scan` streams each point as it is measured, so a `scan` needs no array at all. The app's stitching becomes unnecessary.
-- **A raw mask bit** (for example 16) that prints uncorrected readings whatever the calibration state: the stock firmware has no way to do this.
-- **Faster points.** Image 2 should take about 7 ms a point for S11 and 10 ms with S21 (states of 1.5 ms each, 2 ms settling after a frequency change and before port 2, synthesizer programming): worked out, not measured. The stock firmware takes 15. Next: bit-banging the ADF4350s without the 1 µs waits, writing only R0 when the divider doesn't change, and an IF bandwidth setting (fewer blocks per state, for speed, or more, for less noise).
+- **A raw mask bit** (16) that prints uncorrected readings whatever the calibration state: the stock firmware has no way to do this.
+- **Calibration on the analyser, in RAM**: open, short, load, isolation and through, solved with the same three-term and enhanced-response maths as `vnacal.py` (checked against it). `cal` takes the stock firmware's words, so the app's device calibration keeps working; the steps measure the standard themselves instead of copying the last sweep, and `cal done` refuses a set it can't solve instead of answering zeros. The SPI2 companion chip is not used.
+- Nothing is stored: `save` and `recall` say so, and VMAT VNA and `vna.py` report it. The image check stays at "no flash keys at all".
+
+Left for later images, or for after the bench:
+
+- **More than 301 points.** RAM allows about 2 000 points of S11 and S21 as complex floats, and `scan` can stream each point as it is measured. The app caps the analyser's own sweep at 301, so this waits until the app asks for more.
+- **Faster points.** Bit-banging the ADF4350s without the 1 µs waits, writing only R0 when the divider doesn't change, and an IF bandwidth setting. Image 2 measured 13 ms a point with S21 over USB; the stock firmware takes about 15.
 - **Averaging** over repeated points, on the analyser.
-- The gain step correction of S21 and the stock firmware's fixed S21 scale, checked against image 2's measurements.
+- **Port 2 overload below about 20 MHz** (bench, 2026-12-11). The Si5351 already runs at its lowest drive (2 mA), as in the stock firmware, so the fix isn't a drive setting; it needs a look at what the stock firmware does there (its low-frequency factors) and a bench test.
+- The first start straight after an update keeps the bootloader's screen; a normal start doesn't. The bootloader's hand-over is the same jump either way (read in its code), so the cause is still open.
 
-## Image 4: calibration on the analyser, with the public maths
+## Image 4: storage
 
-- Open, short, load, isolation and through, solved with the same three-term and enhanced-response maths as `vnacal.py` (open-source, tested against the stock firmware's results). The SPI2 companion chip is not used at all.
-- `cal` takes the stock firmware's words, so the app's device calibration keeps working; the steps measure the standard themselves instead of copying the last sweep.
-- **Storage.** This is the first image that writes internal flash, and the rules for it are fixed before a line is written:
+- **Storage of the calibration**, the first image that writes internal flash. The rules for it are fixed before a line is written:
   - one function does all flash writes; it refuses any address below `0x08048000` and any range that isn't whole 2 KB pages inside `0x08048000`–`0x0807FFFF`; a host test proves the refusal, and the image check changes from "no flash keys at all" to "flash keys only in that function, which no other code calls";
   - option bytes are never touched: the option-byte keys stay refused by the image check;
   - it uses the stock calibration-slot area (`0x08048800`–`0x0807CFFF`) with its own format and a magic number. Going back to stock then means the stock firmware finds no valid slots and starts with defaults; that is said in the release notes. If the stock slots must survive, the 12 KB at `0x0807D000`–`0x0807FFFF` holds one set of 301 points instead.
+- `save` and `recall` then work as in the stock firmware, slots 0 to 6.
 - The SPI flash is still not written: a damaged filesystem stops the bootloader from starting any firmware.
 
 ## Image 5: the screen and touch
