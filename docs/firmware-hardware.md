@@ -396,7 +396,7 @@ Image 3 (`open-0.2.0-i3`) on the analyser, calibrated from VMAT VNA's Calibrate 
 | Why 301 points is slower in stock | Timing stock sweeps of 250 to 301 points; of no consequence for a new firmware |
 | Whether the sub-7.5 MHz factors are needed | Comparing calibrated results below 7.5 MHz with and without them on hardware |
 | Crystal or TCXO for the 24 MHz reference | The board marking, which needs the case open; frequency accuracy can be measured against a known source instead |
-| MCU make on this unit (STM32 or a compatible) | The MCU ID on the boot screen |
+| MCU make on this unit | **Settled 2026-12-11 by image 4's `info`:** IDCODE `0x70050344` and 1024 KB of flash, not an STM32F103xE (`0x...414`, 512 KB); the ID matches Artery's AT32F403A. The stock firmware drives its flash with ST's F1 routines at the same slot addresses |
 
 ## How this was done
 

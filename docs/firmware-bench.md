@@ -145,7 +145,7 @@ Go back with step C when done.
 Built and tested on the Mac only. Each stage must pass before the next; stop at the first that doesn't, and go back with step C. Saving into a slot replaces the stock calibration in that slot (the stock firmware then sees it as empty); slots not saved into keep theirs.
 
 1. Update with **image 4** (`build/firmware/image4/update.bin`), then switch off and on once more.
-2. **The chip:** `python3 -c "import vna; v=vna.NanoVNA(); print(v.command('info'))"`. The `MCU:` line must say `flash 512 KB`; note the IDCODE. With any other size the writer refuses everything, by design.
+2. **The chip:** `python3 -c "import vna; v=vna.NanoVNA(); print(v.command('info'))"`. The `MCU:` line must say `flash 512 KB`, or `flash 1024 KB` with `IDCODE 0x70050344` (this unit, found on 2026-12-11: a 1 MB chip whose ID matches Artery's AT32F403A). With anything else the writer refuses everything, by design: the first build of image 4 refused this unit's chip until it was added.
 3. **The flash itself, outside every slot:** `python3 -c "import vna; v=vna.NanoVNA(); print(v.command('flash test', timeout=10))"` must answer `flash test: ok, ...`. If it says "refused by the chip: write-protected", the chip protects that area: stop there (that is the design working, not a fault).
 4. **A save:** make a calibration in the app ("In the analyser", e.g. 858 – 878 MHz, 101 points), choosing **slot 2** (which held nothing on the stock firmware). It must report it kept in slot 2.
 5. **Across a power cycle:** switch off and on. Slot 0 is empty, so nothing is calibrated at start. In the app, recall slot 2: the calibration and its range come back; the through or a standard reads as it did.
