@@ -46,8 +46,12 @@ const char *flash_write_page(uint32_t addr, const uint8_t *data)
     }
     FLASH_SR = SR_PGERR | SR_WRPRTERR | SR_EOP;
 
-    FLASH_KEYR = 0x45670123u;
-    FLASH_KEYR = 0xCDEF89ABu;
+    /* The keys only when it is locked: written to an unlocked controller they count as a wrong
+     * sequence, which locks it until the next reset. */
+    if (FLASH_CR & CR_LOCK) {
+        FLASH_KEYR = 0x45670123u;
+        FLASH_KEYR = 0xCDEF89ABu;
+    }
     if (FLASH_CR & CR_LOCK) {
         why = "the flash didn't unlock";
         goto out;
