@@ -9,6 +9,7 @@
 #
 #   ./test.sh               run every test
 #   ./test.sh Calibration   run the tests with that in their name (case matters)
+#   ./test.sh firmware      the open firmware's host tests only (firmware/test.sh)
 set -e
 cd "$(dirname "$0")"
 mkdir -p build/tests
@@ -37,4 +38,13 @@ for t in Tests/test_*.py; do
         status=1
     fi
 done
+# The open firmware's host tests: run with no name given, or a name in "firmware".
+case firmware in *"$1"*)
+    if ls -d "$HOME"/Applications/arm-gnu-toolchain/arm-gnu-toolchain-*/bin >/dev/null 2>&1; then
+        firmware/test.sh || status=1
+    else
+        echo "skip firmware: the Arm toolchain isn't in ~/Applications/arm-gnu-toolchain (see firmware/README.md)"
+    fi
+    ;;
+esac
 exit $status
