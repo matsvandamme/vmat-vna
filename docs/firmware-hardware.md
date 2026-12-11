@@ -410,6 +410,10 @@ Image 4 0.4.0, the through connected, ten corrected sweeps of 858 – 878 MHz (1
 
 Without averaging the open firmware is a little quieter than stock. Phase noise falls about as 1/√n; magnitude less, and the worst points not at all: part of the magnitude variation is slow (between sweeps, seconds apart), which repeating a point within milliseconds can't remove; averaging whole sweeps (the app's own averaging) can. The through read +0.063 dB on average through a calibration made about 1.5 hours before: slow drift, probably temperature. Data in `firmware/bench/2026-12-11/image4-avg-through-10-sweeps-858-878.json`.
 
+### Stopping a scan, and slot 0 at power-on (0.4.1, 2026-12-12)
+
+Image 4 0.4.1 flashed through the update drive (checksum of the copy identical to the built file). At power-on it loaded slot 0 by itself, which now holds a copy of slot 2 (700 MHz – 1 GHz, open, short, load and through): the first start of image 4 that came up calibrated. Through VMAT VNA's API, at `avg 4`: a 1601-point sweep stopped 3 s in left the app free 95 ms later, and a 101-point sweep straight afterwards took 4.7 s, the same as with nothing before it. The analyser had stopped within a point; on 0.4.0 it would have finished the 201-point scan it was in, up to about 9 s at `avg 4`.
+
 ## Open questions and what would settle them
 
 | Question | What would settle it |
