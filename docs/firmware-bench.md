@@ -25,14 +25,16 @@ Each step needs you at the analyser: update mode only starts with the middle but
 3. Copy the file onto the drive **in Terminal** (`cp`, not a Finder drag: the Finder adds hidden files and may finish writing later than it shows):
 
    ```sh
-   ls /Volumes                     # find the analyser's drive; below it is called NANOVNA
-   cp <the update.bin> /Volumes/NANOVNA/update.bin
+   ls /Volumes                     # the analyser's drive: on this unit "NO NAME", 16.8 MB, FAT16
+   cp -X <the update.bin> "/Volumes/NO NAME/update.bin"
    ```
+
+   Keep the quotes (the name has a space). `-X` leaves out the macOS `._update.bin` side file.
 
 4. **Eject it properly** before touching the power switch, and wait for the command to finish:
 
    ```sh
-   diskutil eject /Volumes/NANOVNA
+   diskutil eject "/Volumes/NO NAME"
    ```
 
    A drive switched off while macOS is still writing is left "dirty". The bootloader then can't read it, and it starts **no** firmware at all, stopping at its boot text. That is recoverable (see "If something goes wrong"), but alarming.
