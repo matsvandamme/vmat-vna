@@ -43,8 +43,21 @@ struct AppAgainstImage3 {
 
         let shell = try SerialShell(path: path)
         let vna = try NanoVNAF2(shell: shell)
-        equal(vna.identity.firmware, "open-0.4.0-i\(image)")
+        equal(vna.identity.firmware, "open-0.4.1-i\(image)")
         _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
+
+        // Stopping a scan part-way, from another thread, the way the app's Stop does: the scan
+        // ends with VNAError.stopped within a few points, and the next one is whole.
+        check(vna.identity.kind.canStopScan, "0.4.1 stops a scan")
+        _ = try shell.command("dut slow 20000", timeout: 3)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { vna.stopScan() }
+        let began = Date()
+        var stopped = false
+        do { _ = try vna.scan(SweepPlan.Segment(start: 800_000_000, stop: 900_000_000, points: 301), raw: false) } catch VNAError.stopped { stopped = true }
+        check(stopped, "the scan was stopped")
+        check(Date().timeIntervalSince(began) < 1, "within a few points, not the six seconds it would take")
+        _ = try shell.command("dut slow 0", timeout: 3)
+        equal(try vna.scan(SweepPlan.Segment(start: 800_000_000, stop: 900_000_000, points: 11), raw: false).count, 11)
 
         // The app's steps: the first standard empties the old calibration, then each standard is
         // scanned raw and taken.

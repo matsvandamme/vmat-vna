@@ -10,6 +10,10 @@ extern int stub_measurements;
 extern enum stub_dut stub_dut;
 extern bool stub_errors;
 extern double stub_noise;
+/* Each point takes this long, in microseconds (to test stopping a scan part-way). */
+extern int stub_slow_us;
+/* Asked by engine_stop_requested; the host shell sets it. */
+extern bool (*stub_stop_hook)(void);
 
 /* The device's own S11 and S21 at f, whatever the error terms. */
 void stub_truth(double f, double *s11r, double *s11i, double *s21r, double *s21i);

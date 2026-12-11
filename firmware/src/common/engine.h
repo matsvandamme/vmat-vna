@@ -39,6 +39,9 @@ void engine_lcd_probe(int argc, char **argv);
 const uint8_t *engine_flash_map(uint32_t addr);
 const char *engine_flash_write_page(uint32_t addr, const uint8_t *data);
 uint32_t engine_flash_size_kb(void);
+/* True when the host has asked to stop the command running now: a Ctrl-C (0x03) is the next byte
+ * received. That byte is taken; anything else stays for the shell. */
+bool engine_stop_requested(void);
 /* Backlight duty 0..1. */
 void engine_backlight(double duty);
 double engine_backlight_duty(void);

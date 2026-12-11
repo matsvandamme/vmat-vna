@@ -13,6 +13,8 @@ enum VNAError: LocalizedError {
     case timeout(String)
     case wrongModel(String)
     case refused(String)
+    /// The command was stopped part-way, as asked.
+    case stopped
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +25,7 @@ enum VNAError: LocalizedError {
         case let .timeout(cmd): return "No reply to \(cmd)"
         case let .wrongModel(model): return "Not a NanoVNA-F V2 (it says \"\(model)\")"
         case let .refused(msg): return msg
+        case .stopped: return "Stopped"
         }
     }
 }
@@ -94,6 +97,13 @@ protocol Shell: AnyObject {
     func command(_ cmd: String, timeout: Double) throws -> [String]
     /// A command that answers with `count` bytes that aren't text (a screenshot's pixels).
     func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8]
+    /// Asks the command in progress to stop, from any thread: a Ctrl-C. Only the open firmware
+    /// listens for it during a scan; at the prompt it is ignored.
+    func interrupt()
+}
+
+extension Shell {
+    func interrupt() {}
 }
 
 final class SerialShell: Shell {
@@ -115,6 +125,8 @@ final class SerialShell: Shell {
         if lines.first?.trimmingCharacters(in: .whitespaces) == cmd { lines.removeFirst() }
         return lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
+
+    func interrupt() { try? port.write("\u{3}") }
 
     func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8] {
         try port.write(cmd + "\r")

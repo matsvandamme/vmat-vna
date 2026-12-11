@@ -255,9 +255,14 @@ private struct SweepToolbarButtons: View {
     @ObservedObject var m: VNAModel
 
     var body: some View {
-        Button { m.runSweep() } label: { Label("Sweep Once", systemImage: "play.fill") }
-            .disabled(!m.connected || m.sweeping)
-            .help("Run one sweep (⌘R)")
+        if m.sweeping, !m.continuous {
+            Button { m.stopSweeping() } label: { Label("Stop", systemImage: "stop.fill") }
+                .help("Stop this sweep (⌘.)")
+        } else {
+            Button { m.runSweep() } label: { Label("Sweep Once", systemImage: "play.fill") }
+                .disabled(!m.connected || m.sweeping)
+                .help("Run one sweep (⌘R)")
+        }
         Toggle(isOn: Binding(get: { m.continuous }, set: { m.setContinuous($0) })) {
             Label("Continuous", systemImage: "repeat")
         }

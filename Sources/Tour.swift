@@ -60,7 +60,7 @@ enum Tour {
                  tryIt: "Click one of the band buttons.",
                  done: { m, b in m.start != b.start || m.stop != b.stop }),
         TourStep(spots: [.sweepButton], title: "Sweeping",
-                 text: "One sweep with this button or ⌘R. To watch a change as you make it, sweep continuously with ⇧⌘R or the loop button in the toolbar; ⌘. stops.",
+                 text: "One sweep with this button or ⌘R. To watch a change as you make it, sweep continuously with ⇧⌘R or the loop button in the toolbar. While a sweep runs this button stops it, as ⌘. does.",
                  tryIt: "Click SWEEP.",
                  done: { m, b in m.sweep?.taken != b.sweepTaken }),
         TourStep(spots: [.charts], title: "Charts and markers",

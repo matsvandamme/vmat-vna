@@ -192,6 +192,11 @@ static void cmd_scan(int argc, char **argv)
     bool with_s21 = (mask & MASK_S21) || !print;
     bool raw = (mask & MASK_RAW) || !cal_is_on();
     for (uint16_t i = 0; i < n; i++) {
+        /* A Ctrl-C from the host stops it between points: the points so far, then this line. */
+        if (engine_stop_requested()) {
+            out_line("scan: stopped");
+            return;
+        }
         uint32_t f = sweep_frequency(a, b, (uint16_t)n, i);
         struct cplx s11 = {0, 0}, s21 = {0, 0};
         if (sweep_measure(f, with_s21, &s11, &s21) == 0 && !raw)

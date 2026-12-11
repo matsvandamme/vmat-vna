@@ -55,9 +55,29 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.4.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.4.1-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.4.0-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.4.1-i2\r\nch> ", "backspace")
+
+    def test_a_ctrl_c_stops_a_scan(self):
+        # Each point takes 20 ms: 301 points would take six seconds.
+        self.talk("dut slow 20000\r")
+        self.addCleanup(self.talk, "dut slow 0\r")
+        os.write(self.fd, b"scan 800000000 900000000 301 7\r")
+        time.sleep(0.3)
+        began = time.monotonic()
+        reply = self.talk("\x03", timeout=2)
+        self.assertLess(time.monotonic() - began, 0.5, "stopped within a few points")
+        lines = reply.decode().split("\r\n")
+        self.assertEqual(lines[-2:], ["scan: stopped", "ch> "])
+        points = [l for l in lines if len(l.split()) == 5 and not l.startswith("scan")]
+        self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
+        # A Ctrl-C at the prompt, or inside a line, changes nothing.
+        self.talk("dut slow 0\r")
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.4.1-i2\r\nch> "))
+        reply = self.talk("scan 800000000 900000000 11 7\r")
+        self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
+                         "the next scan is whole")
 
     def test_info_keeps_the_stock_layout(self):
         lines = self.talk("info\r").decode().split("\r\n")
@@ -117,7 +137,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.4.0-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.4.1-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -148,7 +168,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.4.0-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.4.1-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -204,7 +224,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.4.0-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.4.1-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):

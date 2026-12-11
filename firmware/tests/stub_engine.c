@@ -7,6 +7,7 @@
 
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../src/common/engine.h"
 #include "stub_engine.h"
@@ -15,6 +16,10 @@ int stub_measurements;
 enum stub_dut stub_dut = STUB_ANTENNA;
 bool stub_errors;
 double stub_noise;  /* standard deviation of the noise added to each raw reading, re and im */
+int stub_slow_us;
+bool (*stub_stop_hook)(void);
+
+bool engine_stop_requested(void) { return stub_stop_hook && stub_stop_hook(); }
 
 /* Gaussian noise from a fixed-seed generator, so a test run repeats exactly. */
 static double gauss(void)
@@ -91,6 +96,7 @@ static void reads(double f, double *m11r, double *m11i, double *m21r, double *m2
 int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
 {
     stub_measurements++;
+    if (stub_slow_us > 0) usleep((useconds_t)stub_slow_us);
     double m11r, m11i, m21r, m21i;
     reads(freq, &m11r, &m11i, &m21r, &m21i);
     if (stub_noise > 0) {

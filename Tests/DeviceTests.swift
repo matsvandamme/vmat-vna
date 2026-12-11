@@ -331,6 +331,31 @@ final class FakeShell: Shell {
         check(FirmwareKind(version: "open-0.2.0-i3").deviceCalibrationProblem(slot: 1) != nil, "image 3: no slots")
         check(FirmwareKind(version: "open-0.2.0-i3").deviceCalibrationProblem(slot: nil) == nil, "image 3: a calibration without a slot")
         check(stock.deviceCalibrationProblem(slot: 1) == nil, "stock: a slot")
+        // Stopping a scan part-way: the open firmware from 0.4.1 only.
+        check(!stock.canStopScan, "the stock firmware finishes every scan")
+        for (version, can) in [("open-0.4.0-i4", false), ("open-0.4.1-i4", true), ("open-0.4.1-i2", true), ("open-0.5.0-i3", true),
+                               ("open-0.10.0-i4", true), ("open-1.0-i5", true), ("open-0.3.9-i4", false)] {
+            check(FirmwareKind(version: version).canStopScan == can, "\(version) stops a scan: \(can)")
+        }
+        equal(FirmwareKind(version: "open-0.4.1-i4").openVersion, [0, 4, 1])
+
+        // The simulator plays the firmware it is told: as the open firmware 0.4.1 a stop asked for
+        // during a scan ends it, one asked for before it began doesn't.
+        setenv("VMATVNA_DEMO_FIRMWARE", "open-0.4.1-i4", 1)
+        let openSim = SimulatedVNA()
+        unsetenv("VMATVNA_DEMO_FIRMWARE")
+        openSim.pointTime = 0.002
+        openSim.stopScan()
+        equal(try openSim.scan(SweepPlan.Segment(start: 100_000_000, stop: 200_000_000, points: 21), raw: false).count, 21)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { openSim.stopScan() }
+        var stopped = false
+        let began = Date()
+        do { _ = try openSim.scan(SweepPlan.Segment(start: 100_000_000, stop: 200_000_000, points: 301), raw: false) } catch VNAError.stopped { stopped = true } catch {}
+        check(stopped && Date().timeIntervalSince(began) < 0.4, "the simulated open firmware stops a scan part-way")
+        let stockSim = SimulatedVNA()
+        stockSim.pointTime = 0.0005
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { stockSim.stopScan() }
+        equal(try stockSim.scan(SweepPlan.Segment(start: 100_000_000, stop: 200_000_000, points: 101), raw: false).count, 101)
 
         // Averaging on the analyser: refused on the stock firmware, sent on the open one.
         do {

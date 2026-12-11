@@ -38,7 +38,7 @@ enum Manual {
 
             **Points.** 51 to 1601. More points show narrower features and take longer: about 15 ms a point. The analyser takes at most 301 points at a time, so longer sweeps are stitched from several scans without a seam.
 
-            **Sweep once** with the Sweep button or ⌘R; **sweep continuously** with ⇧⌘R or the toolbar's loop button. ⌘. stops.
+            **Sweep once** with the Sweep button or ⌘R; **sweep continuously** with ⇧⌘R or the toolbar's loop button. While a sweep runs the Sweep button reads Stop; it, or ⌘., stops at once, and the charts keep the sweep before. (With the open firmware from 0.4.1 the analyser stops within a point; the stock firmware finishes the part it is measuring first, so the next sweep can take a moment to begin.)
 
             **Averaging** shows the mean of the last 2 to 16 sweeps: less noise, slower to follow a change. Any change of settings starts it over.
 

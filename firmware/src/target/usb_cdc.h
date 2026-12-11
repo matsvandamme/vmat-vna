@@ -22,6 +22,8 @@ void usb_cdc_init(void);
 bool usb_cdc_configured(void);
 /* A received byte, or -1 when there is none. */
 int usb_cdc_getc(void);
+/* Takes the next received byte if it is c: true when it was. */
+bool usb_cdc_take(char c);
 /* Queues bytes for the host. Waits while the queue is full; gives up on bytes the host hasn't
  * taken within 200 ms (nobody listening). */
 void usb_cdc_write(const char *s, size_t n);

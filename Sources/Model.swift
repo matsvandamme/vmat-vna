@@ -192,9 +192,11 @@ final class VNAModel: ObservableObject {
     /// Counts connections and demo switches, so a reply from the device before is dropped.
     private var deviceEpoch = 0
     private let cancelLock = NSLock()
-    private var cancelRequested = false
-    /// The range, points or calibration changed during a sweep: drop it and sweep again.
-    private var rerun = false
+    /// Counts sweeps started and dropped, under cancelLock: a sweep whose number isn't this one
+    /// any more was stopped or replaced, and what it measures is thrown away.
+    private var sweepGeneration = 0
+    /// The analyser the sweep is scanning on, under cancelLock, so a stop can reach it.
+    private var scanning: (any VNADevice)?
     /// Set to stop the measurement of a calibration standard part-way.
     private var calCancelled = false
     /// The calibration set in use and its error terms, loaded once per file.
@@ -339,7 +341,6 @@ final class VNAModel: ObservableObject {
 
     private func dropConnection(_ why: String) {
         deviceEpoch += 1
-        rerun = false
         identity = nil
         battery = nil
         sweeping = false
@@ -366,7 +367,7 @@ final class VNAModel: ObservableObject {
     /// Before the app quits: the analyser gets its own sweep range and correction back.
     func shutdown() {
         if logging { stopLogging() }
-        requestCancel(true)
+        dropSweep()
         queue.sync { try? self.device?.restore() }
     }
 
@@ -379,8 +380,7 @@ final class VNAModel: ObservableObject {
         if on, connected { message = "Demo mode is for when no analyser is connected"; return }
         if tuning { stopTuning() }
         if logging { stopLogging() }
-        rerun = false
-        requestCancel(true)
+        dropSweep()
         deviceEpoch += 1
         connecting = false
         identity = nil
@@ -480,12 +480,9 @@ final class VNAModel: ObservableObject {
         averageDepth = 0
         if batching { changedWhileBatching = true; return }
         guard connected, !calibrating else { return }
-        if sweeping {
-            rerun = true
-            requestCancel(true)
-        } else {
-            runSweep()
-        }
+        // The sweep in progress is for the old settings: drop it, and sweep again behind it.
+        if sweeping { dropSweep(answer: false) }
+        runSweep()
     }
 
     /// The ranges zoomed from, to go back to.
@@ -513,30 +510,47 @@ final class VNAModel: ObservableObject {
 
     // MARK: Sweeping
 
-    private func requestCancel(_ on: Bool) {
+    private func isCurrent(_ generation: Int) -> Bool {
         cancelLock.lock()
-        cancelRequested = on
+        defer { cancelLock.unlock() }
+        return generation == sweepGeneration
+    }
+
+    private func setScanning(_ device: (any VNADevice)?) {
+        cancelLock.lock()
+        scanning = device
         cancelLock.unlock()
     }
 
-    private var cancelled: Bool {
+    /// Drops the sweep in progress at once: the controls are free, and the charts keep what they
+    /// had. The analyser is asked to stop as well: the open firmware stops within a point, the
+    /// stock firmware finishes the scan it is on out of sight, and the next sweep waits for it.
+    /// `answer`: tell the API calls waiting for this sweep that it stopped; not when another
+    /// sweep follows at once and answers them.
+    private func dropSweep(answer: Bool = true) {
         cancelLock.lock()
-        defer { cancelLock.unlock() }
-        return cancelRequested
+        sweepGeneration += 1
+        let device = scanning
+        cancelLock.unlock()
+        device?.stopScan()
+        guard sweeping else { return }
+        sweeping = false
+        progress = 0
+        if answer { answerWaiters(.failure(VNAError.refused("The sweep was stopped"))) }
     }
 
     func setContinuous(_ on: Bool) {
         guard on != continuous else { return }
         if !on, tuning { return stopTuning() }
         continuous = on
-        if on { if connected, !sweeping { runSweep() } } else { requestCancel(true) }
+        if on { if connected, !sweeping { runSweep() } } else { dropSweep() }
     }
 
     /// Stops what is running: the sweep in progress, continuous sweeping, and tuning.
     func stopSweeping() {
         if tuning { return stopTuning() }
         continuous = false
-        if sweeping { requestCancel(true) }
+        dropSweep()
     }
 
     /// Runs one sweep with the current range, points and calibration.
@@ -564,30 +578,40 @@ final class VNAModel: ObservableObject {
         let epoch = deviceEpoch
         sweeping = true
         progress = 0
-        requestCancel(false)
+        cancelLock.lock()
+        sweepGeneration += 1
+        let generation = sweepGeneration
+        cancelLock.unlock()
         queue.async {
+            // Dropped while it waited for the sweep before it: nothing to do.
+            guard self.isCurrent(generation) else { return }
+            defer { self.setScanning(nil) }
             do {
                 guard let device = self.device else { throw VNAError.io("Not connected") }
+                self.setScanning(device)
                 var total = Sweep(freqs: [], s11: [], s21: [], raw: correction != nil)
                 for (k, segment) in plan.enumerated() {
-                    if self.cancelled { break }
-                    let part = try device.scan(segment, raw: correction != nil)
+                    guard self.isCurrent(generation) else { break }
+                    let part: Sweep
+                    do { part = try device.scan(segment, raw: correction != nil) } catch VNAError.stopped { break }
                     total.freqs += part.freqs
                     total.s11 += part.s11
                     total.s21 += part.s21
                     let done = Double(k + 1) / Double(plan.count)
-                    DispatchQueue.main.async { if epoch == self.deviceEpoch { self.progress = done } }
+                    DispatchQueue.main.async { if epoch == self.deviceEpoch, self.isCurrent(generation) { self.progress = done } }
                 }
                 let complete = total.count == plan.reduce(0) { $0 + $1.points }
-                let result = try correction.map { try $0.set.apply(total, terms: $0.terms) } ?? total
+                var result: Sweep?
+                if complete { result = try correction.map { try $0.set.apply(total, terms: $0.terms) } ?? total }
                 let interpolated = correction?.set.interpolates(total.freqs) ?? false
                 DispatchQueue.main.async {
-                    guard epoch == self.deviceEpoch else { return }
-                    self.finish(complete ? result : nil, interpolated: interpolated)
+                    // A dropped sweep's readings, or the last of a link that has gone: not shown.
+                    guard epoch == self.deviceEpoch, self.isCurrent(generation) else { return }
+                    self.finish(result, interpolated: interpolated)
                 }
             } catch {
                 DispatchQueue.main.async {
-                    guard epoch == self.deviceEpoch else { return }
+                    guard epoch == self.deviceEpoch, self.isCurrent(generation) else { return }
                     self.fail(error)
                 }
             }
@@ -637,11 +661,6 @@ final class VNAModel: ObservableObject {
 
     private func finish(_ measured: Sweep?, interpolated: Bool) {
         sweeping = false
-        if rerun {
-            rerun = false
-            runSweep()
-            return
-        }
         // nil: stopped part-way. What was on the charts stays.
         guard let measured else { return answerWaiters(.failure(VNAError.refused("The sweep was stopped"))) }
         let result = averager.add(portExtension.apply(measured))
@@ -665,7 +684,6 @@ final class VNAModel: ObservableObject {
     private func fail(_ error: Error) {
         sweeping = false
         continuous = false
-        rerun = false
         // A calibration that doesn't fit is a refusal; anything else means the link is gone.
         if error is CalError {
             refuse(error.localizedDescription)
@@ -679,7 +697,6 @@ final class VNAModel: ObservableObject {
     /// From here until endCalibration the analyser measures standards, not sweeps.
     func beginCalibration() {
         stopSweeping()
-        rerun = false
         answerWaiters(.failure(VNAError.refused("A calibration was started in the app")))
         calibrating = true
         calProgress = 0
@@ -1091,7 +1108,7 @@ final class VNAModel: ObservableObject {
         if logStartedContinuous {
             logStartedContinuous = false
             continuous = false
-            if sweeping { requestCancel(true) }
+            if sweeping { dropSweep() }
         }
         if let before = beforeLogging {
             beforeLogging = nil
@@ -1207,7 +1224,7 @@ final class VNAModel: ObservableObject {
         guard tuning else { return }
         tuning = false
         continuous = false
-        if sweeping { requestCancel(true) }
+        if sweeping { dropSweep() }
         if let before = beforeTuning {
             beforeTuning = nil
             together {

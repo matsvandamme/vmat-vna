@@ -5,6 +5,7 @@
 #include "../common/engine.h"
 #include "../common/out.h"
 #include "lcd.h"
+#include "usb_cdc.h"
 #if IMAGE >= 4
 #include "../common/flash_window.h"
 #include "flash.h"
@@ -25,6 +26,8 @@ uint32_t engine_mcu_idcode(void) { return DBGMCU_IDCODE; }
 uint32_t engine_lcd_id(void) { return lcd_id(); }
 
 void engine_lcd_probe(int argc, char **argv) { lcd_probe(argc, argv); }
+
+bool engine_stop_requested(void) { return usb_cdc_take(0x03); }
 
 void engine_backlight(double duty) { backlight_set(duty); }
 

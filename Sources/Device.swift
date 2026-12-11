@@ -19,13 +19,17 @@ struct DeviceIdentity: Equatable {
 struct FirmwareKind: Equatable {
     /// The open firmware's image number, or nil for the stock firmware.
     let openImage: Int?
+    /// The open firmware's version numbers, e.g. [0, 4, 1]; empty for the stock firmware.
+    let openVersion: [Int]
 
     init(version: String) {
         if version.hasPrefix("open-"), let i = version.range(of: "-i", options: .backwards),
            let n = Int(version[i.upperBound...]) {
             openImage = n
+            openVersion = version[version.index(version.startIndex, offsetBy: 5)..<i.lowerBound].split(separator: ".").compactMap { Int($0) }
         } else {
             openImage = nil
+            openVersion = []
         }
     }
 
@@ -38,6 +42,9 @@ struct FirmwareKind: Equatable {
     /// from image 3.
     var hasPointAveraging: Bool { (openImage ?? 0) >= 3 }
     static let pointAveragingChoices = [1, 2, 4, 8, 16]
+    /// A scan stops part-way on a Ctrl-C: the open firmware from 0.4.1. The stock firmware
+    /// finishes every scan it starts.
+    var canStopScan: Bool { isOpen && !openVersion.lexicographicallyPrecedes([0, 4, 1]) }
 
     /// Why this firmware can't make the analyser's own calibration, or keep it in a slot; nil
     /// when it can. The open firmware's image 2 has no calibration, image 3 no slots.
@@ -99,8 +106,12 @@ protocol VNADevice: AnyObject {
     func batteryVolts() throws -> Double
     /// What the analyser has measured for its own calibration, e.g. ["load", "open", "short"].
     func deviceCalibration() throws -> [String]
-    /// One scan of 11 to 301 points. raw: without the analyser's own correction.
+    /// One scan of 11 to 301 points. raw: without the analyser's own correction. Throws
+    /// VNAError.stopped when `stopScan` stopped it.
     func scan(_ segment: SweepPlan.Segment, raw: Bool) throws -> Sweep
+    /// Asks the scan in progress to stop, from any thread. Where the firmware can't, the scan
+    /// runs to its end.
+    func stopScan()
     /// Leaves the analyser as it was found: its own sweep range, its correction on.
     func restore() throws
     /// What the analyser's screen shows.
@@ -181,6 +192,7 @@ final class NanoVNAF2: VNADevice {
         // The stock firmware takes about 25 ms a point at most; the open firmware with `avg 16`
         // about 140 ms. A slow answer is waited for; only a dead one runs into this.
         let lines = try shell.command("scan \(s.start) \(s.stop) \(s.points) 7", timeout: 3 + Double(s.points) * 0.25)
+        if lines.last == "scan: stopped" { throw VNAError.stopped }
         var sweep = Sweep(freqs: [], s11: [], s21: [], raw: raw)
         for line in lines {
             let n = line.split(separator: " ").compactMap { Double($0) }
@@ -191,6 +203,10 @@ final class NanoVNAF2: VNADevice {
         }
         guard sweep.count == s.points else { throw VNAError.io("The scan returned \(sweep.count) of \(s.points) points") }
         return sweep
+    }
+
+    func stopScan() {
+        if identity.kind.canStopScan { shell.interrupt() }
     }
 
     func screenshot() throws -> Screenshot {

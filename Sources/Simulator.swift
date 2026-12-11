@@ -88,6 +88,8 @@ final class SimulatedVNA: VNADevice {
     var standard: CalStandard?
 
     private var random = SystemRandomNumberGenerator()
+    private let stopLock = NSLock()
+    private var stopAsked = false
 
     /// The analyser's own errors, smooth in frequency: what a raw reading has in it and a
     /// calibration takes out. (The same shapes as the stand-in the Python tests use.)
@@ -146,7 +148,22 @@ final class SimulatedVNA: VNADevice {
         pointAveraging = n
     }
 
+    /// As the firmware it plays: the open firmware from 0.4.1 stops within a point.
+    func stopScan() {
+        guard identity.kind.canStopScan else { return }
+        stopLock.lock()
+        stopAsked = true
+        stopLock.unlock()
+    }
+
+    private func takeStop() -> Bool {
+        stopLock.lock()
+        defer { stopAsked = false; stopLock.unlock() }
+        return stopAsked
+    }
+
     func scan(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
+        _ = takeStop()  // one asked for before this scan began is for the one before
         var sweep = Sweep(freqs: [], s11: [], s21: [], raw: raw)
         for f in SweepPlan.frequencies(start: Double(s.start), stop: Double(s.stop), points: s.points) {
             var r = truth(Double(f))
@@ -160,7 +177,10 @@ final class SimulatedVNA: VNADevice {
             sweep.s11.append(r.s11 + jitter())
             sweep.s21.append(r.s21 + jitter() * 0.05)
         }
-        if pointTime > 0 { usleep(UInt32(pointTime * Double(s.points) * 1_000_000)) }
+        for _ in 0..<s.points where pointTime > 0 {
+            usleep(UInt32(pointTime * 1_000_000))
+            if takeStop() { throw VNAError.stopped }
+        }
         return sweep
     }
 

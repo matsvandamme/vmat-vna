@@ -357,14 +357,14 @@ struct CalibrationPicker: View {
     }
 }
 
-/// The one main action: a sweep. While sweeping continuously it stops that.
+/// The one main action: a sweep. While one runs, or sweeping is continuous, it stops.
 struct SweepButton: View {
     @ObservedObject var m: VNAModel
     @ObservedObject private var look = Look.shared
 
     var body: some View {
-        let running = m.continuous
-        let title = running ? "STOP" : (m.sweeping ? "SWEEPING…" : "SWEEP")
+        let running = m.continuous || m.sweeping
+        let title = running ? "STOP" : "SWEEP"
         VStack(spacing: 6) {
             if look.glass {
                 Button(action: act) {
@@ -388,11 +388,11 @@ struct SweepButton: View {
                 .opacity(m.sweeping ? 1 : 0)
                 .accessibilityHidden(!m.sweeping)
         }
-        .disabled(!m.connected || (m.sweeping && !running))
-        .help(running ? "Stop sweeping" : "Run one sweep (⌘R). Continuous sweeping is in the toolbar.")
+        .disabled(!m.connected)
+        .help(running ? "Stop sweeping (⌘.)" : "Run one sweep (⌘R). Continuous sweeping is in the toolbar.")
     }
 
     private func act() {
-        if m.continuous { m.stopSweeping() } else { m.runSweep() }
+        if m.continuous || m.sweeping { m.stopSweeping() } else { m.runSweep() }
     }
 }

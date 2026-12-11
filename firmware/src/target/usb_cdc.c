@@ -246,6 +246,13 @@ int usb_cdc_getc(void)
     return c;
 }
 
+bool usb_cdc_take(char c)
+{
+    if (rx_head == rx_tail || rx[rx_tail] != (uint8_t)c) return false;
+    rx_tail = (uint16_t)((rx_tail + 1) % sizeof rx);
+    return true;
+}
+
 void usb_cdc_write(const char *s, size_t n)
 {
     uint32_t waited_from = millis();

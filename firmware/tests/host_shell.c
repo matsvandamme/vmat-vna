@@ -3,6 +3,7 @@
  * terminal's path on stdout, then serves until killed. */
 
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,27 @@
 #include "stub_engine.h"
 
 static int master;
+/* Received and not yet given to the shell. */
+static char pending[4096];
+static size_t head, tail;
+
+static void receive(int timeout_ms)
+{
+    if (head == tail) head = tail = 0;
+    struct pollfd p = {master, POLLIN, 0};
+    if (tail == sizeof pending || poll(&p, 1, timeout_ms) <= 0) return;
+    ssize_t n = read(master, pending + tail, sizeof pending - tail);
+    if (n > 0) tail += (size_t)n;
+}
+
+/* engine_stop_requested, as on the analyser: the next byte, taken if it is a Ctrl-C. */
+static bool stop_requested(void)
+{
+    if (head == tail) receive(0);
+    if (head == tail || pending[head] != 0x03) return false;
+    head++;
+    return true;
+}
 
 static void to_pty(const char *s, size_t n)
 {
@@ -29,7 +51,8 @@ static void to_pty(const char *s, size_t n)
 
 /* Host only: `dut antenna|open|short|load|thru` puts that on the simulated ports, `dut errors on|off`
  * switches the simulated analyser's error terms, `dut noise {sd}` adds noise to every raw reading,
- * and `dut count` prints how many points the receiver has measured. */
+ * `dut slow {us}` makes each point take that long, and `dut count` prints how many points the
+ * receiver has measured. */
 static void cmd_dut(int argc, char **argv)
 {
     static const char *const names[] = {"antenna", "open", "short", "load", "thru"};
@@ -39,6 +62,10 @@ static void cmd_dut(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[0], "noise") == 0) {
         stub_noise = atof(argv[1]);
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "slow") == 0) {
+        stub_slow_us = atoi(argv[1]);
         return;
     }
     if (argc == 1 && strcmp(argv[0], "count") == 0) {
@@ -52,7 +79,7 @@ static void cmd_dut(int argc, char **argv)
             return;
         }
     }
-    out_line("usage: dut antenna|open|short|load|thru | dut errors on|off | dut noise {sd} | dut count");
+    out_line("usage: dut antenna|open|short|load|thru | dut errors on|off | dut noise {sd} | dut slow {us} | dut count");
 }
 
 static struct shell_cmd table[64];
@@ -80,13 +107,13 @@ int main(void)
     detector_init(1);
     out_set(to_pty);
     shell_init(table);
-    char buf[256];
+    stub_stop_hook = stop_requested;
     for (;;) {
-        ssize_t n = read(master, buf, sizeof buf);
-        if (n < 0) {
+        receive(-1);
+        if (head == tail) {
             usleep(10000);  /* nobody has the other end open yet */
             continue;
         }
-        for (ssize_t i = 0; i < n; i++) shell_input(buf[i]);
+        while (head < tail) shell_input(pending[head++]);
     }
 }
