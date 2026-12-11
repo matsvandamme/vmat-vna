@@ -142,6 +142,8 @@ Go back with step C when done.
 
 ## Step F: image 4, saved slots (the first image that writes internal flash)
 
+**Done 2026-12-11 evening:** every stage passed (the chip check after the writer was taught this unit's 1 MB chip); results in firmware-hardware.md, "Image 4, the same evening". The analyser is back on stock 0.6.0.
+
 Built and tested on the Mac only. Each stage must pass before the next; stop at the first that doesn't, and go back with step C. Saving into a slot replaces the stock calibration in that slot (the stock firmware then sees it as empty); slots not saved into keep theirs.
 
 1. Update with **image 4** (`build/firmware/image4/update.bin`), then switch off and on once more.

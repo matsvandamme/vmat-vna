@@ -1,6 +1,6 @@
 # Open firmware for the NanoVNA-F V2
 
-A new firmware for SYSJOINT's NanoVNA-F V2, written from the documented hardware facts in [docs/firmware-study.md](../docs/firmware-study.md) and [docs/firmware-hardware.md](../docs/firmware-hardware.md). No SYSJOINT code is in it. Images 1 and 2 ran on the analyser on 2026-12-11 ([docs/firmware-bench.md](../docs/firmware-bench.md) is the checklist, with what was found; the measurements are in `bench/`); image 3 ran on it the same afternoon; image 4 has been built and tested on the Mac only. [docs/firmware-plan.md](../docs/firmware-plan.md) is the plan.
+A new firmware for SYSJOINT's NanoVNA-F V2, written from the documented hardware facts in [docs/firmware-study.md](../docs/firmware-study.md) and [docs/firmware-hardware.md](../docs/firmware-hardware.md). No SYSJOINT code is in it. Images 1 and 2 ran on the analyser on 2026-12-11 ([docs/firmware-bench.md](../docs/firmware-bench.md) is the checklist, with what was found; the measurements are in `bench/`); images 3 and 4 ran on it the same afternoon and evening. [docs/firmware-plan.md](../docs/firmware-plan.md) is the plan.
 
 It is installed the way SYSJOINT's updates are: copied as `update.bin` onto the drive the analyser shows in update mode. Its bootloader (Bootloader V2.0) stays as it is and is never written, so the stock firmware can always be put back the same way.
 

@@ -387,6 +387,16 @@ Image 3 (`open-0.2.0-i3`) on the analyser, calibrated from VMAT VNA's Calibrate 
 - **The load and the short read wrong after the through** had been on and off: the load 0.73 at −125° raw (0.033 when the calibration was taken), the short first 0.74 at +97° (0.88 before), then the same as an open. In between, the bare port and the through read exactly as before, so the receiver and port 1 were fine; it fits the standards losing contact (worse with each fitting). Back on stock, raw over 10 MHz – 3 GHz against the morning's readings: the short and the open read as in the morning (median difference 0.0055 for the open, a steady 1 – 1.5° offset between the two firmwares for the short), but **the load read like an open on stock too**, twice in a row (1.01 at 101 MHz, 0.78 at 870 MHz, against 0.014 and 0.033 in the morning), and then **correctly again** once it had been refitted (0.0338 at 871 MHz, 0.0141 at 101 MHz; 34 dB return loss through the stock firmware's own calibration). So it is the load's contact, intermittent, on either firmware, not image 3; the short's bad readings on image 3 were the same kind of fault. Worth checking the load reads 50 Ω before each calibration; the "868MHz ISM" set's poor load reading in the morning (0.126) was probably the same thing.
 - The stock firmware itself has a jumpy point at 81 MHz (13° between two sweeps), and below 10 MHz it applies its own factors, so it differs from the open firmware there.
 
+### Image 4, the same evening
+
+Image 4 (`open-0.3.0-i4`), step F of the bench checklist:
+
+- **The chip:** `info` showed IDCODE `0x70050344` and 1024 KB of flash: not the STM32F103xE the board was designed for (the ID matches Artery's AT32F403A). The first build's writer refused it, as designed (`flash test: refused: the chip doesn't report 512 KB`); the stock firmware drives this chip's flash with ST's F1 routines at the same slot addresses, so the writer now accepts exactly this chip as well.
+- **`flash test`** on the last page (`0x0807F800`): erased, written, read back and erased again, 0.06 s. The writer's first run on hardware.
+- **A calibration saved in slot 2** (700 MHz – 1 GHz, 101 points, open, short, load, through) in 0.11 s; after a power cycle `recall 2` brought it back with its range, the stored standards identical digit for digit. An empty slot and a stock slot changed nothing.
+- **Back on stock:** the stock slots 0, 1 and 6 load as before; slot 2 is empty to it. This time the stock firmware started without a calibration loaded (earlier the same day it started with slot 1); the settings page it reloads its slot from is outside image 4's window and was not written. Not settled why.
+- **Port 1 changed during the day:** the owner fitted new SMA connectors. A short reads about 12° further round at 871 MHz than before (40 ps, or about 1 nH), the same for two shorts and on both firmwares, and the bare port's phase moves with frequency (−2° at 900 MHz, −37° at 3 GHz). Calibrations made before the change (stock slots 0, 1 and 6) no longer fit the port.
+
 ## Open questions and what would settle them
 
 | Question | What would settle it |

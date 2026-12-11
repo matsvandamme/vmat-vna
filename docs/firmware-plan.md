@@ -19,7 +19,7 @@ Left for later images, or for after the bench:
 - **Port 2 overload below about 20 MHz** (bench, 2026-12-11). The Si5351 already runs at its lowest drive (2 mA), as in the stock firmware, so the fix isn't a drive setting; it needs a look at what the stock firmware does there (its low-frequency factors) and a bench test.
 - The first start straight after an update keeps the bootloader's screen; a normal start doesn't. The bootloader's hand-over is the same jump either way (read in its code), so the cause is still open.
 
-## Image 4: storage (built, not yet on the analyser)
+## Image 4: storage (ran on the analyser on 2026-12-11)
 
 Built and tested on the Mac (firmware/README.md), with the slots in the stock slot area as the owner chose on 2026-12-11. What was planned, and how it came out:
 
