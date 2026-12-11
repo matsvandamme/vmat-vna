@@ -4,7 +4,7 @@ For the first time the open firmware goes on the analyser. It follows the projec
 
 Each step needs you at the analyser: update mode only starts with the middle button held while switching on. Take about 30 minutes for steps A to C, and as long again for D.
 
-**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results"; then C put stock 0.6.0 back. Later the same day E ran (image 3) and C again: the calibration worked; the load and short then read wrong, and back on stock the load still did: the load had failed, not the firmware (firmware-hardware.md, "Image 3, the same afternoon"). The analyser is on stock 0.6.0.
+**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results"; then C put stock 0.6.0 back. Later the same day E ran (image 3) and C again: the calibration worked; the load and short then read wrong, and back on stock the load did the same until it was refitted: the load's contact is intermittent, not the firmware (firmware-hardware.md, "Image 3, the same afternoon"). The analyser is on stock 0.6.0.
 
 ## Before you start
 
@@ -123,7 +123,7 @@ Only after B and C went well.
 
 ## Step E: image 3, sweeps and a calibration in RAM
 
-First run 2026-12-11 (results in firmware-hardware.md). When repeating it: with a working load (the one used on 2026-12-11 failed that afternoon), and after the through, check the load and the short still read as during the calibration (raw `vna.py sweep --raw`). About 20 minutes, with the open, short, load and through cable at hand.
+First run 2026-12-11 (results in firmware-hardware.md). When repeating it: check the load reads 50 Ω before calibrating (its contact was intermittent on 2026-12-11), and after the through check the load and the short still read as during the calibration (raw `vna.py sweep --raw`). About 20 minutes, with the open, short, load and through cable at hand.
 
 1. Update with **image 3** (`build/firmware/image3/update.bin`). After the first start (which may keep the bootloader's screen, as in step B), switch off and on once more: the screen shows `Image: 3, sweeps and calibration (kept in RAM)` and a `Calibration: none` line.
 2. Over USB, without the app:
