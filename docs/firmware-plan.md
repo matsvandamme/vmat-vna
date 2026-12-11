@@ -15,7 +15,7 @@ Left for later images, or for after the bench:
 
 - **More than 301 points.** RAM allows about 2 000 points of S11 and S21 as complex floats, and `scan` can stream each point as it is measured. The app caps the analyser's own sweep at 301, so this waits until the app asks for more.
 - **Faster points.** Bit-banging the ADF4350s without the 1 µs waits, writing only R0 when the divider doesn't change, and an IF bandwidth setting. Image 2 measured 13 ms a point with S21 over USB; the stock firmware takes about 15.
-- **Averaging** over repeated points, on the analyser.
+- **Averaging** over repeated points, on the analyser. Scan-to-scan jitter of 1 – 2 % is the same on the stock firmware (bench, 2026-12-11), so this would improve on stock rather than repair image 3.
 - **Port 2 overload below about 20 MHz** (bench, 2026-12-11). The Si5351 already runs at its lowest drive (2 mA), as in the stock firmware, so the fix isn't a drive setting; it needs a look at what the stock firmware does there (its low-frequency factors) and a bench test.
 - The first start straight after an update keeps the bootloader's screen; a normal start doesn't. The bootloader's hand-over is the same jump either way (read in its code), so the cause is still open.
 
