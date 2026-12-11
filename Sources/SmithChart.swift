@@ -10,7 +10,8 @@ struct SmithGeometry {
 
     init(size: CGSize) {
         centre = CGPoint(x: size.width / 2, y: size.height / 2)
-        radius = max(min(size.width, size.height) / 2 - 10, 1)
+        // Room outside the rim for the reactance labels.
+        radius = max(min(size.width, size.height) / 2 - 24, 1)
     }
 
     func point(_ g: Complex) -> CGPoint {
@@ -33,22 +34,71 @@ struct SmithGeometry {
     }
 }
 
+/// The layers of the Smith chart's background, each switched on and off from its legend.
+enum SmithLayer: String, CaseIterable, Identifiable {
+    case halves, resistance, reactance, swr, admittance
+
+    var id: String { rawValue }
+    static let standard: Set<SmithLayer> = [.halves, .resistance, .reactance, .swr]
+
+    var title: String {
+        switch self {
+        case .halves: return "Inductive / capacitive"
+        case .resistance: return "Resistance"
+        case .reactance: return "Reactance"
+        case .swr: return "SWR"
+        case .admittance: return "Admittance"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .halves:
+            return "The upper half (warm) is inductive: the device acts like a coil there. The lower half (cool) is capacitive. On the horizontal line it is purely resistive."
+        case .resistance:
+            return "Red circles of constant resistance, in ohms. Every point on one circle has the same R; the 50 Ω circle runs through the centre."
+        case .reactance:
+            return "Green arcs of constant reactance, in ohms at the rim: +j above the line (inductive), −j below (capacitive)."
+        case .swr:
+            return "Dashed circles of constant SWR round the centre: 1.5, 2 and 3. Inside the SWR 2 circle a match counts as acceptable."
+        case .admittance:
+            return "Violet circles of constant conductance and susceptance: the grid a part connected across the line (in shunt) moves along. A series part moves along the red and green grid."
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .halves: return Brand.gain
+        case .resistance: return Brand.smithRText
+        case .reactance: return Brand.smithXText
+        case .swr: return Color.secondary
+        case .admittance: return Brand.smithGText
+        }
+    }
+}
+
 struct SmithChart: View {
     @ObservedObject var m: VNAModel
+    @ObservedObject var prefs: ChartPrefs
     let hover: ChartHover
 
-    /// The circles of constant resistance and reactance, as multiples of 50 ohm.
+    /// The labelled circles of constant resistance and reactance, as multiples of 50 ohm, and
+    /// the finer ones between them.
     private static let circles: [Double] = [0.2, 0.5, 1, 2, 5]
+    private static let minor: [Double] = [0.1, 0.3, 0.7, 1.5, 3, 10]
+    /// SWR circles: |Γ| = (SWR − 1) / (SWR + 1).
+    private static let swrCircles: [Double] = [1.5, 2, 3]
 
     var body: some View {
         let sweep = m.sweep.flatMap { $0.allZero ? nil : $0 }
         VStack(alignment: .leading, spacing: 2) {
             SmithHeader(m: m, hover: hover)
+            SmithLegend(prefs: prefs)
             GeometryReader { geo in
                 let g = SmithGeometry(size: geo.size)
                 ZStack(alignment: .topLeading) {
                     Canvas { context, size in
-                        grid(&context, g)
+                        grid(&context, g, prefs.smithLayers)
                         for r in m.references {
                             trace(&context, g, r.sweep, size, ReferenceStyle.color(r.style), ReferenceStyle.stroke(r.style))
                         }
@@ -79,32 +129,105 @@ struct SmithChart: View {
         .accessibilityValue(m.focus.map { "\(Fmt.impedance($0.reading.impedance)) ohm at \(Fmt.hz($0.reading.freq, maxDecimals: 3))" } ?? "No sweep yet")
     }
 
-    private func grid(_ context: inout GraphicsContext, _ g: SmithGeometry) {
-        let unit = Path(ellipseIn: CGRect(x: g.centre.x - g.radius, y: g.centre.y - g.radius, width: 2 * g.radius, height: 2 * g.radius))
+    /// A circle in the Γ plane: centre and radius in units of the chart's radius.
+    private func ring(_ g: SmithGeometry, _ centre: Complex, _ radius: Double) -> Path {
+        let c = g.point(centre)
+        let r = g.radius * CGFloat(radius)
+        return Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+    }
+
+    private func grid(_ context: inout GraphicsContext, _ g: SmithGeometry, _ layers: Set<SmithLayer>) {
+        let unit = ring(g, Complex(0), 1)
         var inner = context
         inner.clip(to: unit)
-        var lines = Path()
-        for r in Self.circles {
-            // Constant resistance: centre r/(1+r) on the real axis, radius 1/(1+r).
-            let c = g.point(Complex(r / (1 + r)))
-            let rad = g.radius / CGFloat(1 + r)
-            lines.addEllipse(in: CGRect(x: c.x - rad, y: c.y - rad, width: 2 * rad, height: 2 * rad))
-            // Constant reactance ±x: centre (1, ±1/x), radius 1/x; only the part inside the chart shows.
-            for sign in [1.0, -1.0] {
-                let cx = g.point(Complex(1, sign / r))
-                let radx = g.radius / CGFloat(r)
-                lines.addEllipse(in: CGRect(x: cx.x - radx, y: cx.y - radx, width: 2 * radx, height: 2 * radx))
+
+        // The halves: inductive above the line, capacitive below.
+        if layers.contains(.halves) {
+            let top = CGRect(x: g.centre.x - g.radius, y: g.centre.y - g.radius, width: 2 * g.radius, height: g.radius)
+            inner.fill(Path(top), with: .color(Brand.inductiveTint))
+            inner.fill(Path(top.offsetBy(dx: 0, dy: g.radius)), with: .color(Brand.capacitiveTint))
+        }
+        // Admittance: constant conductance g (centre −g/(1+g)) and susceptance b (centre (−1, ±1/b)).
+        if layers.contains(.admittance) {
+            var adm = Path()
+            for v in Self.circles {
+                adm.addPath(ring(g, Complex(-v / (1 + v)), 1 / (1 + v)))
+                for sign in [1.0, -1.0] { adm.addPath(ring(g, Complex(-1, sign / v), 1 / v)) }
+            }
+            inner.stroke(adm, with: .color(Brand.smithG), style: StrokeStyle(lineWidth: 0.8, dash: [4, 3]))
+        }
+        // Constant resistance: centre r/(1+r) on the line, radius 1/(1+r). Constant reactance ±x:
+        // centre (1, ±1/x), radius 1/x; only the part inside the chart shows.
+        func impedanceGrid(_ values: [Double], width: CGFloat) {
+            if layers.contains(.resistance) {
+                var r = Path()
+                for v in values { r.addPath(ring(g, Complex(v / (1 + v)), 1 / (1 + v))) }
+                inner.stroke(r, with: .color(Brand.smithR), lineWidth: width)
+            }
+            if layers.contains(.reactance) {
+                var x = Path()
+                for v in values { for sign in [1.0, -1.0] { x.addPath(ring(g, Complex(1, sign / v), 1 / v)) } }
+                inner.stroke(x, with: .color(Brand.smithX), lineWidth: width)
             }
         }
-        lines.move(to: g.point(Complex(-1)))
-        lines.addLine(to: g.point(Complex(1)))
-        inner.stroke(lines, with: .color(Brand.grid), lineWidth: 0.5)
-        context.stroke(unit, with: .color(Brand.grid), lineWidth: 1)
-        // The resistance of each circle where it crosses the real axis, in ohms.
-        for r in Self.circles {
-            let p = g.point(Complex((r - 1) / (r + 1)))
-            context.draw(Text(Fmt.field(r * RF.z0, maxDecimals: 0)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary),
-                         at: CGPoint(x: p.x + 2, y: p.y + 7), anchor: .leading)
+        impedanceGrid(Self.minor, width: 0.4)
+        impedanceGrid(Self.circles, width: 0.9)
+        if layers.contains(.resistance) {
+            var axis = Path()
+            axis.move(to: g.point(Complex(-1)))
+            axis.addLine(to: g.point(Complex(1)))
+            inner.stroke(axis, with: .color(Brand.smithR), lineWidth: 0.9)
+        }
+        // SWR: circles round the centre.
+        if layers.contains(.swr) {
+            for s in Self.swrCircles {
+                let m = (s - 1) / (s + 1)
+                context.stroke(ring(g, Complex(0), m), with: .color(.secondary.opacity(0.7)), style: StrokeStyle(lineWidth: 0.9, dash: [5, 4]))
+                let p = g.point(Complex.polar(m, 0.62 * .pi))
+                context.draw(Text("SWR \(Fmt.field(s, maxDecimals: 1))").font(.caption2.weight(.medium)).foregroundStyle(.secondary),
+                             at: CGPoint(x: p.x - 2, y: p.y - 6), anchor: .bottomTrailing)
+            }
+        }
+        context.stroke(unit, with: .color(.primary.opacity(0.55)), lineWidth: 1.2)
+
+        // Labels: resistance where each circle crosses the line, reactance where each arc meets the rim.
+        if layers.contains(.resistance) {
+            for r in Self.circles {
+                let p = g.point(Complex((r - 1) / (r + 1)))
+                context.draw(Text(Fmt.field(r * RF.z0, maxDecimals: 0)).font(.caption2.monospacedDigit()).foregroundStyle(Brand.smithRText),
+                             at: CGPoint(x: p.x + 2, y: p.y + 7), anchor: .leading)
+            }
+        }
+        if layers.contains(.reactance) {
+            for x in Self.circles {
+                for sign in [1.0, -1.0] {
+                    let z = Complex(0, sign * x)
+                    let gamma = (z - Complex(1)) / (z + Complex(1))
+                    // Just outside the rim: a fixed 12 points, so the labels at the top and bottom stay in view.
+                    let a = atan2(gamma.im, gamma.re)
+                    let p = CGPoint(x: g.centre.x + (g.radius + 12) * CGFloat(cos(a)), y: g.centre.y - (g.radius + 12) * CGFloat(sin(a)))
+                    context.draw(Text("\(sign > 0 ? "+" : "−")j\(Fmt.field(x * RF.z0, maxDecimals: 0))")
+                        .font(.caption2.monospacedDigit()).foregroundStyle(Brand.smithXText), at: p)
+                }
+            }
+        }
+        if layers.contains(.admittance) {
+            for v in Self.circles {
+                let p = g.point(Complex(-(v - 1) / (v + 1)))
+                context.draw(Text("\(Fmt.field(v / RF.z0 * 1000, maxDecimals: 0)) mS").font(.caption2.monospacedDigit()).foregroundStyle(Brand.smithGText),
+                             at: CGPoint(x: p.x - 2, y: p.y - 7), anchor: .trailing)
+            }
+        }
+        // The landmarks: short at the left, open at the right.
+        context.draw(Text("short").font(.caption2.weight(.semibold)).foregroundStyle(.secondary),
+                     at: CGPoint(x: g.centre.x - g.radius + 4, y: g.centre.y - 8), anchor: .leading)
+        context.draw(Text("open").font(.caption2.weight(.semibold)).foregroundStyle(.secondary),
+                     at: CGPoint(x: g.centre.x + g.radius - 4, y: g.centre.y - 8), anchor: .trailing)
+        if layers.contains(.halves) {
+            context.draw(Text("inductive").font(.caption2.weight(.semibold)).foregroundStyle(Brand.gain.opacity(0.9)),
+                         at: CGPoint(x: g.centre.x - g.radius * 0.72, y: g.centre.y - g.radius * 0.80), anchor: .center)
+            context.draw(Text("capacitive").font(.caption2.weight(.semibold)).foregroundStyle(Brand.accent.opacity(0.8)),
+                         at: CGPoint(x: g.centre.x - g.radius * 0.72, y: g.centre.y + g.radius * 0.80), anchor: .center)
         }
     }
 
@@ -160,6 +283,53 @@ struct SmithChart: View {
             context.stroke(Path(ellipseIn: dot), with: .color(Brand.card), lineWidth: 1)
             context.draw(Text("\(marker.number)").font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.primary),
                          at: CGPoint(x: p.x + 7, y: p.y - 7), anchor: .leading)
+        }
+    }
+}
+
+/// The Smith chart's legend: one switch per layer, in the layer's colour, each with an
+/// explanation on hover.
+private struct SmithLegend: View {
+    @ObservedObject var prefs: ChartPrefs
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(SmithLayer.allCases) { layer in
+                let on = prefs.smithLayers.contains(layer)
+                Button {
+                    if on { prefs.smithLayers.remove(layer) } else { prefs.smithLayers.insert(layer) }
+                } label: {
+                    HStack(spacing: 4) {
+                        swatch(layer).opacity(on ? 1 : 0.35)
+                        Text(layer.title).font(.caption2).foregroundStyle(on ? .primary : .secondary)
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().strokeBorder(on ? Color.secondary.opacity(0.35) : Color.clear))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(layer.help + (on ? " Click to hide." : " Click to show."))
+                .accessibilityLabel("\(layer.title) \(on ? "shown" : "hidden")")
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder private func swatch(_ layer: SmithLayer) -> some View {
+        switch layer {
+        case .halves:
+            VStack(spacing: 0) {
+                Rectangle().fill(Brand.gain.opacity(0.55))
+                Rectangle().fill(Brand.accent.opacity(0.45))
+            }
+            .frame(width: 10, height: 10).clipShape(Circle())
+        case .swr, .admittance:
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { _ in Rectangle().fill(layer.color).frame(width: 3, height: 2) }
+            }
+        default:
+            Circle().strokeBorder(layer.color, lineWidth: 1.5).frame(width: 10, height: 10)
         }
     }
 }

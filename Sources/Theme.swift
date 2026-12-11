@@ -18,8 +18,21 @@ enum Brand {
     // Darker in Light so lines and text keep at least 3:1 (graphics) or 4.5:1 (text).
     static let swr = Color.dynamic(light: 0xD8362F, dark: 0xF0504A)
     static let gain = Color.dynamic(light: 0xB86E00, dark: 0xF2A23A)
-    /// Chart grid lines and the Smith chart's circles.
+    /// Chart grid lines.
     static let grid = Color.dynamic(light: 0xC9CED9, dark: 0x3A3F4B)
+
+    // The Smith chart's layers, in the colours of a printed Smith chart: resistance red,
+    // reactance green, admittance violet. Lines are soft so the trace stays in front; the text
+    // versions are darker in Light and lighter in Dark for 4.5:1.
+    static let smithR = Color.dynamic(light: 0xE8B0AA, dark: 0x6A3C38)
+    static let smithRText = Color.dynamic(light: 0xA9443B, dark: 0xEC9C94)
+    static let smithX = Color.dynamic(light: 0x9CCDB8, dark: 0x2F5A4A)
+    static let smithXText = Color.dynamic(light: 0x23704F, dark: 0x7ED0AE)
+    static let smithG = Color.dynamic(light: 0xC2B4E6, dark: 0x4A4170)
+    static let smithGText = Color.dynamic(light: 0x5F4AAE, dark: 0xBBAEF2)
+    /// The inductive (upper) and capacitive (lower) halves, barely tinted: warm and cool.
+    static let inductiveTint = Color.dynamic(light: 0xFFF6EC, dark: 0x221F1B)
+    static let capacitiveTint = Color.dynamic(light: 0xEFF4FF, dark: 0x1A1F2B)
 }
 
 extension Color {

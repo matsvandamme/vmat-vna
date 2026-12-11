@@ -17,11 +17,11 @@ struct ChartPane: View {
                 HStack(alignment: .top, spacing: 16) {
                     if prefs.showSmith {
                         // Square, at the top, and never more than half the pane: the stacked
-                        // charts need the width. (18 points more for its title.)
-                        let side = max(min(geo.size.width * 0.44, geo.size.height - 18), 200)
+                        // charts need the width. (42 points more for its title and legend.)
+                        let side = max(min(geo.size.width * 0.44, geo.size.height - 42), 200)
                         VStack(alignment: .leading, spacing: 14) {
-                            SmithChart(m: m, hover: hover)
-                                .frame(width: side, height: side + 18)
+                            SmithChart(m: m, prefs: prefs, hover: hover)
+                                .frame(width: side, height: side + 42)
                             SweepSummary(m: m)
                                 .frame(width: side, alignment: .leading)
                         }

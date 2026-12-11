@@ -157,6 +157,10 @@ final class ChartPrefs: ObservableObject {
 
     @Published private(set) var kinds: [TraceKind]
     @Published var showSmith: Bool { didSet { Prefs.store.set(showSmith, forKey: "showSmith") } }
+    /// The Smith chart's layers that show (its legend switches them).
+    @Published var smithLayers: Set<SmithLayer> {
+        didSet { Prefs.store.set(smithLayers.map(\.rawValue).sorted(), forKey: "smithLayers") }
+    }
     /// A fixed vertical scale per chart, or nil for automatic. Goes back to automatic when
     /// the chart is given another quantity.
     @Published private(set) var scales: [ChartAxis?] = [nil, nil, nil]
@@ -165,6 +169,8 @@ final class ChartPrefs: ObservableObject {
         let saved = (Prefs.store.stringArray(forKey: "chartKinds") ?? []).compactMap(TraceKind.init(rawValue:))
         kinds = saved.count == 3 ? saved : Self.defaults
         showSmith = Prefs.store.object(forKey: "showSmith") as? Bool ?? true
+        smithLayers = (Prefs.store.stringArray(forKey: "smithLayers")).map { Set($0.compactMap(SmithLayer.init(rawValue:))) }
+            ?? SmithLayer.standard
         let stored = Prefs.store.stringArray(forKey: "chartScales") ?? []
         scales = (0..<3).map { i in
             guard i < stored.count else { return nil }
