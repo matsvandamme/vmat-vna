@@ -76,6 +76,8 @@ static void cmd_lcd_id(int argc, char **argv)
     out_crlf();
 }
 
+static void cmd_lcd(int argc, char **argv) { engine_lcd_probe(argc, argv); }
+
 static void cmd_resolution(int argc, char **argv)
 {
     (void)argc;
@@ -332,6 +334,7 @@ const struct shell_cmd commands[] = {
     {"SN", "usage: MCU unique ID", cmd_sn},
     {"LCD_ID", "usage: LCD ID", cmd_lcd_id},
     {"resolution", "usage: LCD resolution", cmd_resolution},
+    {"lcd", "usage: lcd regs|id|rd|reg|cmd|data|bcr|btr|bwtr|reset|init|fill|text|pix (display bring-up)", cmd_lcd},
     {"pwm", "usage: pwm {0.0-1.0}", cmd_pwm},
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},
     {"cal", "usage: cal [load|open|short|thru|done|reset|on|off] (no calibration in this image)", cmd_cal},

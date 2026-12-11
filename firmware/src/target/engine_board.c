@@ -20,6 +20,8 @@ uint32_t engine_mcu_idcode(void) { return DBGMCU_IDCODE; }
 
 uint32_t engine_lcd_id(void) { return lcd_id(); }
 
+void engine_lcd_probe(int argc, char **argv) { lcd_probe(argc, argv); }
+
 void engine_backlight(double duty) { backlight_set(duty); }
 
 double engine_backlight_duty(void) { return backlight_duty(); }

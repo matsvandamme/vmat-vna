@@ -32,6 +32,8 @@ void engine_uid(char out[25]);
 uint32_t engine_mcu_idcode(void);
 /* The display's three ID bytes, packed 0x00XXYYZZ. */
 uint32_t engine_lcd_id(void);
+/* The `lcd` command: looks at the display bus and panel by hand. */
+void engine_lcd_probe(int argc, char **argv);
 /* Backlight duty 0..1. */
 void engine_backlight(double duty);
 double engine_backlight_duty(void);

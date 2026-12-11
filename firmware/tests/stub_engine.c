@@ -48,6 +48,12 @@ uint32_t engine_mcu_idcode(void) { return 0x20036410; }
 
 uint32_t engine_lcd_id(void) { return 0x008000; }
 
+void engine_lcd_probe(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+}
+
 static double duty = 0.5;
 void engine_backlight(double d) { duty = d; }
 double engine_backlight_duty(void) { return duty; }

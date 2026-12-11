@@ -1,11 +1,15 @@
 #include "lcd.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 #include <libopencm3/stm32/fsmc.h>
 #include <libopencm3/stm32/gpio.h>
 #include <libopencm3/stm32/rcc.h>
 #include <libopencm3/stm32/timer.h>
 
 #include "../common/font8x8.h"
+#include "../common/out.h"
 #include "board.h"
 
 /* Register select is address line A16: commands at 0x60000000, data at 0x60020000. */
@@ -97,19 +101,23 @@ static void timing(uint8_t data_setup)
 
 uint32_t lcd_id(void) { return panel_id; }
 
-uint32_t lcd_init(void)
+/* Reset: PD13 low 10 ms, high, then the panel needs 120 ms. */
+static void reset_pulse(void)
 {
-    bus_init();
-    timing(60);
-    /* Reset: PD13 low 10 ms, high, then the panel needs 120 ms. */
     gpio_set_mode(GPIOD, GPIO_MODE_OUTPUT_2_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, GPIO13);
     gpio_clear(GPIOD, GPIO13);
     delay_ms(10);
     gpio_set(GPIOD, GPIO13);
     delay_ms(120);
-    panel_id = ((uint32_t)read_reg(0x0400) << 16) | ((uint32_t)read_reg(0x0401) << 8) | read_reg(0x0402);
-    timing(5);
+}
 
+static uint32_t read_id(void)
+{
+    return ((uint32_t)read_reg(0x0400) << 16) | ((uint32_t)read_reg(0x0401) << 8) | read_reg(0x0402);
+}
+
+static void send_init(void)
+{
     for (unsigned i = 0; i < sizeof init_seq;) {
         uint8_t r = init_seq[i++];
         if (r == 0) {
@@ -124,6 +132,16 @@ uint32_t lcd_init(void)
     delay_ms(120);
     reg(0x29, 0, 0);  /* display on */
     delay_ms(50);
+}
+
+uint32_t lcd_init(void)
+{
+    bus_init();
+    timing(60);
+    reset_pulse();
+    panel_id = read_id();
+    timing(5);
+    send_init();
     lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, 0);
     return panel_id;
 }
@@ -193,3 +211,102 @@ void backlight_set(double duty)
 }
 
 double backlight_duty(void) { return duty_now; }
+
+/* The `lcd` shell command: looks at the display bus and panel by hand, for bringing up a panel
+ * this firmware doesn't drive yet. It writes only the display bus, its timing registers and the
+ * panel's reset line. */
+
+#define REG32(a) (*(volatile uint32_t *)(a))
+
+static bool hex(const char *s, uint32_t *v)
+{
+    if (!s || !*s) return false;
+    char *end;
+    unsigned long x = strtoul(s, &end, 16);
+    if (*end) return false;
+    *v = (uint32_t)x;
+    return true;
+}
+
+static void show(const char *name, uint32_t v, int digits)
+{
+    out_str(name);
+    out_hex(v, digits);
+    out_crlf();
+}
+
+static void dump(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t addr;
+    } regs[] = {
+        {"FSMC_BCR1   ", 0xA0000000u}, {"FSMC_BTR1   ", 0xA0000004u}, {"FSMC_BWTR1  ", 0xA0000104u},
+        {"RCC_AHBENR  ", 0x40021014u}, {"RCC_APB2ENR ", 0x40021018u}, {"AFIO_MAPR   ", 0x40010004u},
+        {"AFIO_MAPR2  ", 0x4001001Cu}, {"GPIOD_CRL   ", 0x40011400u}, {"GPIOD_CRH   ", 0x40011404u},
+        {"GPIOD_IDR   ", 0x40011408u}, {"GPIOD_ODR   ", 0x4001140Cu}, {"GPIOE_CRL   ", 0x40011800u},
+        {"GPIOE_CRH   ", 0x40011804u}, {"GPIOE_IDR   ", 0x40011808u}, {"GPIOE_ODR   ", 0x4001180Cu},
+    };
+    for (unsigned i = 0; i < sizeof regs / sizeof regs[0]; i++) show(regs[i].name, REG32(regs[i].addr), 8);
+}
+
+static void usage(void)
+{
+    out_line("usage: lcd regs | id | rd {cmd16} [n] | reg {r8} [p8 ...] | cmd {w16} | data {w16}");
+    out_line("       | bcr {hex} | btr {hex} | bwtr {hex} | reset | init | fill {rgb565} [x y w h]");
+    out_line("       | text {rgb565} | pix {x} {y} {rgb565}");
+}
+
+void lcd_probe(int argc, char **argv)
+{
+    uint32_t a[6] = {0};
+    for (int i = 1; i < argc && i < 7; i++) {
+        if (!hex(argv[i], &a[i - 1])) {
+            usage();
+            return;
+        }
+    }
+    const char *c = argc ? argv[0] : "";
+    if (!strcmp(c, "regs")) {
+        dump();
+    } else if (!strcmp(c, "id")) {
+        show("", read_id(), 6);
+    } else if (!strcmp(c, "rd") && argc >= 2) {
+        /* The command, then n data reads (the first is often a dummy read). */
+        uint32_t n = argc >= 3 ? a[1] : 1;
+        if (n < 1 || n > 16) n = 1;
+        LCD_CMD = (uint16_t)a[0];
+        for (uint32_t i = 0; i < n; i++) {
+            out_hex(LCD_DATA, 4);
+            out_char(i + 1 < n ? ' ' : '\r');
+        }
+        out_char('\n');
+    } else if (!strcmp(c, "reg") && argc >= 2) {
+        uint8_t p[5];
+        for (int i = 0; i < argc - 2 && i < 5; i++) p[i] = (uint8_t)a[i + 1];
+        reg((uint16_t)a[0], p, (uint8_t)(argc - 2 > 5 ? 5 : argc - 2));
+    } else if (!strcmp(c, "cmd") && argc == 2) {
+        LCD_CMD = (uint16_t)a[0];
+    } else if (!strcmp(c, "data") && argc == 2) {
+        LCD_DATA = (uint16_t)a[0];
+    } else if (!strcmp(c, "bcr") && argc == 2) {
+        REG32(0xA0000000u) = a[0];
+    } else if (!strcmp(c, "btr") && argc == 2) {
+        REG32(0xA0000004u) = a[0];
+    } else if (!strcmp(c, "bwtr") && argc == 2) {
+        REG32(0xA0000104u) = a[0];
+    } else if (!strcmp(c, "reset")) {
+        reset_pulse();
+    } else if (!strcmp(c, "init")) {
+        send_init();
+    } else if (!strcmp(c, "fill") && (argc == 2 || argc == 6)) {
+        if (argc == 6) lcd_fill((uint16_t)a[1], (uint16_t)a[2], (uint16_t)a[3], (uint16_t)a[4], (uint16_t)a[0]);
+        else lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, (uint16_t)a[0]);
+    } else if (!strcmp(c, "text") && argc == 2) {
+        lcd_text(16, 400, "lcd text: the display draws", (uint16_t)a[0], 0, 3);
+    } else if (!strcmp(c, "pix") && argc == 4) {
+        lcd_fill((uint16_t)a[0], (uint16_t)a[1], 1, 1, (uint16_t)a[2]);
+    } else {
+        usage();
+    }
+}

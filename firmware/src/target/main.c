@@ -54,6 +54,10 @@ int main(void)
 {
     board_init();
     backlight_init();
+    /* USB first: whatever the display or the receiver does, the shell is there. */
+    usb_cdc_init();
+    out_set(usb_cdc_write);
+    shell_init(commands);
     uint32_t id = lcd_init();
 
     lcd_text(16, ROW(0), "NanoVNA-F V2 open firmware", ACCENT, BG, 3);
@@ -78,10 +82,6 @@ int main(void)
     double g[4];
     engine_gains(g, true);
 #endif
-
-    usb_cdc_init();
-    out_set(usb_cdc_write);
-    shell_init(commands);
 
     uint32_t next = 0;
     for (;;) {

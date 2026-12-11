@@ -29,7 +29,7 @@ Each step needs you at the analyser: update mode only starts with the middle but
    cp -X <the update.bin> "/Volumes/NO NAME/update.bin"
    ```
 
-   Keep the quotes (the name has a space). `-X` leaves out the macOS `._update.bin` side file.
+   Keep the quotes (the name has a space). macOS still adds a small `._update.bin` side file, even with `-X`; the bootloader ignores it.
 
 4. **Eject it properly** before touching the power switch, and wait for the command to finish:
 
@@ -60,7 +60,7 @@ If any of this doesn't happen, stop here: the way back isn't the one the study d
 
 1. Update with **image 1**.
 2. On the screen, white and blue text on black:
-   - `NanoVNA-F V2 open firmware`, `Version: open-0.1.0-i1`, `Image: 1, display and USB only`
+   - `NanoVNA-F V2 open firmware`, `Version: open-0.1.1-i1`, `Image: 1, display and USB only`
    - `Panel ID:` six hex digits (the stock firmware's reading on this unit is `008000`)
    - `MCU ID:`, `Unique ID:`, `Clock: 72 MHz from the 12 MHz crystal`
    - `Running:` counting seconds, `USB: connected` once the Mac has found it.
@@ -69,7 +69,7 @@ If any of this doesn't happen, stop here: the way back isn't the one the study d
 3. Over USB:
 
    ```sh
-   python3 vna.py id                       # NanoVNA-F_V2 open-0.1.0-i1 <24 hex digits>
+   python3 vna.py id                       # NanoVNA-F_V2 open-0.1.1-i1 <24 hex digits>
    python3 -c "import vna; v=vna.NanoVNA(); [print(l) for c in ('info','LCD_ID','SN') for l in v.command(c)]"
    ```
 

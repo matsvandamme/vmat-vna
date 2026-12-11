@@ -16,6 +16,9 @@ void lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
 /* Text with the 8 x 8 font scaled by `scale`; returns the x after the last character. */
 uint16_t lcd_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale);
 
+/* The `lcd` shell command: bus and panel by hand (bring-up). */
+void lcd_probe(int argc, char **argv);
+
 /* Backlight on PA2: TIM2 channel 3, 500 Hz, duty 0 to 1. */
 void backlight_init(void);
 void backlight_set(double duty);
