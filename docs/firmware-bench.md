@@ -1,8 +1,10 @@
 # Firmware on the bench: the checklist
 
-For the first time the open firmware goes on the analyser. Nothing here has been done yet. It follows the project's rules (spec section 5.3): USB only, nothing ever written below `0x08010000`, flashing only through the stock update drive, and the way back proven before anything new goes on.
+For the first time the open firmware goes on the analyser. It follows the project's rules (spec section 5.3): USB only, nothing ever written below `0x08010000`, flashing only through the stock update drive, and the way back proven before anything new goes on.
 
 Each step needs you at the analyser: update mode only starts with the middle button held while switching on. Take about 30 minutes for steps A to C, and as long again for D.
+
+**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); C was skipped and image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results". The analyser was left on image 2.
 
 ## Before you start
 
@@ -79,6 +81,7 @@ If any of this doesn't happen, stop here: the way back isn't the one the study d
 
 | What you see | What it means | Then |
 |---|---|---|
+| Bootloader text stays, but `vna.py id` answers with the open version | The image runs. The first start straight after an update keeps the bootloader's screen (seen on 2026-12-11); switch off and on again and the image's own screen appears | Switch off and on |
 | Bootloader text stays, `APP Not Programmed` | The file didn't arrive whole, or the image didn't start | Step C |
 | Blank or garbled screen, but `vna.py id` answers | The display's set-up is wrong for this panel; USB and the image work | Note it, step C |
 | Text on screen, no serial port on the Mac | USB doesn't enumerate | Note the `Clock:` line, step C |

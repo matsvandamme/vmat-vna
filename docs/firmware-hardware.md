@@ -18,8 +18,8 @@ Solid enough to code against:
 
 Open, in order of how much they matter:
 
-1. What the third port-1 receiver state physically is (the arithmetic is known; see section 1).
-2. What the four positions of the gain select (PC1, PC2) are in dB.
+1. ~~What the third port-1 receiver state physically is.~~ Settled on the bench on 2026-12-11: a leakage reading that doesn't depend on the port ("Bench results").
+2. ~~What the four positions of the gain select (PC1, PC2) are in dB.~~ Measured on 2026-12-11 ("Bench results").
 3. ~~Which of PB8/PB9 is the I2C clock, and the Si5351's start-up register table.~~ Settled on 2026-12-11 (section 2).
 4. Why 301 points is slower per point in the stock firmware (measured on the unit on 2026-12-11: it depends on range and step, not on the point count alone; see docs/device-protocol.md).
 5. Whether the receiver needs the low-frequency fudge factors the stock firmware applies below 7.5 MHz.
@@ -348,12 +348,41 @@ Nothing here has been done. It is the smallest sequence that would prove a new i
 
 Power: recovery assumes the unit can be switched off with its power switch. The first study could not establish from code whether power is ever held on by the MCU; if an image hangs, that switch is the only control.
 
+## Bench results, 2026-12-11
+
+The open firmware ran on the unit for the first time: images 1 and 2, version 0.1.1, flashed through the update drive. The raw data is in `firmware/bench/2026-12-11/`.
+
+**Recovery.** The stock 0.6.0 `update.bin` put back over itself: the bootloader took it, deleted it and started it, and the calibration slots survived. **Established.**
+
+**Start-up, clocks, USB.** Both images start behind the bootloader, run at 72 MHz from the crystal and enumerate with the stock USB strings. `vna.py` and VMAT VNA find them unchanged; VMAT VNA showed image 2's version and battery voltage (4.0 to 4.2 V). **Established.**
+
+**Display.**
+
+- PD13 is the panel's reset: pulsing it makes the controller report sleep and display off (`0A00` = `08`), its settings go back to their defaults, and the screen turns white. **Established.**
+- The init sequence of section 5 brings the panel up (`0A00` = `9C`: booster on, awake, normal mode, display on); register writes read back, and pixels written to the frame memory read back as RGB 888. **Established.**
+- The backlight on PA2 follows the PWM duty, brighter for a higher duty. **Established.**
+- **The first start straight after an update leaves the bootloader's screen**, with the image's status lines redrawn over it; every later power-on shows the image's own screen. The image runs either way (USB answers). The cause is **not determined**; it doesn't affect a firmware that is switched on normally.
+
+**The third receiver state is a leakage reading.** A3/A2 is the same whatever is on port 1 (at 10 MHz: 0.0994 open, 0.0994 short, 0.0996 load; at 2.4 GHz 0.310 to 0.314). It isn't a second bridge tap. Subtracting it is still what makes the raw readings good: raw |S11| of the load is 0.013 at 10 MHz (38 dB return loss before calibration), 0.033 at 868 MHz and 0.072 at 2.4 GHz.
+
+**The detector's direction is right as built** (`ifsign` 1): the open's raw S11 turns clockwise with frequency (−3° at 10 MHz, −12° at 100 MHz, −89° at 868 MHz), the delay of the analyser's internal line.
+
+**Against the stock firmware.** Image 2's raw open and short agree with the stock firmware's raw readings of the same standards (kept in VMAT VNA's calibration sets) to about 1 % in magnitude and 1° in phase at 121, 131 and 868 MHz, and to 1 to 6 % at 2.25 GHz. The load reads lower in image 2 (0.033 against 0.126 at 868 MHz). Either the stock firmware's raw path adds a little or the load sat differently; a calibration absorbs both.
+
+**Gain steps** (reference state at 2.6 GHz, relative to step 1): step 0 −5.6 dB, step 1 0, step 2 +3.9 dB, step 3 +14.4 dB. Monotonic. (`gains` prints |A2| of step 3 as 4000000000: that is the printer's limit, not the reading; the dB figure is computed from the real value.)
+
+**Port 2 overloads at low frequencies.** With the through connected, port 2 clips at 10 MHz even at the lowest gain step (`port 2 0, clipped`), and raw |S21| wobbles by 0.5 to 0.7 dB between 1 and 21 MHz. Above that, no step changes and no jumps. The next image needs a lower drive or a fixed attenuation there.
+
+**Isolation, port 2 empty:** about −80 dB up to 2 GHz, rising to −35 dB at 3 GHz.
+
+**Speed:** a raw 301-point sweep from 1 MHz to 3 GHz with S21 takes about 4 s over USB (13 ms a point).
+
 ## Open questions and what would settle them
 
 | Question | What would settle it |
 |---|---|
-| What state 3 measures physically | Image 2: the three ratios with open, short and load on port 1; or tracing the SP4T on the board, which needs the case open |
-| Gain of the four PC1/PC2 steps | The same start-up measurement the stock firmware does (reference state at each step), printed over USB |
+| Why the first start after an update keeps the bootloader's screen | Comparing the bootloader's two hand-over paths (after an update and on a normal start); harmless meanwhile |
+| How to keep port 2 out of clipping below about 20 MHz | Lower drive (Si5351 drive strength) or a gain step below 0 on port 2; try both in image 3 |
 | Why 301 points is slower in stock | Timing stock sweeps of 250 to 301 points; of no consequence for a new firmware |
 | Whether the sub-7.5 MHz factors are needed | Comparing calibrated results below 7.5 MHz with and without them on hardware |
 | Crystal or TCXO for the 24 MHz reference | The board marking, which needs the case open; frequency accuracy can be measured against a known source instead |

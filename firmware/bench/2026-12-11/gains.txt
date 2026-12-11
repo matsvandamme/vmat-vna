@@ -1,0 +1,4 @@
+gain 0: |A2| 417610160  -5.60 dB from step 1
+gain 1: |A2| 795442992  0.00 dB from step 1
+gain 2: |A2| 1243587581  3.88 dB from step 1
+gain 3: |A2| 4000000000  14.36 dB from step 1
