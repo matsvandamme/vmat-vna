@@ -294,7 +294,7 @@ final class VNAModel: ObservableObject {
 
     private func open(_ path: String) {
         connecting = true
-        let (demo, dut, epoch) = (self.demo, demoDUT, deviceEpoch)
+        let (demo, dut, epoch, pointAvg) = (self.demo, demoDUT, deviceEpoch, pointAveraging)
         queue.async {
             do {
                 let dev: any VNADevice
@@ -307,6 +307,8 @@ final class VNAModel: ObservableObject {
                 }
                 let cal = try dev.deviceCalibration()
                 let volts = try dev.batteryVolts()
+                // The open firmware forgets its averaging at power-off: give it the app's.
+                if dev.identity.kind.hasPointAveraging { try dev.setPointAveraging(pointAvg) }
                 self.device = dev
                 DispatchQueue.main.async {
                     // Demo mode was switched on or off while this was connecting: drop it.
@@ -930,6 +932,26 @@ final class VNAModel: ObservableObject {
     }
 
     // MARK: Port extension and averaging
+
+    /// Points measured and averaged on the analyser itself (the open firmware's `avg`), kept
+    /// between sessions and sent again whenever the analyser connects: it forgets it at power-off.
+    @Published private(set) var pointAveraging = max(1, Prefs.store.integer(forKey: "pointAveraging"))
+
+    func setPointAveraging(_ n: Int) {
+        guard FirmwareKind.pointAveragingChoices.contains(n), n != pointAveraging else { return }
+        pointAveraging = n
+        if !demo { Prefs.store.set(n, forKey: "pointAveraging") }
+        guard let kind = identity?.kind, kind.hasPointAveraging else { return }
+        let epoch = deviceEpoch
+        queue.async {
+            do {
+                try self.device?.setPointAveraging(n)
+                DispatchQueue.main.async { if epoch == self.deviceEpoch { self.settingsChanged() } }
+            } catch {
+                DispatchQueue.main.async { if epoch == self.deviceEpoch { self.message = error.localizedDescription } }
+            }
+        }
+    }
 
     func setAveraging(_ n: Int) {
         guard n != averaging, SweepAverager.choices.contains(n) else { return }

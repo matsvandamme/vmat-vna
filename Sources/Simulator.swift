@@ -73,7 +73,11 @@ enum DemoDUT: String, CaseIterable, Identifiable {
 }
 
 final class SimulatedVNA: VNADevice {
-    let identity = DeviceIdentity(model: NanoVNAF2.model, firmware: "0.6.0", build: "simulated", serial: "DEMO")
+    /// The stock firmware's version; VMATVNA_DEMO_FIRMWARE=open-0.4.0-i4 makes it the open firmware's
+    /// instead (pictures of what the app shows for it).
+    let identity = DeviceIdentity(model: NanoVNAF2.model, firmware: ProcessInfo.processInfo.environment["VMATVNA_DEMO_FIRMWARE"] ?? "0.6.0",
+                                  build: "simulated", serial: "DEMO")
+    private var pointAveraging = 1
     var dut = DemoDUT.antenna
     /// Seconds per point. The real analyser takes about 15 ms; the demo is a little quicker.
     var pointTime = 0.004
@@ -134,6 +138,12 @@ final class SimulatedVNA: VNADevice {
     func save(slot: Int) throws {
         guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
         slots[slot] = (calTaken, calRange)
+    }
+
+    /// Like the firmware it imitates: the stock firmware has no averaging of its own.
+    func setPointAveraging(_ n: Int) throws {
+        guard identity.kind.hasPointAveraging else { throw VNAError.refused("This firmware doesn't average points on the analyser") }
+        pointAveraging = n
     }
 
     func scan(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {

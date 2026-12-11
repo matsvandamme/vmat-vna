@@ -81,7 +81,7 @@ extension VNAModel {
         var d: [String: Any] = [
             "app": "VMAT VNA", "version": Self.appVersion, "connected": connected, "demo": demo,
             "sweep": ["start_hz": start, "stop_hz": stop, "points": points, "continuous": continuous, "sweeping": sweeping,
-                      "averaging": averaging, "averaged_over": averageDepth],
+                      "averaging": averaging, "averaged_over": averageDepth, "point_averaging": pointAveraging],
             "port_extension": ["on": portExtension.isOn, "delay_s": JSONValue.number(portExtension.delay, digits: 15),
                                "loss_db_at_1ghz": JSONValue.number(portExtension.lossAt1GHz, digits: 4)],
             "calibration": calibrationDict(),
@@ -93,7 +93,11 @@ extension VNAModel {
             "kept_sweeps_shown": references.map(\.name),
         ]
         if let identity {
-            var device: [String: Any] = ["model": identity.model, "firmware": identity.firmware, "serial": identity.serial]
+            let kind = identity.kind
+            var device: [String: Any] = ["model": identity.model, "firmware": identity.firmware, "serial": identity.serial,
+                                         "open_firmware_image": kind.openImage.map { $0 as Any } ?? NSNull(),
+                                         "can": ["own_calibration": kind.hasOwnCalibration, "save_slots": kind.hasSlots,
+                                                 "point_averaging": kind.hasPointAveraging]]
             if let battery { device["battery_volts"] = JSONValue.number(battery, digits: 2) }
             d["device"] = device
         }

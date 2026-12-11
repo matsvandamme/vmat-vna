@@ -209,12 +209,29 @@ struct SweepSettings: View {
                 Text(m.averaging > 1 ? "the mean of \(m.averageDepth) of \(m.averaging)" : "")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).gridCellColumns(2)
             }
+            // The open firmware can also average each point on the analyser, before it is sent.
+            if m.identity?.kind.hasPointAveraging == true {
+                GridRow {
+                    Text("Per point")
+                    Picker("Per point", selection: Binding(get: { m.pointAveraging }, set: { m.setPointAveraging($0) })) {
+                        ForEach(FirmwareKind.pointAveragingChoices, id: \.self) { Text($0 == 1 ? "Off" : "\($0)×").tag($0) }
+                    }
+                    .labelsHidden()
+                    .help("The open firmware measures each point this many times and averages it before sending it: less noise in every single sweep, and each sweep takes that much longer. Mostly quiets the phase; slow drift between sweeps is what the sweep average above is for.")
+                    Text(m.pointAveraging > 1 ? "averaged on the analyser" : "averaging on the analyser")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).gridCellColumns(2)
+                }
+            }
         }
     }
 
     /// Roughly how long a sweep takes, as measured on the analyser.
     private var duration: String {
-        let seconds = Double(m.points) * (m.demo ? 0.004 : 0.019)
+        // Measured: about 19 ms a point on the stock firmware; on the open one about 12 ms, plus
+        // 8.5 ms for every extra measurement averaged on the analyser.
+        let open = m.identity?.kind.isOpen == true
+        let perPoint = m.demo ? 0.004 : open ? 0.012 + 0.0085 * Double(m.pointAveraging - 1) : 0.019
+        let seconds = Double(m.points) * perPoint
         return seconds < 1 ? "well under a second" : String(format: "about %.0f s a sweep", seconds)
     }
 }

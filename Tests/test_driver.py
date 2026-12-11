@@ -30,6 +30,12 @@ class Driver(unittest.TestCase):
         self.assertEqual(v.battery_volts(), 3.73)
         self.assertEqual(v.device_calibration(), ["load", "open", "short"])
 
+    def test_point_averaging_is_refused_on_the_stock_firmware(self):
+        v = self.open()
+        self.assertIsNone(v.open_firmware_image)
+        with self.assertRaises(vna.DeviceRefused):
+            v.set_point_averaging(4)
+
     def test_refuses_another_model(self):
         self.device.model = "NanoVNA-H"
         with self.assertRaises(OSError):

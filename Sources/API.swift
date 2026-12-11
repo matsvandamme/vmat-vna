@@ -197,7 +197,7 @@ final class APIServer {
         }
         // A count or a slot that isn't a whole number is a mistake to point out, not to guess at:
         // "slot": 0.9 must not quietly become slot 0.
-        for key in ["points", "slot", "save_slot", "averaging"] where json[key] != nil && integer(key) == nil {
+        for key in ["points", "slot", "save_slot", "averaging", "point_averaging"] where json[key] != nil && integer(key) == nil {
             return bad("\(key) must be a whole number")
         }
         for key in ["start_hz", "stop_hz", "freq_hz", "interval_s", "sweep_width_hz", "port_extension_s", "port_extension_loss_db", "swr_edges"]
@@ -259,6 +259,13 @@ final class APIServer {
             if let n = integer("averaging") {
                 guard SweepAverager.choices.contains(n) else { return bad("averaging must be 1, 2, 4, 8 or 16") }
                 m.setAveraging(n)
+            }
+            if let n = integer("point_averaging") {
+                guard FirmwareKind.pointAveragingChoices.contains(n) else { return bad("point_averaging must be 1, 2, 4, 8 or 16") }
+                guard m.identity?.kind.hasPointAveraging == true else {
+                    return refused("The analyser's firmware doesn't average points itself: the open firmware does, from image 3")
+                }
+                m.setPointAveraging(n)
             }
             if number("port_extension_s") != nil || number("port_extension_loss_db") != nil {
                 var e = m.portExtension

@@ -20,6 +20,8 @@ final class FakeShell: Shell {
     var slots: [Int: (taken: [String], sweep: (Int, Int, Int))] = [0: (["load", "open", "short"], (100_000_000, 200_000_000, 101))]
     /// The open firmware's image 3: no storage, and a calibration it can't solve is refused.
     var openFirmware = false
+    var version = "0.6.0"
+    var pointAveraging = 1
 
     /// What an uncorrected reading of g looks like.
     static func raw(_ g: Complex) -> Complex { Complex(0.05, 0.01) + Complex.polar(0.9, -0.4) * g / (Complex.one - Complex(0.1) * g) }
@@ -43,7 +45,15 @@ final class FakeShell: Shell {
         let args = words.dropFirst().compactMap { Int($0) }
         switch words.first {
         case "info": return ["Model:        \(model)", "Frequency:    50k ~ 3GHz", "Build time:   Jun 18 2025 - 13:48:38 CST"]
-        case "version": return ["0.6.0"]
+        case "version": return [version]
+        case "avg":
+            guard openFirmware || version.hasPrefix("open-") else { return ["avg?"] }
+            if let n = args.first {
+                guard (1...16).contains(n) else { return ["usage: avg [1-16]"] }
+                pointAveraging = n
+                return []
+            }
+            return ["\(pointAveraging)"]
         case "SN": return ["573638384510488E"]
         case "vbat": return ["3730 mV"]
         case "cal":
@@ -307,6 +317,36 @@ final class FakeShell: Shell {
         check(back.changed && back.range == range, "the simulated slot 2")
         equal(try sim.deviceCalibration(), ["load", "open", "short"])
         check(!(try sim.recall(slot: 5)).changed, "an empty simulated slot")
+
+        // What each firmware can do, read from its version.
+        let stock = FirmwareKind(version: "0.6.0")
+        check(stock.openImage == nil && stock.hasOwnCalibration && stock.hasSlots && !stock.hasPointAveraging, "the stock firmware")
+        for (version, image, cal, slots, avg) in [("open-0.1.1-i2", 2, false, false, false), ("open-0.2.0-i3", 3, true, false, true),
+                                                  ("open-0.4.0-i4", 4, true, true, true)] {
+            let k = FirmwareKind(version: version)
+            check(k.openImage == image && k.hasOwnCalibration == cal && k.hasSlots == slots && k.hasPointAveraging == avg, version)
+        }
+        check(FirmwareKind(version: "open-garbled").openImage == nil, "a version it can't read counts as stock")
+        check(FirmwareKind(version: "open-0.1.1-i2").deviceCalibrationProblem(slot: nil) != nil, "image 2: no calibration of its own")
+        check(FirmwareKind(version: "open-0.2.0-i3").deviceCalibrationProblem(slot: 1) != nil, "image 3: no slots")
+        check(FirmwareKind(version: "open-0.2.0-i3").deviceCalibrationProblem(slot: nil) == nil, "image 3: a calibration without a slot")
+        check(stock.deviceCalibrationProblem(slot: 1) == nil, "stock: a slot")
+
+        // Averaging on the analyser: refused on the stock firmware, sent on the open one.
+        do {
+            try vna.setPointAveraging(4)
+            check(false, "the stock firmware has no averaging of its own")
+        } catch VNAError.refused {}
+        check(!shell.log.contains("avg 4"), "nothing was sent to the stock firmware")
+        let fourShell = FakeShell()
+        fourShell.version = "open-0.4.0-i4"
+        let four = try NanoVNAF2(shell: fourShell)
+        try four.setPointAveraging(8)
+        equal(fourShell.pointAveraging, 8)
+        do {
+            try four.setPointAveraging(32)
+            check(false, "32 is refused before it is sent")
+        } catch VNAError.refused {}
 
         // The open firmware refuses what it can't do in a line that starts with the command: the
         // app reports it instead of carrying on as if it had worked.

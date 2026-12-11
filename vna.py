@@ -397,6 +397,27 @@ class NanoVNA:
         start, stop, points = self.command("sweep")[0].split()
         return int(start), int(stop), int(points)
 
+    @property
+    def open_firmware_image(self):
+        """The open firmware's image number (3 for "open-0.4.0-i3"), or None for the stock firmware."""
+        fw = self.identity.get("firmware", "")
+        if fw.startswith("open-") and "-i" in fw:
+            tail = fw.rsplit("-i", 1)[1]
+            return int(tail) if tail.isdigit() else None
+        return None
+
+    def set_point_averaging(self, n):
+        """Measure each point n times (1 to 16) and average it on the analyser: the open firmware
+        from image 3. The analyser forgets it at power-off."""
+        image = self.open_firmware_image
+        if image is None or image < 3:
+            raise DeviceRefused("this firmware doesn't average points on the analyser (the open firmware does, from image 3)")
+        if not 1 <= int(n) <= 16:
+            raise ValueError("point averaging takes 1 to 16")
+        reply = self.checked(f"avg {int(n):d}")
+        if any(line.startswith("usage") for line in reply):
+            raise DeviceRefused(" ".join(reply))
+
     def device_calibration(self):
         """What the device has measured for its own calibration, e.g. ['load', 'open', 'short']."""
         words = " ".join(self.command("cal")).split()
@@ -868,6 +889,8 @@ def main_through_app(app, args):
     elif args.cmd == "sweep":
         if args.cal:
             app.call("POST", "/settings", {"calibration": args.cal})
+        if args.avg:
+            app.call("POST", "/settings", {"point_averaging": args.avg})
         sweep = app.sweep(args.start, args.stop, args.points, raw=args.raw)
         print(f"Through VMAT VNA.app, with {'the device' + chr(39) + 's own calibration' if sweep.calibration == 'device' else 'its calibration ' + repr(sweep.calibration)}")
         if sweep.outside_device_cal:
@@ -905,6 +928,8 @@ def main(argv=None):
     how.add_argument("--raw", action="store_true", help="uncorrected readings")
     how.add_argument("--cal", metavar="NAME", help="correct with a calibration made by 'cal measure'")
     p.add_argument("--output", "-o", metavar="FILE", help="write .s1p, .s2p or .csv")
+    p.add_argument("--avg", type=int, choices=(1, 2, 4, 8, 16), metavar="N",
+                   help="measure each point N times and average it on the analyser (open firmware, image 3 on)")
 
     p = sub.add_parser("watch", help="print readings at one frequency until Ctrl-C")
     p.add_argument("--freq", type=parse_hz, required=True)
@@ -964,6 +989,8 @@ def main(argv=None):
             elif args.cmd == "status":
                 print_status(vna)
             elif args.cmd == "sweep":
+                if args.avg:
+                    vna.set_point_averaging(args.avg)
                 sweep = vna.sweep(args.start, args.stop, args.points, raw=args.raw or cal_set is not None)
                 if cal_set:
                     sweep = corrected(sweep, cal_set)

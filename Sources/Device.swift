@@ -10,6 +10,46 @@ struct DeviceIdentity: Equatable {
 
     /// For the toolbar: "NanoVNA-F V2 · 0.6.0".
     var title: String { model.replacingOccurrences(of: "_", with: " ") + " · " + firmware }
+
+    var kind: FirmwareKind { FirmwareKind(version: firmware) }
+}
+
+/// What the analyser's firmware can do, read from its version: the stock firmware ("0.6.0"), or the
+/// open firmware ("open-0.4.0-i4", image 4), whose images add abilities one by one.
+struct FirmwareKind: Equatable {
+    /// The open firmware's image number, or nil for the stock firmware.
+    let openImage: Int?
+
+    init(version: String) {
+        if version.hasPrefix("open-"), let i = version.range(of: "-i", options: .backwards),
+           let n = Int(version[i.upperBound...]) {
+            openImage = n
+        } else {
+            openImage = nil
+        }
+    }
+
+    var isOpen: Bool { openImage != nil }
+    /// The analyser's own calibration: the stock firmware, and the open firmware from image 3.
+    var hasOwnCalibration: Bool { openImage.map { $0 >= 3 } ?? true }
+    /// Save slots for it: the stock firmware, and the open firmware from image 4.
+    var hasSlots: Bool { openImage.map { $0 >= 4 } ?? true }
+    /// Each point measured several times and averaged on the analyser (`avg`): the open firmware
+    /// from image 3.
+    var hasPointAveraging: Bool { (openImage ?? 0) >= 3 }
+    static let pointAveragingChoices = [1, 2, 4, 8, 16]
+
+    /// Why this firmware can't make the analyser's own calibration, or keep it in a slot; nil
+    /// when it can. The open firmware's image 2 has no calibration, image 3 no slots.
+    func deviceCalibrationProblem(slot: Int?) -> String? {
+        if !hasOwnCalibration {
+            return "This firmware (open image \(openImage ?? 0)) has no calibration of its own: choose “Kept on this Mac”."
+        }
+        if slot != nil, !hasSlots {
+            return "This firmware (open image \(openImage ?? 0)) has no save slots: choose “No slot”. Its calibration stays until the analyser is switched off."
+        }
+        return nil
+    }
 }
 
 /// The analyser's own screen: 16-bit pixels (5 bits red, 6 green, 5 blue, low byte first), row by row.
@@ -80,6 +120,9 @@ protocol VNADevice: AnyObject {
     func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool)
     /// Keeps the analyser's own calibration and sweep in a save slot, replacing what it held.
     func save(slot: Int) throws
+    /// How many times the analyser measures each point and averages it (1 to 16), where the
+    /// firmware can (the open firmware from image 3); refused elsewhere.
+    func setPointAveraging(_ n: Int) throws
 }
 
 final class NanoVNAF2: VNADevice {
@@ -166,6 +209,13 @@ final class NanoVNAF2: VNADevice {
             throw VNAError.refused(refusal)
         }
         return lines
+    }
+
+    func setPointAveraging(_ n: Int) throws {
+        guard identity.kind.hasPointAveraging else { throw VNAError.refused("This firmware doesn't average points on the analyser") }
+        guard (1...16).contains(n) else { throw VNAError.refused("Averaging on the analyser takes 1 to 16") }
+        let reply = try checked("avg \(n)", timeout: 3)
+        if reply.contains(where: { $0.hasPrefix("usage") }) { throw VNAError.refused(reply.joined(separator: " ")) }
     }
 
     func resetCalibration() throws {

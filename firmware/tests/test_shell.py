@@ -152,6 +152,9 @@ class Image1(unittest.TestCase):
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
+                self.assertEqual(v.open_firmware_image, 1)
+                with self.assertRaises(vna.DeviceRefused):
+                    v.set_point_averaging(4)
         finally:
             proc.kill()
             proc.wait()
@@ -325,6 +328,13 @@ class Image3(unittest.TestCase):
         sixteen = scatter()
         self.assertLess(sixteen, one / 3, f"avg 16 scatters {sixteen:.5f}, avg 1 {one:.5f}")
         self.assertGreater(sixteen, one / 6, "about a quarter, as averaging 16 should give")
+
+    def test_point_averaging_through_the_driver(self):
+        self.assertEqual(self.vna.open_firmware_image, self.IMAGE)
+        self.vna.set_point_averaging(8)
+        self.assertEqual(self.vna.command("avg"), ["8"])
+        with self.assertRaises(ValueError):
+            self.vna.set_point_averaging(32)
 
     def test_a_new_range_starts_a_new_set(self):
         self.vna.command("dut open")

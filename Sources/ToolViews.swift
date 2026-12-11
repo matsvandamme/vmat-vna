@@ -170,14 +170,14 @@ struct CalibrationTool: View {
                     }
                     .glassButton(look.glass)
                     .controlSize(.small)
-                    .disabled(!m.connected)
+                    .disabled(!m.connected || m.identity?.kind.hasOwnCalibration == false)
                     .help("Make the analyser's own calibration: it then corrects inside the analyser, on its screen too, over one range of up to 301 points")
                 }
-                Text(m.deviceCal.isEmpty ? "The analyser has no calibration of its own loaded."
-                                         : "Loaded: \(m.deviceCal.joined(separator: ", ")). Slots keep it when the analyser is switched off; slot 0 is the one it starts with.")
+                Text(deviceCalText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if m.identity?.kind.hasSlots != false {
                 HStack(spacing: 8) {
                     Menu("Recall Slot") {
                         ForEach(Array(DeviceCal.slots), id: \.self) { slot in
@@ -196,6 +196,7 @@ struct CalibrationTool: View {
                 }
                 .controlSize(.small)
                 .disabled(!m.connected || m.calibrating || m.tuning)
+                }
             }
             .padding(12)
         }
@@ -330,5 +331,25 @@ private struct PortExtensionSection: View {
             .disabled(m.sweep == nil)
             .help("Put an open or a short at the end of the cable and sweep; this reads the cable's delay and loss from that sweep")
         }
+    }
+}
+
+extension CalibrationTool {
+    /// What the analyser holds of its own, and what its firmware can keep: the stock firmware and
+    /// the open firmware's images differ.
+    var deviceCalText: String {
+        let kind = m.identity?.kind
+        if let image = kind?.openImage, kind?.hasOwnCalibration == false {
+            return "This firmware (open image \(image)) has no calibration of its own: use one kept on this Mac."
+        }
+        let loaded = m.deviceCal.isEmpty ? "The analyser has no calibration of its own loaded."
+                                         : "Loaded: \(m.deviceCal.joined(separator: ", "))."
+        guard let kind, kind.isOpen else {
+            return loaded + (m.deviceCal.isEmpty ? "" : " Slots keep it when the analyser is switched off; it starts with the slot it recalled last.")
+        }
+        if !kind.hasSlots {
+            return loaded + " This firmware keeps it until the analyser is switched off: it has no save slots."
+        }
+        return loaded + " Slots 0 to 6 hold the open firmware's own calibrations, and slot 0 loads at start-up. The stock firmware's slots look empty here: they are still there, and come back when the stock firmware is put back. Saving into a slot replaces the stock calibration in it."
     }
 }

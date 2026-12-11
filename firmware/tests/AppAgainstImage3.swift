@@ -59,6 +59,12 @@ struct AppAgainstImage3 {
         try vna.finishCalibration(range)
         equal(try vna.deviceCalibration().sorted(), ["load", "open", "short", "thru"])
 
+        // Averaging on the analyser, as the app sends it on connecting and from the front panel.
+        check(vna.identity.kind.hasPointAveraging, "images 3 and 4 average points")
+        try vna.setPointAveraging(4)
+        equal(try shell.command("avg", timeout: 3), ["4"])
+        try vna.setPointAveraging(1)
+
         // Corrected: the antenna's own S11, and half the signal through (less port 2's leak,
         // which the app's steps don't take out: there is no isolation step in the stock set).
         _ = try shell.command("dut antenna", timeout: 3)
