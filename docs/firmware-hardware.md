@@ -377,6 +377,15 @@ The open firmware ran on the unit for the first time: images 1 and 2, version 0.
 
 **Speed:** a raw 301-point sweep from 1 MHz to 3 GHz with S21 takes about 4 s over USB (13 ms a point).
 
+### Image 3, the same afternoon
+
+Image 3 (`open-0.2.0-i3`) on the analyser, calibrated from VMAT VNA's Calibrate tool "In the analyser" (858 – 878 MHz, 101 points, open, short, load, through, no slot), through the app's own code.
+
+- **Speed:** 101 points with S21 in 1.31 s (13 ms a point), S11 only 0.72 s (7 ms); each calibration step about 3.4 s (two scans by the app, then the firmware's own measurement).
+- **The calibration works:** the bare port reads 1.000 at 0° corrected; the through 0 dB ± 0.17 dB and 0° ± 1°, with port 2's own match (not corrected by a one-path calibration) at 0.062 – 0.065.
+- **Scan to scan** the readings move by about 2 % of their size (0.2 dB, about 1°): the app's check of the through flagged two scans 0.08 apart (raw S21 3.5). Whether the stock firmware does the same is still to be measured.
+- **Unresolved: the load and the short read wrong after the through** had been on and off: the load 0.73 at −125° raw (0.033 when the calibration was taken), the short first 0.74 at +97° (0.88 before), then the same as an open. In between, the bare port and the through read exactly as before, so the receiver and port 1 were fine; it fits the standards losing contact (worse with each fitting). Back on stock the short read correctly again (0.881 at +98°). Firmware is not excluded until the standards read correctly on image 3 after a through: the first thing to repeat.
+
 ## Open questions and what would settle them
 
 | Question | What would settle it |

@@ -4,7 +4,7 @@ For the first time the open firmware goes on the analyser. It follows the projec
 
 Each step needs you at the analyser: update mode only starts with the middle button held while switching on. Take about 30 minutes for steps A to C, and as long again for D.
 
-**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results"; then C put stock 0.6.0 back.
+**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results"; then C put stock 0.6.0 back. Later the same day E ran (image 3) and C again: the calibration worked, but the load and short read wrong after the through, unresolved (firmware-hardware.md, "Image 3, the same afternoon"); the analyser is on stock 0.6.0.
 
 ## Before you start
 
@@ -123,7 +123,7 @@ Only after B and C went well.
 
 ## Step E: image 3, sweeps and a calibration in RAM
 
-Built and tested on the Mac only. About 20 minutes, with the open, short, load and through cable at hand.
+First run 2026-12-11 (results in firmware-hardware.md). When repeating it: after the through, put the load and the short back on and check they read as during the calibration (raw `vna.py sweep --raw`), before anything else. About 20 minutes, with the open, short, load and through cable at hand.
 
 1. Update with **image 3** (`build/firmware/image3/update.bin`). After the first start (which may keep the bootloader's screen, as in step B), switch off and on once more: the screen shows `Image: 3, sweeps and calibration (kept in RAM)` and a `Calibration: none` line.
 2. Over USB, without the app:
