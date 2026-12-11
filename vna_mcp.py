@@ -616,10 +616,13 @@ def call_tool(name, a):
             raise RuntimeError("the calibration isn't complete: " + (next_step(making_state(run)) if run else "start one first"))
         if run.get("on_device"):
             with V.NanoVNA() as vna:
-                vna.finish_device_calibration(run["start"], run["stop"], run["points"], run["slot"])
+                unsaved = vna.finish_device_calibration(run["start"], run["stop"], run["points"], run["slot"])
             STATE["making"], STATE["calibration"] = None, None
-            return {"saved": "the analyser's own", "slot": run["slot"], "in_use": "device",
+            done = {"saved": "the analyser's own", "slot": None if unsaved else run["slot"], "in_use": "device",
                     "range": {"start_hz": run["start"], "stop_hz": run["stop"], "points": run["points"]}}
+            if unsaved:
+                done["not_kept"] = unsaved  # the firmware has no storage: made and in use, not in a slot
+            return done
         raw = run["raw"]
         extra = {"isolation": raw["isolation"].s21, "through": raw["through"].s21} if run["through"] else {}
         cal = Calibration(run["name"], raw["open"].freqs, raw["open"].s11, raw["short"].s11, raw["load"].s11, **extra)

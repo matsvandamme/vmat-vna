@@ -133,7 +133,7 @@ Built and tested on the Mac only. About 20 minutes, with the open, short, load a
    python3 vna.py sweep --start 800M --stop 940M --points 141 --raw -o ~/Desktop/image3-raw.s2p
    ```
 
-3. In VMAT VNA: the Calibrate tool, **In the analyser**, 858 – 878 MHz, 101 points, with the through, **no slot**. Each step now measures for 1 to 3 seconds (the stock firmware's steps return at once). The analyser's screen shows `Calibration: open short load thru - on (RAM)` at the end.
+3. In VMAT VNA: the Calibrate tool, **In the analyser**, 858 – 878 MHz, 101 points, with the through, **no slot** (a slot is refused, and the app says so). Each standard takes longer than with the stock firmware: the app scans it twice as before, and image 3 then measures it a third time itself (the stock firmware's step only copies the last scan), so about 4 s a standard at 101 points. The analyser's screen shows `Calibration: open short load thru - on (RAM)` at the end.
 4. Check the calibration with the standards themselves: with the load on, SWR near 1.0 and return loss above 35 dB; with the open and the short, |S11| near 1 on opposite sides of the Smith chart; with the through, S21 near 0 dB and 0°.
 5. Then the antenna, against the same antenna measured with your stock-firmware calibration (redo "868MHz ISM" first, see the bench results): the two sweeps should agree within the noise.
 6. What image 3 doesn't do yet: it has no storage (a slot is refused, and the calibration is gone at power-off), and port 2 still overloads below about 20 MHz.

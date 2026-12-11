@@ -507,7 +507,9 @@ class NanoVNA:
     def finish_device_calibration(self, start, stop, points, slot=None):
         """Work out the device's own calibration, switch it on and keep it in `slot` if given.
 
-        The device is left on this range afterwards: its calibration holds only there.
+        The device is left on this range afterwards: its calibration holds only there. Returns
+        None, or why the slot was refused (the open firmware's image 3 has no storage): the
+        calibration is made and in use all the same.
         """
         if slot is not None and slot not in SLOTS:
             raise ValueError("the device has slots 0 to 6")
@@ -519,7 +521,11 @@ class NanoVNA:
         self._correction_off = False
         self._moved = False
         if slot is not None:
-            self.save(slot)
+            try:
+                self.save(slot)
+            except DeviceRefused as e:
+                return str(e)
+        return None
 
     def watch(self, freq, raw=False):
         """One averaged reading at a single frequency: (s11, s21)."""
@@ -828,7 +834,7 @@ def measure_device_calibration(vna, start, stop, points, through=False, slot=Non
     for k, standard in enumerate(steps):
         prompt(f"Connect {words[standard]}, then press Return. ")
         vna.device_calibration_step(standard, start, stop, points, first=k == 0)
-    vna.finish_device_calibration(start, stop, points, slot)
+    return vna.finish_device_calibration(start, stop, points, slot)
 
 
 def main_through_app(app, args):
@@ -991,9 +997,12 @@ def main(argv=None):
                 vna.save(args.slot)
                 print(f"Saved the device's own calibration in slot {args.slot}")
             elif args.cmd == "cal" and args.action == "device":
-                measure_device_calibration(vna, args.start, args.stop, args.points, args.through, args.save)
-                print("The device's own calibration is made and switched on"
-                      + (f"; kept in slot {args.save}" if args.save is not None else "; not kept in a slot, so it is lost at power-off"))
+                unsaved = measure_device_calibration(vna, args.start, args.stop, args.points, args.through, args.save)
+                if unsaved:
+                    print(f"The device's own calibration is made and switched on, but not kept in slot {args.save}: {unsaved}")
+                else:
+                    print("The device's own calibration is made and switched on"
+                          + (f"; kept in slot {args.save}" if args.save is not None else "; not kept in a slot, so it is lost at power-off"))
             elif args.cmd == "cal":
                 c = measure_calibration(vna, args.name, args.start, args.stop, args.points, args.through)
                 print(f"Saved {save_calibration(c)}")

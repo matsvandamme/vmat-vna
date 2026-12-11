@@ -284,6 +284,16 @@ class Image3(unittest.TestCase):
             self.vna.finish_device_calibration(self.START, self.STOP, 51)
         self.assertIn("usage: cal", " ".join(self.vna.command("cal bogus")))
 
+    def test_a_slot_refused_after_the_calibration_is_made(self):
+        # vna.py cal device --save 1 on image 3: the calibration is made and in use, the slot is
+        # refused, and that comes back as a warning rather than an error that hides the calibration.
+        for standard in ("open", "short", "load"):
+            self.vna.command("dut " + standard)
+            self.vna.device_calibration_step(standard, self.START, self.STOP, 51, first=standard == "open")
+        unsaved = self.vna.finish_device_calibration(self.START, self.STOP, 51, slot=1)
+        self.assertTrue(unsaved.startswith("save: "), unsaved)
+        self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
+
     def test_a_new_range_starts_a_new_set(self):
         self.vna.command("dut open")
         self.vna.device_calibration_step("open", self.START, self.STOP, 51, first=True)
