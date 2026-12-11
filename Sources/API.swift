@@ -236,24 +236,22 @@ final class APIServer {
 
         case ("POST", "/settings"):
             guard m.connected else { return refused("The analyser isn't connected") }
+            // Everything checked first, then the calibration, range and points changed as one.
+            var source: CalSource?
             if let name = json["calibration"] as? String {
                 if name == "device" {
-                    m.setCalSource(.device)
+                    source = .device
                 } else if m.calSets.contains(where: { $0.name == name }) {
-                    m.setCalSource(.set(name))
+                    source = .set(name)
                 } else {
                     return refused("There is no calibration named “\(name)”")
                 }
             }
-            if let lock = m.sweepLock, number("start_hz") != nil || number("stop_hz") != nil || integer("points") != nil {
-                return refused(lock)
+            if let points = integer("points"), !(SweepPlan.minPoints...1601).contains(points) {
+                return bad("points must be \(SweepPlan.minPoints) to 1601")
             }
-            if number("start_hz") != nil || number("stop_hz") != nil {
-                m.setRange(start: number("start_hz") ?? m.start, stop: number("stop_hz") ?? m.stop)
-            }
-            if let points = integer("points") {
-                guard (SweepPlan.minPoints...1601).contains(points) else { return bad("points must be \(SweepPlan.minPoints) to 1601") }
-                m.setPoints(points)
+            if let problem = m.change(calibration: source, start: number("start_hz"), stop: number("stop_hz"), points: integer("points")) {
+                return refused(problem)
             }
             if let continuous = json["continuous"] as? Bool { m.setContinuous(continuous) }
             if let n = integer("averaging") {

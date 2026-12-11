@@ -149,15 +149,15 @@ Faster sweeps and more points per scan, a raw-data command that does not depend 
 | M5 | API and MCP | Local API, MCP server, one-click setup for assistants. |
 | M6 | Logging and the other use cases | Logging over time, then filter, cable and component tools. |
 | F1 | Firmware study | The report of 5.2, written alongside M1 to M3. |
-| F2 | Firmware | Images 1 (display, USB) and 2 (receiver, raw readings) are built and tested on the Mac, not yet on the analyser: `firmware/`, [firmware-bench.md](firmware-bench.md), [firmware-plan.md](firmware-plan.md). |
+| F2 | Firmware | Images 1 (display, USB), 2 (receiver, raw readings), 3 (sweeps and calibration in RAM) and 4 (save slots in internal flash), with averaging from 0.4.0; all four ran on the analyser: `firmware/`, [firmware-bench.md](firmware-bench.md), [firmware-plan.md](firmware-plan.md). |
 
 Each milestone is checked on the real device before the next one starts.
 
 Where it stands, 2026-12-11: M0 to M6 are built, plus averaging, port extension, chart scales and zoom, the built-in help and the tour.
 
-On the real analyser: M3 (calibrations made by the owner with the wizard); M4 tuning, limits, kept sweeps and markers, and M5's API and MCP server, through the app; the device's own calibration and save slots (the flow run with the open port as every standard, not saved); M6 logging, and the filter, cable and component read-outs on the open port. Only in demo mode so far: a real antenna tuned, a filter or cable measured, a through calibration (corrected S21), and the help and tour. The device's measured behaviour is in docs/device-protocol.md.
+On the real analyser: M3 (calibrations made by the owner with the wizard, remade after new SMA connectors were fitted); M4 tuning, limits, kept sweeps and markers, and M5's API and MCP server, through the app; the device's own calibration with real standards, including the through, and its save slots; M6 logging, and the filter, cable and component read-outs on the open port. Only in demo mode so far: a real antenna tuned, a filter or cable measured, a through calibration made on the Mac, and the help and tour. The device's measured behaviour is in docs/device-protocol.md.
 
-Firmware, 2026-12-11: images 1 and 2 ran on the analyser (recovery rehearsed first, stock 0.6.0 put back afterwards; docs/firmware-bench.md). Image 3, sweeps and a calibration that the app's device calibration drives unchanged, ran on the analyser the same afternoon; image 4 adds seven save slots in internal flash and is built and tested on the Mac (docs/firmware-plan.md).
+Firmware, 2026-12-11: images 1 to 4 ran on the analyser (recovery rehearsed first; docs/firmware-bench.md, steps A to G). Image 3's sweeps and calibration are driven unchanged by the app's device calibration; image 4 keeps seven save slots in the stock slot area, and slot 0 is recalled at power-on; 0.4.0 adds averaging on the analyser (`avg`), which the app sets as "Per point". Image 4 0.4.0 is on the analyser now. Next: image 5, the screen and touch (docs/firmware-plan.md).
 
 ## 7. Open points
 

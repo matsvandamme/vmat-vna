@@ -905,6 +905,33 @@ final class VNAModel: ObservableObject {
     }
 
     func setCalSource(_ source: CalSource) {
+        // A sweep outside the calibration is refused, and that would stop the log: say so instead.
+        if logging, let problem = logProblem(source, start: start, stop: stop) { message = problem; return }
+        applyCalSource(source)
+    }
+
+    /// For the local API: the calibration, range and points changed as one, so no sweep runs
+    /// with the new calibration over the old range in between. The reason it can't be done, or nil.
+    func change(calibration source: CalSource?, start newStart: Double?, stop newStop: Double?, points newPoints: Int?) -> String? {
+        if newStart != nil || newStop != nil || newPoints != nil, let lock = sweepLock { return lock }
+        if logging, let problem = logProblem(source ?? calSource, start: newStart ?? start, stop: newStop ?? stop) { return problem }
+        together {
+            if let source { applyCalSource(source) }
+            if newStart != nil || newStop != nil { setRange(start: newStart ?? start, stop: newStop ?? stop) }
+            if let newPoints { setPoints(newPoints) }
+        }
+        return nil
+    }
+
+    /// Why a log running over this range would stop with this calibration, or nil.
+    private func logProblem(_ source: CalSource, start: Double, stop: Double) -> String? {
+        guard case let .set(name) = source, let set = calSets.first(where: { $0.name == name }),
+              start < set.start || stop > set.stop else { return nil }
+        return "That would stop the log: calibration “\(name)” covers \(Fmt.hz(set.start, maxDecimals: 3)) to "
+            + "\(Fmt.hz(set.stop, maxDecimals: 3)), and the sweep would be outside it. Keep the sweep inside the calibration, or stop the log first."
+    }
+
+    private func applyCalSource(_ source: CalSource) {
         guard source != calSource else { return }
         calSource = source
         if !demo { Prefs.store.set(source.stored, forKey: "calSource") }
