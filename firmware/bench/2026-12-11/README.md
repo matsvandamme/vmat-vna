@@ -13,6 +13,8 @@ Taken over USB with `vna.py`, port 2 empty unless said otherwise. Nothing here i
 | `ratios-open.txt`, `open.s2p` | the open standard on port 1 |
 | `ratios-through.txt`, `through.s2p` | the through cable from port 1 to port 2 |
 
+`stock-060/` holds the same load read back on the stock 0.6.0 firmware afterwards, raw, over four ranges (JSON: frequencies and S11 as re, im pairs).
+
 `ratios-*.txt` hold the receiver states at 10 MHz, 100 MHz, 868 MHz and 2.4 GHz; the `.s2p` files a
 301-point sweep from 1 MHz to 3 GHz (S12 and S22 written as 0).
 

@@ -4,7 +4,7 @@ For the first time the open firmware goes on the analyser. It follows the projec
 
 Each step needs you at the analyser: update mode only starts with the middle button held while switching on. Take about 30 minutes for steps A to C, and as long again for D.
 
-**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); C was skipped and image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results". The analyser was left on image 2.
+**Done on 2026-12-11:** A passed; B passed (see the first-start note in step B); image 2 went on straight after image 1, since recovery works from any image; D passed, with the data in `firmware/bench/2026-12-11/` and the findings in [firmware-hardware.md](firmware-hardware.md), "Bench results"; then C put stock 0.6.0 back.
 
 ## Before you start
 
