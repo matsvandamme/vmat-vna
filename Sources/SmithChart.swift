@@ -53,7 +53,7 @@ struct SmithChart: View {
                             trace(&context, g, r.sweep, size, ReferenceStyle.color(r.style), ReferenceStyle.stroke(r.style))
                         }
                         if let sweep {
-                            trace(&context, g, sweep, size, Brand.accent, StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                            trace(&context, g, sweep, size, Brand.accent, StrokeStyle(lineWidth: 2, lineJoin: .round))
                             markers(&context, g)
                         }
                     }
@@ -112,15 +112,42 @@ struct SmithChart: View {
                        _ color: Color, _ style: StrokeStyle) {
         var path = Path()
         var pen = false
+        var lo = CGPoint(x: CGFloat.infinity, y: CGFloat.infinity), hi = CGPoint(x: -CGFloat.infinity, y: -CGFloat.infinity)
+        var sum = CGPoint.zero
+        var count = 0
         for s in sweep.s11 {
             guard s.re.isFinite, s.im.isFinite else { pen = false; continue }
             let p = g.point(s)
             if pen { path.addLine(to: p) } else { path.move(to: p) }
             pen = true
+            lo = CGPoint(x: min(lo.x, p.x), y: min(lo.y, p.y))
+            hi = CGPoint(x: max(hi.x, p.x), y: max(hi.y, p.y))
+            sum = CGPoint(x: sum.x + p.x, y: sum.y + p.y)
+            count += 1
         }
+        guard count > 0 else { return }
         var inner = context
         inner.clip(to: Path(CGRect(origin: .zero, size: size)))
-        inner.stroke(path, with: .color(color), style: style)
+        // A trace that stays on one spot (a good open, short or load through a calibration) is a
+        // line of no length, which draws nothing: it is shown as a dot instead.
+        if hi.x - lo.x < 6 && hi.y - lo.y < 6 {
+            let c = CGPoint(x: sum.x / CGFloat(count), y: sum.y / CGFloat(count))
+            let dot = Path(ellipseIn: CGRect(x: c.x - 6, y: c.y - 6, width: 12, height: 12))
+            inner.fill(dot, with: .color(color))
+            inner.stroke(dot, with: .color(Brand.card), lineWidth: 1.5)
+            return
+        }
+        // A halo in the chart's own colour underneath, so a trace along the outer circle or a grid
+        // line (an open or a short, a cable's spiral) stands out from it.
+        var halo = style
+        halo.lineWidth = style.lineWidth + 3
+        halo.lineCap = .round
+        halo.lineJoin = .round
+        halo.dash = []
+        inner.stroke(path, with: .color(Brand.card), style: halo)
+        var line = style
+        line.lineCap = .round
+        inner.stroke(path, with: .color(color), style: line)
     }
 
     private func markers(_ context: inout GraphicsContext, _ g: SmithGeometry) {
