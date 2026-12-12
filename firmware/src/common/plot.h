@@ -57,6 +57,12 @@ uint8_t plot_vf(void);
 void plot_set_vf(uint8_t percent);
 bool plot_tdr_peak(double *metres, double *size);
 
+/* The sweep on the screen, for a file: how many points, whether raw (uncorrected), and whether
+ * every point has S21; then point i as measured (frequency, S11, and S21 or zeros), the electrical
+ * delay taken out. S11 is kept to 1/8192, S21 to 0.01 dB and 0.01 degree. */
+uint16_t plot_file_points(bool *raw, bool *with_s21);
+void plot_file_point(uint16_t i, uint32_t *hz, struct cplx *s11, struct cplx *s21);
+
 /* The screen's running average over the last 1 to 16 sweeps of the same range (only the screen). */
 uint8_t plot_avg_sweeps(void);
 void plot_set_avg_sweeps(uint8_t n);

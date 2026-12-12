@@ -59,9 +59,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.2-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.3-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.2-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.3-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -78,7 +78,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.2-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.3-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -141,7 +141,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.5.2-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.5.3-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -156,7 +156,7 @@ class Driver(unittest.TestCase):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
         self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
-        self.assertEqual(self.vna.command("version"), ["open-0.5.2-i2"], "the shell is in step afterwards")
+        self.assertEqual(self.vna.command("version"), ["open-0.5.3-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
@@ -185,7 +185,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.5.2-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.5.3-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -241,7 +241,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.2-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.3-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -702,9 +702,10 @@ class Image5(Image4):
         self.assertEqual(self.vna.command("sweep"), ["885000000 905000000 201"])
         self.assertIn(self.rgb565(255, 120, 90), self.colours(self.screen(), 100, 90, 700, 106), "the reason, in red")
         self.press(*self.key(4, 0))  # cancel
-        # Pause from the menu (its last button); a tap beside the panel closes it.
+        # Pause from the menu (More, then its first button); a tap beside the panel closes it.
         self.press(*self.button(4))
-        self.press(*self.button(6))
+        self.press(*self.button(6))  # More
+        self.press(*self.button(0))  # Pause
         self.press(*self.MENU_TAP)
         self.vna.command("dut idle 30")
         before = self.screen()
@@ -1326,6 +1327,105 @@ class Image5(Image4):
                 return [reply]
         tail = self.read_until(PROMPT, 15).decode()[:-len(PROMPT)]
         return [l.strip() for l in tail.split("\r\n") if l.strip()]
+
+    def test_sweeps_as_files(self):
+        d = os.path.dirname(SERVER_5)
+        img_path, out_path = os.path.join(d, "drive-f.img"), os.path.join(d, "drive-f-out.img")
+        img = self.analyser_layout_image()
+        with open(img_path, "wb") as f:
+            f.write(img)
+        _, _, before_files = self.fsck(img)
+        self.vna.command(f"dut drive load {img_path}")
+        self.assertIn("no sweep on the screen", " ".join(self.vna.command("file save")))
+        self.assertEqual(self.drive_writes(), {}, "nothing written for it")
+        # A corrected 801-point sweep in parts as the app takes it, with a delay on the screen.
+        self.vna.command("dut errors off")
+        self.vna.command("dut antenna")
+        self.vna.command("edelay 1500")
+        measured = []
+        for k in range(4):
+            start = 768000000 + k * 50000000
+            measured += self.vna.command(f"scan {start} {start + 49750000} 200 7", timeout=30)
+        self.assertEqual(self.vna.command("file save"), ["SWEEP001.S2P"])
+        files = self.vna.command("files")
+        self.assertIn("NEAR.DAT 100", files, "the other plain files listed")
+        self.assertNotIn("SYSTEM~1", " ".join(files), "not folders")
+        size = int(next(l for l in files if l.startswith("SWEEP001.S2P")).split()[1])
+        free = int(files[-1].split()[1])
+        # Read back over USB as the app does: exactly size bytes, framed as capture.
+        os.write(self.vna.fd, b"file read SWEEP001.S2P\r")
+        echo = b"file read SWEEP001.S2P\r\n"
+        got = self.read_until(PROMPT, 10)
+        text = got[len(echo):-len(PROMPT)]
+        self.assertEqual(len(text), size)
+        self.vna.command(f"dut drive save {out_path}")
+        after = open(out_path, "rb").read()
+        problems, lost, on_drive = self.fsck(after)
+        self.assertEqual((problems, lost), ([], set()))
+        self.assertEqual(on_drive.pop("/SWEEP001.S2P"), text, "the same bytes on the drive")
+        self.assertEqual(on_drive, before_files, "every other file as it was")
+        # As measured, the delay taken out: within the screen's resolution of what scan printed.
+        sweep = vna.read_touchstone(text.decode())
+        self.assertEqual(len(sweep), 800)
+        worst = 0
+        for line, f, s11, s21 in zip(measured, sweep.freqs, sweep.s11, sweep.s21):
+            n = line.split()
+            self.assertEqual(int(n[0]), round(f))
+            worst = max(worst, abs(complex(float(n[1]), float(n[2])) - s11))
+        self.assertLess(worst, 3e-4, f"S11 within the screen's 1/8192: {worst}")
+        self.assertTrue(text.startswith(b"! VMAT VNA open firmware open-0.5.3-i5"), text[:60])
+        self.vna.command("edelay 0")
+        # Numbered on; then deleted, its clusters free again; another program's file refused.
+        self.assertEqual(self.vna.command("file save"), ["SWEEP002.S2P"])
+        free2 = int(self.vna.command("files")[-1].split()[1])
+        self.assertLess(free2, free)
+        self.assertEqual(self.vna.command("file delete SWEEP001.S2P"), [])
+        self.assertIn("file delete: no such file", " ".join(self.vna.command("file delete SWEEP001.S2P")))
+        # Files whose FAT entries are in block 0 (macOS's, the stock firmware's) and folders aren't.
+        written = self.drive_writes()
+        for name, why in (("_UPDAT~6.BIN", "delete it on the Mac"), ("SYSTEM~1", "no such file")):
+            self.assertIn(why, " ".join(self.vna.command(f"file delete {name}")), name)
+        self.assertEqual(self.drive_writes(), written, "nothing written for them")
+        self.vna.command(f"dut drive save {out_path}")
+        problems, lost, on_drive = self.fsck(open(out_path, "rb").read())
+        self.assertEqual((problems, lost), ([], set()))
+        self.assertEqual(set(on_drive) - set(before_files), {"/SWEEP002.S2P"})
+        self.assertEqual(self.vna.command("file save"), ["SWEEP003.S2P"], "numbered past the highest")
+        # Saved until refused: what is left still takes an update.bin.
+        names = []
+        for _ in range(40):
+            reply = self.vna.command("file save")
+            if reply[0].startswith("file save:"):
+                self.assertIn("kept free for firmware updates", reply[0])
+                break
+            names.append(reply[0])
+        else:
+            self.fail("never refused")
+        self.vna.command(f"dut drive save {out_path}")
+        full = open(out_path, "rb").read()
+        image = open(os.path.join(d, "..", "image5", "update.bin"), "rb").read()
+        self.assertEqual(self.send_update(image)[-1], "update: written; `restart` installs it")
+        # While it waits, the FAT isn't rewritten for anything else; it may go itself.
+        written = self.drive_writes()
+        self.assertIn("update is waiting", " ".join(self.vna.command("file save")))
+        self.assertIn("update is waiting", " ".join(self.vna.command(f"file delete {names[0]}")))
+        self.assertEqual(self.drive_writes(), written, "nothing written meanwhile")
+        self.assertEqual(self.vna.command("file delete update.bin"), [])
+        self.vna.command(f"dut drive save {img_path}")
+        problems, lost, on_drive = self.fsck(open(img_path, "rb").read())
+        self.assertEqual((problems, lost, "/UPDATE.BIN" in on_drive), ([], set(), False))
+        # A power loss in a delete harms only the block being written: the root's first block (the
+        # entry goes first), or then the FAT's (block 1, where every chain this firmware writes is).
+        for cut, damaged in ((0, {17}), (1, {1, 17})):
+            self.vna.command(f"dut drive load {out_path}")
+            self.vna.command(f"dut drive fail {cut}")
+            self.assertIn("file delete:", " ".join(self.vna.command(f"file delete {names[0]}")))
+            self.vna.command(f"dut drive save {img_path}")
+            cutimg = open(img_path, "rb").read()
+            changed = {b for b in range(512) if cutimg[b * 4096:(b + 1) * 4096] != full[b * 4096:(b + 1) * 4096]}
+            self.assertEqual(changed, damaged, f"cut at write {cut}")
+        for p in (img_path, out_path):
+            os.remove(p)
 
     def test_update_over_usb(self):
         d = os.path.dirname(SERVER_5)

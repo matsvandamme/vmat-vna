@@ -32,10 +32,25 @@ int drive_list(void (*each)(const char *name, uint32_t size, uint8_t attributes,
  * and the root directory the entry, in that order. A power loss before then leaves the volume as it
  * was; between the two, clusters marked used that no file holds. Each returns NULL, or why not, and
  * after an error the file is abandoned. The name is 8.3 ("UPDATE.BIN"); a file of that name already
- * there is refused. */
-const char *drive_create_begin(const char *name, uint32_t size);
+ * there is refused, and so is one that would leave less than keep_free bytes free after it. */
+const char *drive_create_begin(const char *name, uint32_t size, uint32_t keep_free);
 const char *drive_create_write(const uint8_t *data, uint32_t n);
 const char *drive_create_finish(uint32_t crc);
 void drive_create_abandon(void);
+
+
+/* Bytes in whole free blocks the writer may use: what files can still take. -1: unreadable. */
+int32_t drive_free_bytes(void);
+
+/* Whether the root holds a file of this 8.3 name. */
+bool drive_has(const char *name);
+
+/* A root file's bytes, exactly its size, through out a sector at a time; its size, or -1 when
+ * there is no such file. Anything unreadable on the way goes out as 0xFF. */
+int32_t drive_read_file(const char *name, void (*out)(const uint8_t *p, uint32_t n));
+
+/* Deletes a root file this firmware wrote (its whole chain inside the window): the entry marked
+ * deleted first, then its chain freed in the FAT. NULL, or why not. */
+const char *drive_delete(const char *name);
 
 #endif

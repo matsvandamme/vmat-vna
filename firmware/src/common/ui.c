@@ -6,6 +6,8 @@
 
 #include "engine.h"
 #include "out.h"
+#include "drive.h"
+#include "files.h"
 #include "plot.h"
 #include "storage.h"
 #include "sweep.h"
@@ -273,14 +275,14 @@ static void finish_calibration(uint32_t now)
 /* The panel's menus, then the screens that take the whole screen. */
 enum screen {
     SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_SCREEN, SCREEN_CABLE, SCREEN_MARKERS,
-    SCREEN_SEARCH,
+    SCREEN_SEARCH, SCREEN_MORE,
     SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
     SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
 };
 enum action {
     DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
     DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP, DO_KEEP,
-    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP, DO_SWEEPS,
+    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP, DO_SWEEPS, DO_SAVE_SWEEP,
 };
 static int format_slot;  /* the plot whose format is being chosen */
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER, FIELD_CW, FIELD_VF };
@@ -352,7 +354,12 @@ static void build(enum screen s)
             }
             v[k] = 0;
         }
-        add(running ? "Pause" : "Run", DO_RUN, 0, !running);  /* a tap beside the panel closes it */
+        add("More", DO_OPEN, SCREEN_MORE, false);  /* a tap beside the panel closes it */
+        break;
+    case SCREEN_MORE:
+        add(running ? "Pause" : "Run", DO_RUN, 0, !running);
+        add("Save sweep", DO_SAVE_SWEEP, 0, false);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
     case SCREEN_MARKERS: {
         static const char *const names[] = {"Marker 1", "Marker 2", "Marker 3", "Marker 4"};
@@ -902,6 +909,22 @@ void ui_update_ended(const char *why)
     else note("Update written", "it installs when the analyser restarts", "(restart, or switch off and on)", SCREEN_NONE);
 }
 
+/* Menu, More, Save sweep: the sweep on the screen as the next SWEEPnnn file on the drive. A second
+ * or two of writing, with nothing else going on, so a page says so first. */
+static void save_sweep(void)
+{
+    screen_now = SCREEN_NOTE;
+    whole_screen("Saving the sweep");
+    text_center(120, "to the analyser's drive", DIM, 2);
+    char name[13], room[40];
+    const char *why = files_save_sweep(name);
+    int32_t left = drive_free_bytes() - (int32_t)FILES_KEEP_FREE;
+    size_t k = fmt_u32(room, (uint32_t)(left > 0 ? left / 1024 : 0));
+    memcpy(room + k, " KB left for files", 19);
+    if (why) note("Not saved", why, "nothing was written", SCREEN_MORE);
+    else note("Saved", name, room, SCREEN_NONE);
+}
+
 /* A message from the calibration ("cal done: needs ...") without its command's name. */
 static const char *bare(const char *why)
 {
@@ -1057,6 +1080,9 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
         case DO_RUN:
             running = !running;
             break;
+        case DO_SAVE_SWEEP:
+            save_sweep();
+            return;
         case DO_FIELD:
             open_keypad((enum field)b->arg);
             return;

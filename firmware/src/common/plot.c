@@ -1191,6 +1191,24 @@ bool plot_place_marker(int x, int y)
     return true;
 }
 
+uint16_t plot_file_points(bool *raw, bool *with_s21)
+{
+    *raw = shown_raw;
+    *with_s21 = count > 0;
+    for (uint16_t i = 0; i < count; i++)
+        if (s21_db[i] == S21_NONE) *with_s21 = false;
+    return count;
+}
+
+void plot_file_point(uint16_t i, uint32_t *hz, struct cplx *s11, struct cplx *s21)
+{
+    double f = first_hz + step_hz * i;
+    *hz = frequency_of(i);
+    /* As measured: the electrical delay the screen turns them by, taken out again. */
+    *s11 = turned((struct cplx){(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE}, f, -edelay_ps);
+    *s21 = s21_db[i] == S21_NONE ? (struct cplx){0, 0} : turned(s21_at(i), f, -edelay_ps);
+}
+
 void plot_set_edelay(int32_t ps)
 {
     if (ps == edelay_ps) return;

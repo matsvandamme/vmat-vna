@@ -15,6 +15,7 @@
 #endif
 #if IMAGE >= 5
 #include "drive.h"
+#include "files.h"
 #include "plot.h"
 #include "storage.h"
 #include "ui.h"
@@ -905,6 +906,71 @@ static void cmd_drive(int argc, char **argv)
     drive_list(list_one, 0);
 }
 
+/* `files`: the plain files in the drive's root as "NAME size", then "free {bytes}": what saved
+ * sweeps can still take (what is kept free for updates left out). `file read NAME`: its bytes,
+ * framed as `capture` (the echo, exactly its size in bytes, the prompt); the size is the one
+ * `files` gave. `file delete NAME`: one this firmware wrote. `file save`: the sweep on the screen as
+ * the next SWEEPnnn.S1P or .S2P, and its name. A refusal is "file ...: why". */
+static void list_plain(const char *name, uint32_t size, uint8_t attributes, uint16_t cluster, void *ctx)
+{
+    (void)cluster;
+    (void)ctx;
+    if (attributes & 0x1E) return;  /* hidden, system, label, folder */
+    out_str(name);
+    out_char(' ');
+    out_u32(size);
+    out_crlf();
+}
+
+static void cmd_files(int argc, char **argv)
+{
+    (void)argv;
+    if (argc != 0) {
+        out_line("usage: files");
+        return;
+    }
+    if (drive_list(list_plain, 0) < 0) {
+        out_line("files: the drive can't be read");
+        return;
+    }
+    int32_t room = drive_free_bytes();
+    out_str("free ");
+    out_u32(room > (int32_t)FILES_KEEP_FREE ? (uint32_t)room - FILES_KEEP_FREE : 0);
+    out_crlf();
+}
+
+static void file_out(const uint8_t *p, uint32_t n) { out_write((const char *)p, n); }
+
+static void cmd_file(int argc, char **argv)
+{
+    const char *why = 0;
+    if (argc == 2 && strcmp(argv[0], "read") == 0) {
+        if (drive_read_file(argv[1], file_out) < 0) out_line("file read: no such file");
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "delete") == 0) {
+        /* Itself it may go (its entry goes first); nothing else while it waits. */
+        char want[13];
+        size_t k = 0;
+        for (; argv[1][k] && k < 12; k++) want[k] = (char)(argv[1][k] >= 'a' && argv[1][k] <= 'z' ? argv[1][k] - 32 : argv[1][k]);
+        want[k] = 0;
+        why = strcmp(want, "UPDATE.BIN") != 0 && drive_has("UPDATE.BIN") ? FILES_UPDATE_WAITING : drive_delete(argv[1]);
+    } else if (argc == 1 && strcmp(argv[0], "save") == 0) {
+        char name[13];
+        why = files_save_sweep(name);
+        if (!why) out_line(name);
+    } else {
+        out_line("usage: file read|delete {NAME} | file save");
+        return;
+    }
+    if (why) {
+        out_str("file ");
+        out_str(argv[0]);
+        out_str(": ");
+        out_line(why);
+    }
+}
+
 /* `update {size} {crc32}`: a new firmware for the bootloader, written as update.bin on its drive;
  * it takes it at the next start (`restart`). size bytes follow in pieces of UPDATE_PIECE: the
  * analyser answers "ready" once it has checked what it can, then "ok" after each piece, so the host
@@ -940,7 +1006,7 @@ static void cmd_update(int argc, char **argv)
         out_line("usage: update {size, 1024 to 229376} {crc32, hex}");
         return;
     }
-    const char *why = drive_create_begin("UPDATE.BIN", size);
+    const char *why = drive_create_begin("UPDATE.BIN", size, 0);
     if (why) {
         out_str("update: ");
         out_line(why);
@@ -1033,6 +1099,8 @@ const struct shell_cmd commands[] = {
     {"capture", "usage: capture", cmd_capture},
     {"drive", "usage: drive [read {sector} {count}]: the SPI flash's FAT volume", cmd_drive},
     {"update", "usage: update {size} {crc32}: a new firmware, written as update.bin on the drive", cmd_update},
+    {"files", "usage: files: the files on the drive, and the room left", cmd_files},
+    {"file", "usage: file read|delete {NAME} | file save: a file on the drive", cmd_file},
     {"restart", "usage: restart: start again through the bootloader (it installs update.bin)", cmd_restart},
     {"view", "usage: view [sweep|smith|tdr]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},

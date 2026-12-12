@@ -150,7 +150,7 @@ static void cmd_dut(int argc, char **argv)
             size_t n = f ? fread(data, 1, sizeof data, f) : 0;
             if (f) fclose(f);
             uint32_t crc = argc == 5 ? (uint32_t)strtoul(argv[4], 0, 16) : storage_crc32(0, data, (uint32_t)n);
-            const char *why = drive_create_begin(argv[2], (uint32_t)n);
+            const char *why = drive_create_begin(argv[2], (uint32_t)n, 0);
             for (size_t k = 0; !why && k < n; k += 1000) why = drive_create_write(data + k, (uint32_t)(n - k < 1000 ? n - k : 1000));
             if (!why) why = drive_create_finish(crc);
             out_line(why ? why : "ok");

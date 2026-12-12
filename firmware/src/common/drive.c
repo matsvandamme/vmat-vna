@@ -144,7 +144,41 @@ static bool fat_entry(uint16_t cluster, uint16_t *v)
     return true;
 }
 
-const char *drive_create_begin(const char *name, uint32_t size)
+/* The clusters this writer may use, from lowest to one before past: their data and FAT entries
+ * inside the window (not the FAT sectors in block 0, nothing past the chip). c.d is read. */
+static void window(uint32_t *lowest, uint32_t *past)
+{
+    *lowest = DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS > c.d.reserved ? (DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS - c.d.reserved) * 256u : 2;
+    if (*lowest < 2) *lowest = 2;
+    *past = c.d.clusters + 2;
+    uint32_t fits = (DRIVE_CHIP_SECTORS - c.d.data_sector) / c.d.per_cluster + 2;
+    if (fits < *past) *past = fits;
+}
+
+static uint32_t cluster_sector(uint16_t cluster);
+static bool fat_entry(uint16_t cluster, uint16_t *v);
+
+/* Bytes in whole free blocks inside the window: what files can still take. -1: unreadable. */
+int32_t drive_free_bytes(void)
+{
+    if (drive_info(&c.d) || c.d.fat_bits != 16 || c.d.per_cluster > DRIVE_BLOCK_SECTORS || DRIVE_BLOCK_SECTORS % c.d.per_cluster)
+        return -1;
+    uint32_t lowest, past, per_block = DRIVE_BLOCK_SECTORS / c.d.per_cluster, run = 0, blocks = 0;
+    window(&lowest, &past);
+    for (uint32_t k = lowest; k < past; k++) {
+        uint16_t v;
+        if (!fat_entry((uint16_t)k, &v)) return -1;
+        if (v != 0) run = 0;
+        else if (run > 0 || cluster_sector((uint16_t)k) % DRIVE_BLOCK_SECTORS == 0) run++;
+        if (run == per_block) {
+            blocks++;
+            run = 0;
+        }
+    }
+    return (int32_t)(blocks * DRIVE_BLOCK);
+}
+
+const char *drive_create_begin(const char *name, uint32_t size, uint32_t keep_free)
 {
     c.open = false;
     c.loaded = -1;
@@ -194,12 +228,16 @@ const char *drive_create_begin(const char *name, uint32_t size)
     uint32_t per_cluster_bytes = 512u * c.d.per_cluster, per_block = DRIVE_BLOCK_SECTORS / c.d.per_cluster;
     uint32_t file = (size + per_cluster_bytes - 1) / per_cluster_bytes;
     uint32_t need = (file + per_block - 1) / per_block * per_block;
-    uint32_t lowest = DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS > c.d.reserved
-                          ? (DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS - c.d.reserved) * 256u : 2;
-    if (lowest < 2) lowest = 2;
-    uint32_t past = c.d.clusters + 2;  /* one past the last cluster the volume has */
-    uint32_t fits = (DRIVE_CHIP_SECTORS - c.d.data_sector) / c.d.per_cluster + 2;  /* ... and the chip */
-    if (fits < past) past = fits;
+    uint32_t lowest, past;
+    window(&lowest, &past);
+    if (keep_free) {
+        /* Room left for what matters more (an update.bin) after this file. */
+        struct drive_info d = c.d;
+        int32_t room = drive_free_bytes();
+        c.d = d;
+        if (room < 0) return "the flash didn't answer";
+        if ((uint32_t)room < need * per_cluster_bytes + keep_free) return "no room on the drive (some is kept free for firmware updates)";
+    }
     uint32_t run = 0;
     for (uint32_t k = lowest; k < past && run < need; k++) {
         uint16_t v;
@@ -293,5 +331,123 @@ const char *drive_create_finish(uint32_t crc)
     for (int i = 0; i < 4; i++) e[28 + i] = (uint8_t)(c.size >> (8 * i));
     if ((why = store())) return fail(why);
     c.open = false;
+    return 0;
+}
+
+/* ---- reading and deleting a file ---- */
+
+/* The root entry of an 8.3 name: its sector and index, and a copy. */
+static bool find_entry(const char *name, uint32_t *at_sector, int *at_index, uint8_t entry[32])
+{
+    char want[11];
+    if (!to_83(name, want) || drive_info(&c.d)) return false;
+    for (uint32_t s = 0; s < (uint32_t)c.d.root_entries / 16; s++) {
+        if (!engine_drive_read(c.d.root_sector + s, sector)) return false;
+        for (int e = 0; e < 16; e++) {
+            const uint8_t *p = sector + e * 32;
+            if (p[0] == 0) return false;
+            if (p[0] == 0xE5 || p[11] == 0x0F || (p[11] & 0x18)) continue;  /* deleted, long name, label, folder */
+            if (memcmp(p, want, 11) == 0) {
+                *at_sector = c.d.root_sector + s;
+                *at_index = e;
+                memcpy(entry, p, 32);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool drive_has(const char *name)
+{
+    uint32_t s;
+    int e;
+    uint8_t entry[32];
+    return find_entry(name, &s, &e, entry);
+}
+
+int32_t drive_read_file(const char *name, void (*out)(const uint8_t *p, uint32_t n))
+{
+    uint32_t s;
+    int e;
+    uint8_t entry[32];
+    if (!find_entry(name, &s, &e, entry)) return -1;
+    uint32_t size = le32(entry + 28), sent = 0;
+    uint16_t cl = le16(entry + 26);
+    uint32_t lowest, past;
+    window(&lowest, &past);
+    (void)lowest;
+    /* Along the chain, a sector at a time; anything broken reads as erased flash, so exactly size
+     * bytes go out whatever happens (the host reads by length). */
+    for (uint32_t guard = 0; sent < size && guard < past; guard++) {
+        bool ok = cl >= 2 && cl < past;
+        for (uint32_t k = 0; k < c.d.per_cluster && sent < size; k++) {
+            if (!ok || !engine_drive_read(cluster_sector(cl) + k, sector)) memset(sector, 0xFF, sizeof sector);
+            uint32_t n = size - sent < 512 ? size - sent : 512;
+            out(sector, n);
+            sent += n;
+        }
+        uint16_t next;
+        if (!ok || !fat_entry(cl, &next)) {
+            cl = 0;
+        } else {
+            cl = next;
+        }
+    }
+    memset(sector, 0xFF, sizeof sector);
+    while (sent < size) {
+        uint32_t n = size - sent < 512 ? size - sent : 512;
+        out(sector, n);
+        sent += n;
+    }
+    return (int32_t)size;
+}
+
+const char *drive_delete(const char *name)
+{
+    uint32_t s;
+    int e;
+    uint8_t entry[32];
+    if (!find_entry(name, &s, &e, entry)) return "no such file";
+    if (entry[11] & 0x07) return "a read-only, hidden or system file: delete it on the Mac";
+    if (c.d.fat_bits != 16) return "not a FAT16 volume";
+    /* Its chain, all inside the window: only a file this firmware wrote, never one whose FAT entries
+     * are in block 0 (macOS's and the stock firmware's files are below). */
+    uint32_t lowest, past;
+    window(&lowest, &past);
+    uint16_t first = le16(entry + 26), cl = first, chain = 0;
+    uint32_t size = le32(entry + 28);
+    if (size || first) {
+        for (;;) {
+            if (cl < lowest || cl >= past) return "a file this firmware didn't write: delete it on the Mac";
+            uint16_t next;
+            if (!fat_entry(cl, &next)) return "the flash didn't answer";
+            chain++;
+            if (next >= 0xFFF8) break;
+            if (chain > past) return "its chain is damaged: check the drive on the Mac";
+            cl = next;
+        }
+    }
+    if (!drive_block_allowed(s / DRIVE_BLOCK_SECTORS)) return "the root directory is outside the drive's window";
+    c.open = false;
+    c.loaded = -1;
+    /* The entry first: a power loss after it leaves lost clusters, never an entry on free ones. */
+    const char *why = load(s / DRIVE_BLOCK_SECTORS);
+    if (why) return why;
+    *at(s, (uint32_t)e * 32) = 0xE5;
+    if ((why = store())) return why;
+    /* Then the chain, in each FAT copy. */
+    for (uint32_t f = 0; f < c.d.fats && (size || first); f++) {
+        cl = first;
+        for (uint16_t k = 0; k < chain; k++) {
+            uint32_t fs = c.d.reserved + f * c.d.fat_sectors + cl / 256u;
+            if ((why = load(fs / DRIVE_BLOCK_SECTORS))) return why;
+            uint8_t *p = at(fs, (cl % 256u) * 2);
+            uint16_t next = (uint16_t)(p[0] | p[1] << 8);
+            p[0] = p[1] = 0;
+            cl = next;
+        }
+        if ((why = store())) return why;
+    }
     return 0;
 }
