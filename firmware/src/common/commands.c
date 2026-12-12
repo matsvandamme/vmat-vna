@@ -626,6 +626,84 @@ static void cmd_marker(int argc, char **argv)
     }
 }
 
+/* `trace`, in the stock firmware's words, on this firmware's two plots: trace 0 is the upper, 1 the
+ * lower. `trace` lists them as "n format channel"; `trace n logmag|phase [channel]`, `trace n swr`,
+ * `trace n channel 0|1` (S11 or S21), `trace n smith` (the Smith view). What the stock firmware has
+ * and this one doesn't (traces 2 and 3, linear, delay, scale, refpos, off) is answered as such. */
+static void cmd_trace(int argc, char **argv)
+{
+    static const char *const usage = "usage: trace [0|1|2|3|all] [logmag|phase|smith|linear|delay|swr|scale|refpos|channel|off] [{value}]";
+    if (argc == 0) {
+        for (int slot = 0; slot < 2; slot++) {
+            enum plot_format f = plot_format(slot);
+            out_u32((uint32_t)slot);
+            out_str(f == PLOT_FORMAT_SWR ? " swr" : f == PLOT_FORMAT_S11PHASE || f == PLOT_FORMAT_S21PHASE ? " phase"
+                    : f == PLOT_FORMAT_R ? " r" : f == PLOT_FORMAT_X ? " x" : " logmag");
+            out_line(f >= PLOT_FORMAT_S21DB ? " 1" : " 0");
+        }
+        return;
+    }
+    uint32_t t, ch;
+    if (!number(argv[0], 0, 3, &t) || argc < 2) {
+        out_line(usage);
+        return;
+    }
+    if (t > 1) {
+        out_line("trace: this firmware has two traces, 0 (the upper plot) and 1 (the lower)");
+        return;
+    }
+    int slot = (int)t;
+    enum plot_format f = plot_format(slot);
+    bool s21 = f >= PLOT_FORMAT_S21DB;
+    const char *w = argv[1];
+    if (strcmp(w, "channel") == 0) {
+        if (argc != 3 || !number(argv[2], 0, 1, &ch)) {
+            out_line(usage);
+            return;
+        }
+        s21 = ch == 1;
+        bool phase = f == PLOT_FORMAT_S11PHASE || f == PLOT_FORMAT_S21PHASE;
+        plot_set_format(slot, phase ? (s21 ? PLOT_FORMAT_S21PHASE : PLOT_FORMAT_S11PHASE) : (s21 ? PLOT_FORMAT_S21DB : PLOT_FORMAT_S11DB));
+        return;
+    }
+    if (argc == 3) {
+        if (!number(argv[2], 0, 1, &ch)) {
+            out_line(usage);
+            return;
+        }
+        s21 = ch == 1;
+    }
+    if (strcmp(w, "logmag") == 0) {
+        plot_set_format(slot, s21 ? PLOT_FORMAT_S21DB : PLOT_FORMAT_S11DB);
+        plot_set_view(PLOT_VIEW_SWEEP);
+    } else if (strcmp(w, "phase") == 0) {
+        plot_set_format(slot, s21 ? PLOT_FORMAT_S21PHASE : PLOT_FORMAT_S11PHASE);
+        plot_set_view(PLOT_VIEW_SWEEP);
+    } else if (strcmp(w, "swr") == 0) {
+        plot_set_format(slot, PLOT_FORMAT_SWR);
+        plot_set_view(PLOT_VIEW_SWEEP);
+    } else if (strcmp(w, "smith") == 0) {
+        plot_set_view(PLOT_VIEW_SMITH);
+    } else if (!strcmp(w, "linear") || !strcmp(w, "delay") || !strcmp(w, "scale") || !strcmp(w, "refpos") || !strcmp(w, "off")) {
+        out_str("trace: ");
+        out_str(w);
+        out_line(" isn't shown by this firmware (formats: logmag, phase, swr, smith; see traces)");
+    } else {
+        out_line(usage);
+    }
+}
+
+/* `cwfreq {Hz}`: one frequency, measured over and over (a sweep that starts and stops there). */
+static void cmd_cwfreq(int argc, char **argv)
+{
+    uint32_t f;
+    if (argc != 1 || !number(argv[0], ENGINE_MIN_HZ, ENGINE_MAX_HZ, &f)) {
+        out_line("usage: cwfreq {frequency(Hz)}");
+        return;
+    }
+    sweep_set(f, f, sweep_now.points);
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -672,6 +750,8 @@ const struct shell_cmd commands[] = {
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}]", cmd_marker},
+    {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
+    {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
     {"pause", "usage: pause: stop sweeping by itself", cmd_pause},
     {"resume", "usage: resume: sweep by itself when no host is talking", cmd_resume},
     {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},

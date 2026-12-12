@@ -54,10 +54,11 @@ static void own_step(uint32_t now)
         own.cal = cal_is_on();
         own.measured = ui_host_measured;
     }
-    /* One point a turn, so the shell answers in between; S21 only when a plot shows it. */
+    /* One point a turn, so the shell answers in between; S21 when a plot shows it, or a host is
+     * connected (software that reads `data 1` after the analyser has swept gets it). */
     uint32_t f = sweep_frequency(own.start, own.stop, own.points, own_point);
     struct cplx s11 = {0, 0}, s21 = {0, 0};
-    bool with_s21 = plot_needs_s21();
+    bool with_s21 = plot_needs_s21() || engine_host_connected();
     if (sweep_measure(f, with_s21, &s11, &s21) == 0 && own.cal) cal_correct(f, s11, s21, &s11, &s21);
     sweep_store(own_point, own.points, s11, with_s21 ? s21 : (struct cplx){0, 0});
     if (++own_point == own.points) {

@@ -829,6 +829,34 @@ class Image5(Image4):
         if SCREENSHOT:
             self.save(self.screen(), SCREENSHOT.replace(".png", "-markers.png"))
 
+    def test_stock_trace_and_cwfreq(self):
+        self.assertEqual(self.vna.command("trace"), ["0 logmag 0", "1 swr 0"])
+        self.vna.command("trace 0 logmag 1")
+        self.vna.command("trace 1 phase")
+        self.assertEqual(self.vna.command("traces"), ["s21db s11phase"])
+        self.vna.command("trace 1 channel 1")
+        self.assertEqual(self.vna.command("traces"), ["s21db s21phase"])
+        self.vna.command("trace 0 smith")
+        self.assertEqual(self.vna.command("view"), ["smith"])
+        self.vna.command("trace 0 swr")
+        self.assertEqual(self.vna.command("view"), ["sweep"])
+        self.assertIn("two traces", " ".join(self.vna.command("trace 2 logmag")))
+        self.assertIn("isn't shown", " ".join(self.vna.command("trace 0 delay")))
+        self.assertIn("usage: trace", " ".join(self.vna.command("trace x")))
+        self.vna.command("cwfreq 868000000")
+        self.assertEqual(self.vna.command("sweep")[0].split()[:2], ["868000000", "868000000"])
+        self.assertIn("usage: cwfreq", " ".join(self.vna.command("cwfreq 10")))
+
+    def test_its_own_sweep_keeps_s21_for_a_host(self):
+        self.vna.command("dut errors off")
+        self.vna.command("dut thru")
+        self.vna.command("traces s11db swr")  # no plot shows S21: a connected host still gets it
+        self.vna.command("sweep 800000000 940000000 51")
+        self.vna.command("dut idle 60")
+        s21 = [complex(*map(float, line.split())) for line in self.vna.command("data 1")]
+        self.assertEqual(len(s21), 51)
+        self.assertTrue(all(abs(v - 1) < 1e-3 for v in s21), s21[:3])
+
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")
         for x, y in self.CROSSES[:3]:
