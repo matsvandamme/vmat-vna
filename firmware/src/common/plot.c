@@ -28,7 +28,7 @@ void plot_impedance(struct cplx g, double *r, double *x)
 
 #if IMAGE >= 5
 
-const char *const plot_view_names[PLOT_VIEWS] = {"sweep", "smith", "tdr"};
+const char *const plot_view_names[PLOT_VIEWS] = {"sweep", "smith"};
 
 #define SCREEN_WIDTH 800
 #define TEXT_COLOR PLOT_RGB(240, 240, 240)
@@ -806,116 +806,6 @@ enum stage { ST_IDLE, ST_PREP, ST_SCALES, ST_HEADER, ST_COLS_A, ST_COLS_B, ST_TE
 static enum stage stage = ST_IDLE;
 static void start(void);
 
-/* ---- the TDR view ----
- *
- * What is on port 1 along the line: the band-pass impulse response of S11, |sum of w_k G_k
- * e^(j 2 pi f_k t)| / sum of w_k with a Hann window w over the sweep, against the distance
- * t c vf / 2. A short on the port reads 1 at 0 m. It covers one period of the sweep's step, 1 / df,
- * in TDR_SAMPLES steps; each sample turns a phasor along the points (one sine and cosine a sample),
- * in single precision, a sample a step of the drawing. */
-
-#define TDR_TOP PLOT_S11_TOP
-#define TDR_HEIGHT 353  /* 8 divisions of 44 pixels */
-#define TDR_DIVISION 44
-#define TDR_SAMPLES 181
-#define TDR_POINTS 401  /* at most this many of the sweep's points go in (every k-th of more) */
-#define LIGHT 299792458.0
-static float tdr_weight[TDR_POINTS], tdr_wsum, tdr_value[TDR_SAMPLES];
-static uint16_t tdr_used, tdr_stride, tdr_peak;
-static uint8_t vf_percent = 66;
-
-uint8_t plot_vf(void) { return vf_percent; }
-
-void plot_set_vf(uint8_t percent)
-{
-    if (percent < 10 || percent > 100) return;
-    vf_percent = percent;
-    if (view == PLOT_VIEW_TDR) start();
-}
-
-/* The distance one period of the step covers, in metres. */
-static double tdr_span_m(void) { return LIGHT * vf_percent / 100 / (2 * tdr_stride * step_hz); }
-
-static void tdr_begin(void)
-{
-    tdr_stride = (uint16_t)((count + TDR_POINTS - 1) / TDR_POINTS);
-    tdr_used = (uint16_t)((count - 1) / tdr_stride + 1);
-    tdr_wsum = 0;
-    for (uint16_t k = 0; k < tdr_used; k++) {
-        tdr_weight[k] = tdr_used > 1 ? 0.5f - 0.5f * cosf(6.2831853f * k / (tdr_used - 1)) : 1;
-        tdr_wsum += tdr_weight[k];
-    }
-}
-
-static void tdr_sample(uint16_t j)
-{
-    float a = 6.2831853f * j / TDR_SAMPLES, rc = cosf(a), rs = sinf(a), pc = 1, ps = 0, zr = 0, zi = 0;
-    for (uint16_t k = 0; k < tdr_used; k++) {
-        uint16_t i = (uint16_t)(k * tdr_stride);
-        float gr = (float)gamma_re[i] / GAMMA_ONE * tdr_weight[k], gi = (float)gamma_im[i] / GAMMA_ONE * tdr_weight[k];
-        zr += gr * pc - gi * ps;
-        zi += gr * ps + gi * pc;
-        float t = pc * rc - ps * rs;
-        ps = pc * rs + ps * rc;
-        pc = t;
-    }
-    tdr_value[j] = sqrtf(zr * zr + zi * zi) / (tdr_wsum > 0 ? tdr_wsum : 1);
-}
-
-static void tdr_column(uint16_t c)
-{
-    uint16_t column[TDR_HEIGHT];
-    bool line = c % X_DIVISION == 0;
-    for (int r = 0; r < TDR_HEIGHT; r++) column[r] = line || r % TDR_DIVISION == 0 ? PLOT_GRID : PLOT_BG;
-    if (c == (uint16_t)lround((double)tdr_peak * (PLOT_WIDTH - 1) / (TDR_SAMPLES - 1)))
-        for (int r = 1; r < TDR_HEIGHT; r += 3) column[r] = PLOT_MARKER;
-    int lo, hi;
-    trace_rows(at_a, TDR_SAMPLES, c, TDR_HEIGHT, &lo, &hi);
-    for (int r = lo; r <= hi; r++) column[r] = PLOT_S11_COLOR;
-    engine_screen_blit((uint16_t)(PLOT_LEFT + c), TDR_TOP, 1, TDR_HEIGHT, column);
-}
-
-static void tdr_scales(void)
-{
-    plot_text(PLOT_LEFT, TDR_TOP - TITLE_ABOVE, "Reflection along the line (TDR)", PLOT_S11_COLOR, PLOT_BG, 2);
-    static const char *const v[] = {"1", ".75", ".5", ".25", "0"};
-    for (int k = 0; k < 5; k++) text_right(PLOT_LEFT - 6, (uint16_t)(TDR_TOP + k * 2 * TDR_DIVISION - 8), v[k], DIM_COLOR);
-}
-
-static size_t fmt_m(char *b, double m) { return put(b, fmt_fixed(b, m, m < 10 ? 2 : 1), " m"); }
-
-static void tdr_text(void)
-{
-    char b[64];
-    engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    double span = tdr_span_m();
-    double at[3] = {0, span / 2, span * (TDR_SAMPLES - 1) / TDR_SAMPLES};
-    for (int i = 0; i < 3; i++) {
-        fmt_m(b, at[i]);
-        uint16_t w = text_width(b, 2);
-        uint16_t x = (uint16_t)(PLOT_LEFT + i * (PLOT_WIDTH - 1) / 2);
-        x = i == 0 ? x : i == 1 ? (uint16_t)(x - w / 2) : (uint16_t)(x - w + 1);
-        plot_text(x, XLABEL_Y, b, DIM_COLOR, PLOT_BG, 2);
-    }
-    size_t k = put(b, 0, "Largest ");
-    k += fmt_fixed(b + k, tdr_value[tdr_peak], 2);
-    k = put(b, k, " at ");
-    k += fmt_m(b + k, span * tdr_peak / TDR_SAMPLES);
-    k = put(b, k, ", vf ");
-    b[k + fmt_fixed(b + k, vf_percent / 100.0, 2)] = 0;
-    engine_screen_fill(0, READOUT_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    plot_text(8, READOUT_Y, b, TEXT_COLOR, PLOT_BG, 2);
-}
-
-/* The largest reflection: where (metres) and how large; for the shell. */
-bool plot_tdr_peak(double *metres, double *size)
-{
-    if (count < 2 || view != PLOT_VIEW_TDR || stage != ST_IDLE) return false;
-    *metres = tdr_span_m() * tdr_peak / TDR_SAMPLES;
-    *size = tdr_value[tdr_peak];
-    return true;
-}
-
 /* ---- drawing, a step at a time ----
  *
  * A sweep is drawn in steps (the rows or the chart's places, 64 points at a time; the fixed parts;
@@ -961,25 +851,11 @@ static void header(void)
 
 static void step(void)
 {
-    bool smith = view == PLOT_VIEW_SMITH, tdr = view == PLOT_VIEW_TDR;
+    bool smith = view == PLOT_VIEW_SMITH;
     switch (stage) {
     case ST_IDLE:
         return;
     case ST_PREP: {
-        if (tdr) {
-            /* A sample a step: the shell answers in between. */
-            if (progress == 0) tdr_begin();
-            tdr_sample(progress);
-            if (++progress < TDR_SAMPLES) return;
-            tdr_peak = 0;
-            for (uint16_t j = 0; j < TDR_SAMPLES; j++) {
-                float v = tdr_value[j] > 1 ? 1 : tdr_value[j];
-                at_a[j] = (int16_t)lroundf((1 - v) * (TDR_HEIGHT - 1) * SUB);
-                if (tdr_value[j] > tdr_value[tdr_peak]) tdr_peak = j;
-            }
-            stage = ST_SCALES;
-            return;
-        }
         uint16_t end = (uint16_t)(progress + 64 < count ? progress + 64 : count);
         for (uint16_t i = progress; i < end; i++) {
             if (smith) {
@@ -1049,7 +925,6 @@ static void step(void)
         }
         if (scales_for != (int)view || clear_mode != CLEAR_NONE) {
             if (smith) smith_scales();
-            else if (tdr) tdr_scales();
             else sweep_scales();
         }
         scales_for = (int)view;
@@ -1059,15 +934,12 @@ static void step(void)
         return;
     case ST_HEADER:
         header();
-        if (!smith && !tdr) sweep_labels();
+        if (!smith) sweep_labels();
         stage = ST_COLS_A;
         progress = 0;
         return;
     case ST_COLS_A:
-        if (tdr) {
-            tdr_column(progress);
-            if (++progress == PLOT_WIDTH) stage = ST_TEXT;
-        } else if (smith) {
+        if (smith) {
             smith_column(PLOT_SMITH_X - PLOT_SMITH_R + progress);
             if (++progress > 2 * PLOT_SMITH_R) stage = ST_TEXT;
         } else {
@@ -1084,7 +956,6 @@ static void step(void)
         return;
     case ST_TEXT:
         if (smith) smith_text();
-        else if (tdr) tdr_text();
         else sweep_text();
         stage = ST_IDLE;
         return;
@@ -1162,7 +1033,7 @@ void plot_marker_step(int by)
 
 bool plot_place_marker(int x, int y)
 {
-    if (count < 2 || view == PLOT_VIEW_TDR) return false;
+    if (count < 2) return false;
     int best_i = -1;
     if (view == PLOT_VIEW_SMITH) {
         int dx = x - PLOT_SMITH_X, dy = y - PLOT_SMITH_Y;

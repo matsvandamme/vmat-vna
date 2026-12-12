@@ -120,14 +120,13 @@ void ui_init(void)
     if (s.brightness) ui_set_brightness(s.brightness);
     if (s.beep) beeping = s.beep == 1;
     if (s.avg_sweeps) plot_set_avg_sweeps(s.avg_sweeps);
-    if (s.vf_percent) plot_set_vf(s.vf_percent);
 }
 
 const char *ui_save_settings(void)
 {
     struct stored_settings s = {calibrated, true, {0}, (uint8_t)plot_view(), (uint8_t)plot_format(0), (uint8_t)plot_format(1),
                                 sweep_averaging(), (uint16_t)engine_settle_us(0), plot_edelay(), (uint8_t)brightness,
-                                (uint8_t)(beeping ? 1 : 2), plot_avg_sweeps(), plot_vf()};
+                                (uint8_t)(beeping ? 1 : 2), plot_avg_sweeps(), 0};
     if (calibrated) memcpy(s.touch, coef, sizeof coef);
     return storage_save_settings(&s);
 }
@@ -274,7 +273,7 @@ static void finish_calibration(uint32_t now)
 
 /* The panel's menus, then the screens that take the whole screen. */
 enum screen {
-    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_SCREEN, SCREEN_CABLE, SCREEN_MARKERS,
+    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_SCREEN, SCREEN_MARKERS,
     SCREEN_SEARCH, SCREEN_MORE,
     SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
     SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
@@ -285,7 +284,7 @@ enum action {
     DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP, DO_SWEEPS, DO_SAVE_SWEEP,
 };
 static int format_slot;  /* the plot whose format is being chosen */
-enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER, FIELD_CW, FIELD_VF };
+enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER, FIELD_CW };
 
 struct button {
     const char *label;
@@ -438,17 +437,11 @@ static void build(enum screen s)
     }
     case SCREEN_VIEW:
         add("View", DO_TOGGLE_VIEW, 0, false);
-        value_text(&button[buttons - 1], plot_view() == PLOT_VIEW_SMITH ? "Smith chart" : plot_view() == PLOT_VIEW_TDR ? "TDR" : "sweep");
+        value_text(&button[buttons - 1], plot_view() == PLOT_VIEW_SMITH ? "Smith chart" : "sweep");
         add("Top plot", DO_SLOT_FORMAT, 0, false);
         value_text(&button[buttons - 1], plot_format_labels[plot_format(0)]);
         add("Bottom plot", DO_SLOT_FORMAT, 1, false);
         value_text(&button[buttons - 1], plot_format_labels[plot_format(1)]);
-        add("Cable", DO_OPEN, SCREEN_CABLE, plot_edelay() != 0);
-        add("Screen, sound", DO_OPEN, SCREEN_SCREEN, false);
-        add("Keep settings", DO_KEEP, 0, false);
-        add("Back", DO_OPEN, SCREEN_MAIN, false);
-        break;
-    case SCREEN_CABLE:
         add("Delay", DO_FIELD, FIELD_DELAY, plot_edelay() != 0);
         {
             int32_t ps = plot_edelay();
@@ -458,9 +451,9 @@ static void build(enum screen s)
             k += fmt_u32(v + k, (uint32_t)(ps < 0 ? -ps : ps));
             memcpy(v + k, " ps", 4);
         }
-        add("Velocity factor", DO_FIELD, FIELD_VF, false);
-        button[buttons - 1].value[fmt_fixed(button[buttons - 1].value, plot_vf() / 100.0, 2)] = 0;
-        add("Back", DO_OPEN, SCREEN_VIEW, false);
+        add("Screen, sound", DO_OPEN, SCREEN_SCREEN, false);
+        add("Keep settings", DO_KEEP, 0, false);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
     case SCREEN_SCREEN: {
         static const char *const names[] = {"20 %", "40 %", "60 %", "80 %", "100 %"};
@@ -545,7 +538,7 @@ static const char *const keys[5][4] = {
 #define KEY_GAP 10
 #define KEY_TOP 120
 
-static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Electrical delay", "Marker", "CW", "Velocity factor"};
+static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Electrical delay", "Marker", "CW"};
 
 /* The active marker's frequency (0 when it is off). */
 static uint32_t marker_hz(void)
@@ -562,10 +555,8 @@ static bool negative;  /* the delay's sign, the keypad's +/- key */
 /* The keypad's unit column: frequencies, or the delay's units and its sign. */
 static const char *key_label(int r, int c)
 {
-    static const char *const delay_units[4] = {"ns", "ps", "+/-", 0}, *const plain[4] = {"OK", 0, 0, 0};
-    if (c == 3 && r < 4 && field == FIELD_DELAY) return delay_units[r];
-    if (c == 3 && r < 4 && field == FIELD_VF) return plain[r];
-    return keys[r][c];
+    static const char *const delay_units[4] = {"ns", "ps", "+/-", 0};
+    return c == 3 && r < 4 && field == FIELD_DELAY ? delay_units[r] : keys[r][c];
 }
 
 static void draw_entry(void)
@@ -591,9 +582,6 @@ static void draw_entry(void)
         if (ps < 0) b[k++] = '-';
         k += fmt_u32(b + k, (uint32_t)(ps < 0 ? -ps : ps));
         memcpy(b + k, " ps", 4);
-    } else if (field == FIELD_VF) {
-        k = 4 + fmt_fixed(b + 4, plot_vf() / 100.0, 2);
-        b[k] = 0;
     } else {
         uint32_t start = sweep_now.start, stop = sweep_now.stop;
         uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start, 0, marker_hz(), start};
@@ -614,7 +602,7 @@ static void open_keypad(enum field f)
     char b[48];
     size_t k = strlen(field_names[f]);
     memcpy(b, field_names[f], k);
-    const char *rest = f == FIELD_DELAY ? ": digits, then ns or ps" : f == FIELD_VF ? ": 0.1 to 1, then OK" : " frequency: digits, then the unit";
+    const char *rest = f == FIELD_DELAY ? ": digits, then ns or ps" : " frequency: digits, then the unit";
     memcpy(b + k, rest, strlen(rest) + 1);
     plot_text(KEY_X, 16, b, DIM, PLOT_BG, 2);
     for (int r = 0; r < 5; r++)
@@ -674,8 +662,6 @@ static const char *apply_field(uint32_t hz)
         break;
     case FIELD_DELAY:
         break;
-    case FIELD_VF:
-        break;
     case FIELD_CW:
         start = stop = hz;
         break;
@@ -700,7 +686,7 @@ static void keypad_tap(int16_t x, int16_t y)
     else if ((x - KEY_X) % (KEY_W + KEY_GAP) >= KEY_W) return;  /* between columns */
     if (c > 3 || !key_label(r, c)) return;
     const char *k = key_label(r, c);
-    enum screen back = field == FIELD_DELAY || field == FIELD_VF ? SCREEN_CABLE : field == FIELD_MARKER ? SCREEN_MARKERS : SCREEN_RANGE;
+    enum screen back = field == FIELD_DELAY ? SCREEN_VIEW : field == FIELD_MARKER ? SCREEN_MARKERS : SCREEN_RANGE;
     entry_error = 0;
     if (r == 4) {
         open_menu(back);
@@ -712,15 +698,6 @@ static void keypad_tap(int16_t x, int16_t y)
         double v;
         if (!entry_value(&v)) {
             entry_error = "not a number";
-        } else if (field == FIELD_VF) {
-            double vf = v > 1 ? v / 100 : v;  /* 0.66 or 66 */
-            if (vf < 0.1 || vf > 1) {
-                entry_error = "0.1 to 1";
-            } else {
-                plot_set_vf((uint8_t)lround(vf * 100));
-                open_menu(back);
-                return;
-            }
         } else if (field == FIELD_DELAY) {
             double ps = v * (r == 0 ? 1000 : 1) * (negative ? -1 : 1);
             if (ps > 100000 || ps < -100000) {

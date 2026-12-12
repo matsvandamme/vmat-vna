@@ -59,9 +59,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.3-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.4-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.3-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.4-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -78,7 +78,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.3-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.4-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -141,7 +141,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.5.3-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.5.4-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -156,7 +156,7 @@ class Driver(unittest.TestCase):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
         self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
-        self.assertEqual(self.vna.command("version"), ["open-0.5.3-i2"], "the shell is in step afterwards")
+        self.assertEqual(self.vna.command("version"), ["open-0.5.4-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
@@ -185,7 +185,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.5.3-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.5.4-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -241,7 +241,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.3-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.4-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -918,8 +918,7 @@ class Image5(Image4):
         self.calibrate_touch()
         self.press(*self.MENU_TAP)
         self.press(*self.button(2))  # Display
-        self.press(*self.button(3))  # Cable
-        self.press(*self.button(0))  # Delay
+        self.press(*self.button(3))  # Delay
         for k in [(2, 0), (3, 1), (1, 1)]:  # 1 . 5
             self.press(*self.key(*k))
         self.press(*self.key(2, 3))  # +/-
@@ -930,8 +929,7 @@ class Image5(Image4):
         self.vna.command("avg 4")
         self.vna.command("settle 750")
         self.vna.command("view smith")
-        self.press(*self.button(2))  # back to Display
-        self.press(*self.button(5))  # Keep settings
+        self.press(*self.button(5))  # Keep settings (the keypad went back to Display)
         self.press(*self.OK)
         self.vna.command("traces s11db swr")
         self.vna.command("avg 1")
@@ -1019,35 +1017,14 @@ class Image5(Image4):
         self.assertEqual(len(self.vna.command("scan 800000000 900000000 21 7", timeout=20)), 21)
         self.vna.command("dut middle -1")
 
-    def test_tdr_and_cw(self):
-        self.vna.command("dut errors off")
-        self.vna.command("dut short")
-        self.assertIn("isn't shown", " ".join(self.vna.command("tdr")))
-        self.vna.command("view tdr")
-        self.vna.command("scan 50000000 2950000000 291 7")  # 10 MHz steps: 100 ns, 9.9 m at vf 0.66
-        m, size = map(float, self.vna.command("tdr")[0].split())
-        self.assertLess(m, 0.06, "a short on the port: at 0 m")
-        self.assertGreater(size, 0.9)
-        # The same short 10 ns (round trip) down the line: at 10 ns x c x 0.66 / 2 = 0.99 m.
-        self.vna.command("edelay -10000")
-        m, size = map(float, self.vna.command("tdr")[0].split())
-        self.assertLess(abs(m - 0.99), 0.06, f"at {m} m")
-        self.assertGreater(size, 0.8)
-        self.vna.command("vf 80")
-        m80, _ = map(float, self.vna.command("tdr")[0].split())
-        self.assertLess(abs(m80 - 1.2), 0.07, f"vf 0.80: at {m80} m")
-        self.assertEqual(self.vna.command("vf"), ["80"])
-        self.assertIn("usage: vf", " ".join(self.vna.command("vf 5")))
-        px = self.screen()
-        self.assertIn(self.rgb565(255, 214, 10), self.colours(px, self.LEFT, 48, self.LEFT + 721, 48 + 353), "the response drawn")
-        # The readout ends where its text ends ("Largest 0.98 at 1.19 m, vf 0.80": 31 characters).
-        self.assertEqual(self.colours(px, 8 + 32 * 16, 428, 800, 444), {0}, "nothing after the readout")
-        if SCREENSHOT:
-            self.save(px, SCREENSHOT.replace(".png", "-tdr.png"))
-        # A tap on the TDR opens the menu (no markers there); Range, CW, 868 MHz.
-        self.vna.command("edelay 0")
+    def test_cw_and_no_tdr(self):
+        # The TDR view is gone (the owner doesn't use it): two views, and its commands unknown.
+        self.assertIn("usage: view", " ".join(self.vna.command("view tdr")))
+        self.assertEqual(self.vna.command("tdr"), ["tdr?"])
+        self.assertEqual(self.vna.command("vf"), ["vf?"])
+        # CW from the menu: Range, CW, 868 MHz.
         self.calibrate_touch()
-        self.press(300, 200)
+        self.press(*self.MENU_TAP)
         self.assertEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "the menu")
         self.press(*self.button(0))  # Range
         self.press(*self.button(4))  # CW
@@ -1373,7 +1350,7 @@ class Image5(Image4):
             self.assertEqual(int(n[0]), round(f))
             worst = max(worst, abs(complex(float(n[1]), float(n[2])) - s11))
         self.assertLess(worst, 3e-4, f"S11 within the screen's 1/8192: {worst}")
-        self.assertTrue(text.startswith(b"! VMAT VNA open firmware open-0.5.3-i5"), text[:60])
+        self.assertTrue(text.startswith(b"! VMAT VNA open firmware open-0.5.4-i5"), text[:60])
         self.vna.command("edelay 0")
         # Numbered on; then deleted, its clusters free again; another program's file refused.
         self.assertEqual(self.vna.command("file save"), ["SWEEP002.S2P"])

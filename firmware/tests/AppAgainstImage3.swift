@@ -43,7 +43,7 @@ struct AppAgainstImage3 {
 
         let shell = try SerialShell(path: path)
         let vna = try NanoVNAF2(shell: shell)
-        equal(vna.identity.firmware, "open-0.5.3-i\(image)")
+        equal(vna.identity.firmware, "open-0.5.4-i\(image)")
         _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
 
         // Stopping a scan part-way, from another thread, the way the app's Stop does: the scan
@@ -211,7 +211,7 @@ struct AppAgainstImage3 {
             .appendingPathComponent("../image5/update.bin").standardized
         let firmware = [UInt8](try Data(contentsOf: binary))
         equal(FirmwareFile.problem(firmware), nil, "image 5's update.bin passes the app's checks")
-        equal(FirmwareFile.version(in: firmware), "open-0.5.3-i5")
+        equal(FirmwareFile.version(in: firmware), "open-0.5.4-i5")
         var seen: [Double] = []
         try vna.updateFirmware(firmware) { seen.append($0) }
         equal(seen.last, 1.0, "the progress ends at 1")
@@ -235,7 +235,7 @@ struct AppAgainstImage3 {
         } catch VNAError.refused(let why) {
             check(why.contains("already there"), why)
         }
-        equal(try shell.command("version", timeout: 3), ["open-0.5.3-i5"], "the shell in step after the refusal")
+        equal(try shell.command("version", timeout: 3), ["open-0.5.4-i5"], "the shell in step after the refusal")
         do {
             try vna.updateFirmware(Array(firmware.prefix(512))) { _ in }
             check(false, "a file too small")

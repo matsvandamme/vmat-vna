@@ -35,7 +35,7 @@
  * than 201 points): the app's largest sweep. */
 #define PLOT_MAX_POINTS 1601
 
-enum plot_view { PLOT_VIEW_SWEEP, PLOT_VIEW_SMITH, PLOT_VIEW_TDR, PLOT_VIEWS };
+enum plot_view { PLOT_VIEW_SWEEP, PLOT_VIEW_SMITH, PLOT_VIEWS };
 extern const char *const plot_view_names[PLOT_VIEWS];
 
 /* What each of the sweep view's two plots shows. |S11| dB, SWR and the phases have fixed scales;
@@ -50,12 +50,6 @@ enum plot_format plot_format(int slot);                     /* slot 0 the upper 
 void plot_set_format(int slot, enum plot_format f);
 /* Whether a plot shows S21 (then the analyser's own sweep measures it too). */
 bool plot_needs_s21(void);
-
-/* The TDR view's velocity factor, in percent (10 to 100; 66 to begin with), and its largest
- * reflection: where (metres) and how large (1 is a short at the port); false when not shown. */
-uint8_t plot_vf(void);
-void plot_set_vf(uint8_t percent);
-bool plot_tdr_peak(double *metres, double *size);
 
 /* The sweep on the screen, for a file: how many points, whether raw (uncorrected), and whether
  * every point has S21; then point i as measured (frequency, S11, and S21 or zeros), the electrical
