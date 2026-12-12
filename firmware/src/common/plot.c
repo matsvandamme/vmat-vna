@@ -11,6 +11,19 @@
 #include "out.h"
 #include "sweep.h"
 
+void plot_impedance(struct cplx g, double *r, double *x)
+{
+    /* Z / 50 = (1 + G) / (1 - G) */
+    double dr = 1 - g.re, di = -g.im, dd = dr * dr + di * di;
+    if (dd < 1e-12) {
+        *r = 1e6;
+        *x = 0;
+        return;
+    }
+    *r = 50 * ((1 + g.re) * dr + g.im * di) / dd;
+    *x = 50 * (g.im * dr - (1 + g.re) * di) / dd;
+}
+
 #if IMAGE >= 5
 
 #define SCREEN_WIDTH 800
@@ -28,11 +41,23 @@
 #define READOUT_Y (XLABEL_Y + 24)
 /* Each plot's name above it, in its trace's colour. */
 #define TITLE_ABOVE 20
+/* Rows are kept in eighths of a pixel. */
+#define SUB 8
 
 static bool shown;
 static uint32_t draw_ms;
-/* Each point's position in the two plots, in pixel rows from the plot's top. */
-static float y_s11[SWEEP_MAX_POINTS], y_swr[SWEEP_MAX_POINTS];
+
+/* What the screen shows: one scan, or the parts of a sweep taken one after the other (each
+ * starting a step after the last one ended), up to PLOT_MAX_POINTS. Each point's row in the two
+ * plots, and the point of lowest SWR. */
+static int16_t row_s11_at[PLOT_MAX_POINTS], row_swr_at[PLOT_MAX_POINTS];
+static uint16_t count;
+static uint32_t first_hz, last_hz;
+static double step_hz;
+static bool shown_raw;
+static uint16_t best;
+static double best_g;
+static struct cplx best_gamma;
 
 bool plot_shown(void) { return shown; }
 uint32_t plot_draw_ms(void) { return draw_ms; }
@@ -62,43 +87,44 @@ static uint16_t text_width(const char *s, uint8_t scale) { return (uint16_t)(str
 /* A frequency in MHz with three decimals. */
 static size_t fmt_mhz(char *b, uint32_t hz) { return fmt_fixed(b, hz / 1e6, 3); }
 
-/* Where |S11| and the SWR fall in their plots: rows from the top, inside the plot. */
-static float row_s11(double g)
+/* Where |S11| and the SWR fall in their plots: rows from the top, inside the plot, in eighths. */
+static int16_t row_s11(double g)
 {
     double db = g > 1e-5 ? 20 * log10(g) : -100;
     if (db > 0) db = 0;
     if (db < -40) db = -40;
-    return (float)(-db / 40 * (PLOT_S11_HEIGHT - 1));
+    return (int16_t)lround(-db / 40 * (PLOT_S11_HEIGHT - 1) * SUB);
 }
 
-static float row_swr(double g)
+static int16_t row_swr(double g)
 {
     double swr = g < 0.999 ? (1 + g) / (1 - g) : 1e3;
     if (swr > 5) swr = 5;
-    return (float)((5 - swr) / 4 * (PLOT_SWR_HEIGHT - 1));
+    return (int16_t)lround((5 - swr) / 4 * (PLOT_SWR_HEIGHT - 1) * SUB);
 }
 
-/* A trace's position at a fractional column (0 to PLOT_WIDTH - 1), between the points. */
-static float trace_at(const float *y, uint16_t n, float column)
+/* A trace's row (in pixels) at a fractional column (0 to PLOT_WIDTH - 1), between the points. */
+static float trace_at(const int16_t *y, float column)
 {
-    float at = column * (float)(n - 1) / (PLOT_WIDTH - 1);
-    if (at <= 0) return y[0];
-    if (at >= n - 1) return y[n - 1];
+    float at = column * (float)(count - 1) / (PLOT_WIDTH - 1);
+    if (at <= 0) return (float)y[0] / SUB;
+    if (at >= count - 1) return (float)y[count - 1] / SUB;
     uint16_t i = (uint16_t)at;
-    return y[i] + (y[i + 1] - y[i]) * (at - (float)i);
+    return ((float)y[i] + (float)(y[i + 1] - y[i]) * (at - (float)i)) / SUB;
 }
 
 /* The rows a trace covers in column c: from its value at the column's left edge to the right one,
  * and every point inside, so neither a steep stretch nor a narrow dip between columns is lost. */
-static void trace_rows(const float *y, uint16_t n, uint16_t c, int height, int *lo, int *hi)
+static void trace_rows(const int16_t *y, uint16_t c, int height, int *lo, int *hi)
 {
     float left = c > 0 ? (float)c - 0.5f : 0, right = c < PLOT_WIDTH - 1 ? (float)c + 0.5f : (float)(PLOT_WIDTH - 1);
-    float a = trace_at(y, n, left), b = trace_at(y, n, right);
+    float a = trace_at(y, left), b = trace_at(y, right);
     float mn = a < b ? a : b, mx = a < b ? b : a;
-    float per = (float)(n - 1) / (PLOT_WIDTH - 1);
-    for (int i = (int)ceilf(left * per); i <= (int)floorf(right * per) && i < n; i++) {
-        if (y[i] < mn) mn = y[i];
-        if (y[i] > mx) mx = y[i];
+    float per = (float)(count - 1) / (PLOT_WIDTH - 1);
+    for (int i = (int)ceilf(left * per); i <= (int)floorf(right * per) && i < count; i++) {
+        float v = (float)y[i] / SUB;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
     }
     *lo = (int)lroundf(mn);
     *hi = (int)lroundf(mx);
@@ -109,7 +135,7 @@ static void trace_rows(const float *y, uint16_t n, uint16_t c, int height, int *
     }
 }
 
-static void draw_plot(uint16_t top, int height, int division, const float *y, uint16_t n, uint16_t color, int marker)
+static void draw_plot(uint16_t top, int height, int division, const int16_t *y, uint16_t color, int marker)
 {
     uint16_t column[PLOT_S11_HEIGHT > PLOT_SWR_HEIGHT ? PLOT_S11_HEIGHT : PLOT_SWR_HEIGHT];
     for (uint16_t c = 0; c < PLOT_WIDTH; c++) {
@@ -118,13 +144,13 @@ static void draw_plot(uint16_t top, int height, int division, const float *y, ui
         if (c == marker)
             for (int r = 1; r < height; r += 3) column[r] = MARKER_COLOR;
         int lo, hi;
-        trace_rows(y, n, c, height, &lo, &hi);
+        trace_rows(y, c, height, &lo, &hi);
         for (int r = lo; r <= hi; r++) column[r] = color;
         engine_screen_blit((uint16_t)(PLOT_LEFT + c), top, 1, (uint16_t)height, column);
     }
 }
 
-/* What doesn't change between sweeps: the plots' scales. */
+/* What doesn't change between sweeps: the plots' names and scales. */
 static void draw_scales(void)
 {
     engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_FOOTER_TOP, PLOT_BG);
@@ -142,52 +168,70 @@ static void draw_scales(void)
     }
 }
 
+static uint32_t frequency_of(uint16_t i) { return (uint32_t)lround(first_hz + step_hz * i); }
+
+/* Takes in the scan just made: the next part of the sweep on the screen, or a new sweep. */
+static void take(bool raw)
+{
+    struct cplx v;
+    uint16_t n = sweep_data(0, 0, &v);
+    if (n > SWEEP_MAX_POINTS) n = SWEEP_MAX_POINTS;
+    double step = (double)(sweep_now.stop - sweep_now.start) / (n - 1);
+    bool next = count > 0 && raw == shown_raw && count + n <= PLOT_MAX_POINTS && fabs(step - step_hz) <= 2 &&
+                fabs((double)sweep_now.start - ((double)last_hz + step_hz)) <= 2;
+    if (!next) {
+        count = 0;
+        first_hz = sweep_now.start;
+        step_hz = step;
+        shown_raw = raw;
+        best_g = 2;
+    }
+    for (uint16_t i = 0; i < n; i++, count++) {
+        sweep_data(0, i, &v);
+        double g = hypot(v.re, v.im);
+        row_s11_at[count] = row_s11(g);
+        row_swr_at[count] = row_swr(g);
+        if (g < best_g) {
+            best_g = g;
+            best = count;
+            best_gamma = v;
+        }
+    }
+    last_hz = sweep_now.stop;
+}
+
 void plot_sweep(bool raw)
 {
     uint32_t began = engine_millis();
     struct cplx v;
-    uint16_t n = sweep_data(0, 0, &v);
-    if (n < 2) return;
-    if (n > SWEEP_MAX_POINTS) n = SWEEP_MAX_POINTS;
-    uint16_t best = 0;
-    double best_g = 2;
-    for (uint16_t i = 0; i < n; i++) {
-        sweep_data(0, i, &v);
-        double g = hypot(v.re, v.im);
-        y_s11[i] = row_s11(g);
-        y_swr[i] = row_swr(g);
-        if (g < best_g) {
-            best_g = g;
-            best = i;
-        }
-    }
+    if (sweep_data(0, 0, &v) < 2) return;
+    take(raw);
     if (!shown) draw_scales();
     shown = true;
 
     /* The header: the range, the points, and whether the readings are corrected. */
     char b[64];
-    size_t k = fmt_mhz(b, sweep_now.start);
+    size_t k = fmt_mhz(b, first_hz);
     memcpy(b + k, " - ", 3);
     k += 3;
-    k += fmt_mhz(b + k, sweep_now.stop);
+    k += fmt_mhz(b + k, last_hz);
     memcpy(b + k, " MHz, ", 6);
     k += 6;
-    k += fmt_u32(b + k, n);
+    k += fmt_u32(b + k, count);
     memcpy(b + k, " points", 8);
     engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_S11_TOP - TITLE_ABOVE - 4, PLOT_BG);
     plot_text(8, HEADER_Y, b, TEXT_COLOR, PLOT_BG, 2);
-    const char *state = raw ? "RAW" : "CORRECTED";
-    plot_text((uint16_t)(SCREEN_WIDTH - 8 - text_width(state, 2)), HEADER_Y, state, raw ? RAW_COLOR : CORRECTED_COLOR, PLOT_BG, 2);
+    const char *state = shown_raw ? "RAW" : "CORRECTED";
+    plot_text((uint16_t)(SCREEN_WIDTH - 8 - text_width(state, 2)), HEADER_Y, state, shown_raw ? RAW_COLOR : CORRECTED_COLOR, PLOT_BG, 2);
 
-    /* The plots, the marker on the point of lowest SWR, and each plot's name. */
-    int marker = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(n - 1));
-    draw_plot(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, y_s11, n, PLOT_S11_COLOR, marker);
-    draw_plot(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, y_swr, n, PLOT_SWR_COLOR, marker);
+    /* The plots, with the marker on the point of lowest SWR. */
+    int marker = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(count - 1));
+    draw_plot(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, row_s11_at, PLOT_S11_COLOR, marker);
+    draw_plot(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, row_swr_at, PLOT_SWR_COLOR, marker);
 
     /* The frequency axis: start, centre and stop. */
     engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    uint32_t mid = sweep_frequency(sweep_now.start, sweep_now.stop, 3, 1);
-    uint32_t f[3] = {sweep_now.start, mid, sweep_now.stop};
+    uint32_t f[3] = {first_hz, (uint32_t)lround((first_hz + (double)last_hz) / 2), last_hz};
     for (int i = 0; i < 3; i++) {
         b[fmt_mhz(b, f[i])] = 0;
         uint16_t w = text_width(b, 2);
@@ -197,17 +241,15 @@ void plot_sweep(bool raw)
     }
 
     /* The lowest SWR, where it is and the impedance there. */
-    sweep_data(0, best, &v);
-    double dr = 1 - v.re, di = -v.im, dd = dr * dr + di * di;
-    double r = dd > 1e-12 ? 50 * ((1 + v.re) * dr - v.im * di) / dd : 1e6;
-    double x = dd > 1e-12 ? 50 * ((1 + v.re) * di + v.im * dr) / dd : 0;
+    double r, x;
+    plot_impedance(best_gamma, &r, &x);
     double swr = best_g < 0.999 ? (1 + best_g) / (1 - best_g) : 999;
     memcpy(b, "Lowest SWR ", 11);
     k = 11;
     k += fmt_fixed(b + k, swr, 2);
     memcpy(b + k, " at ", 4);
     k += 4;
-    k += fmt_mhz(b + k, sweep_frequency(sweep_now.start, sweep_now.stop, n, best));
+    k += fmt_mhz(b + k, frequency_of(best));
     memcpy(b + k, " MHz, ", 6);
     k += 6;
     k += fmt_fixed(b + k, r, 1);

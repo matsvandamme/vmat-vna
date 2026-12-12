@@ -10,6 +10,7 @@
 #include "../src/common/commands.h"
 #include "../src/common/detector.h"
 #include "../src/common/out.h"
+#include "../src/common/plot.h"
 
 static int checks, failures;
 
@@ -175,8 +176,27 @@ static void test_frequencies(void)
     CHECK(sweep_frequency(868000000, 868000000, 11, 5) == 868000000, "one frequency");
 }
 
+/* The impedance the screen's readout gives for a reflection: against Z = 50 (1 + G) / (1 - G)
+ * worked out for impedances with both parts. */
+static void test_impedance(void)
+{
+    static const double z[][2] = {{50, 0}, {46, 0}, {25, 30}, {100, -75}, {12.5, -3}, {40.3, 7.1}};
+    for (size_t i = 0; i < sizeof z / sizeof z[0]; i++) {
+        /* G = (Z - 50) / (Z + 50) */
+        double nr = z[i][0] - 50, ni = z[i][1], dr = z[i][0] + 50, di = z[i][1], dd = dr * dr + di * di;
+        struct cplx g = {(nr * dr + ni * di) / dd, (ni * dr - nr * di) / dd};
+        double r, x;
+        plot_impedance(g, &r, &x);
+        CHECK(fabs(r - z[i][0]) < 1e-9 && fabs(x - z[i][1]) < 1e-9, "Z %g%+gj gave %g%+gj", z[i][0], z[i][1], r, x);
+    }
+    double r, x;
+    plot_impedance((struct cplx){1, 0}, &r, &x);
+    CHECK(r >= 1e5, "an open: very high");
+}
+
 int main(void)
 {
+    test_impedance();
     test_adf4350();
     test_output();
     test_detector();

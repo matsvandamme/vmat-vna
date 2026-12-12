@@ -7,6 +7,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "engine.h"
+
 /* The screen's layout, in pixels. */
 #define PLOT_LEFT 64
 #define PLOT_WIDTH 721  /* ten divisions of 72 pixels, both edges included */
@@ -22,8 +24,16 @@
 #define PLOT_S11_COLOR PLOT_RGB(255, 214, 10)
 #define PLOT_SWR_COLOR PLOT_RGB(64, 200, 255)
 
-/* Draws the last scan: data array 0 over sweep_now. raw: the readings are uncorrected. */
+/* The most points the screen keeps of a sweep taken in parts (as VMAT VNA takes one of more
+ * than 201 points): the app's largest sweep. */
+#define PLOT_MAX_POINTS 1601
+
+/* Draws the last scan: data array 0 over sweep_now. A scan that starts one step after the last
+ * one ended, with the same step, is the next part of the same sweep, and the screen shows the
+ * parts together. raw: the readings are uncorrected. */
 void plot_sweep(bool raw);
+/* The impedance a reflection G means, on 50 ohm: R and X. */
+void plot_impedance(struct cplx g, double *r, double *x);
 /* Whether the sweep screen is up, and how long its last drawing took. */
 bool plot_shown(void);
 uint32_t plot_draw_ms(void);

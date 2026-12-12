@@ -510,6 +510,22 @@ class Image5(Image4):
             with open(SCREENSHOT, "wb") as f:
                 f.write(vna.png(self.WIDTH, self.HEIGHT, bytes(rgb)))
 
+    def test_a_sweep_in_parts_is_drawn_as_one(self):
+        # As the app takes a sweep of more than 201 points: parts that join without gap or overlap.
+        # The screen is pixel for pixel the one the whole sweep in one scan draws.
+        self.vna.command("dut errors off")
+        self.vna.command("scan 800000000 940000000 141 7")
+        whole = self.screen()
+        self.vna.command("scan 700000000 750000000 51 7")  # something else in between
+        self.vna.command("scan 800000000 870000000 71 7")
+        self.vna.command("scan 871000000 940000000 70 7")
+        parts = self.screen()
+        self.assertTrue(all(whole(x, y) == parts(x, y) for y in range(480) for x in range(800)), "the same screen")
+        # A scan that doesn't continue the last one starts afresh.
+        self.vna.command("scan 800000000 940000000 141 7")
+        again = self.screen()
+        self.assertTrue(all(whole(x, y) == again(x, y) for y in range(0, 480, 3) for x in range(0, 800, 3)))
+
     def test_a_raw_scan_says_so(self):
         self.vna.command("scan 800000000 940000000 101 23")  # bit 16: raw
         px = self.screen()
