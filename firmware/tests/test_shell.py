@@ -555,7 +555,11 @@ class Image5(Image4):
         self.assertEqual(px(cx + r, cy), edge, "where every circle meets, the outer one drawn last")
         self.assertEqual(px(cx - r, cy), edge, "the outer circle's left")
         self.assertEqual(px(cx, cy - r), edge, "its top")
-        self.assertEqual(px(cx + r // 2, cy), grid, "the real axis")
+        self.assertEqual(px(cx + r // 2 + 1, cy), grid, "the real axis")
+        swr = self.rgb565(40, 120, 140)
+        for s in (1.5, 2, 3):  # the SWR circles, radius (s - 1) / (s + 1), drawn over the grid
+            rr = round(r * (s - 1) / (s + 1))
+            self.assertEqual(px(cx - rr, cy), swr, f"SWR {s} circle where it crosses the axis on the left")
         self.assertEqual(px(cx - r - 3, cy - 100), 0, "outside the chart")
         # The trace, and the marker square round the point of lowest SWR.
         self.assertIn(trace, self.colours(px, cx - r, cy - r, cx + r + 1, cy + r + 1))

@@ -471,13 +471,22 @@ struct ring {
     bool clip;
 };
 
-#define RINGS 16
+#define RINGS 20
+/* The SWR circles: centred on the chart, radius (SWR - 1) / (SWR + 1). */
+static const double swr_circles[] = {1.5, 2, 3};
+#define SWR_COLOR PLOT_RGB(40, 120, 140)
+
 static int rings(struct ring *out)
 {
     static const double values[] = {0.2, 0.5, 1, 2, 5};
     const double R = PLOT_SMITH_R * (double)Q, cx = PLOT_SMITH_X * (double)Q, cy = PLOT_SMITH_Y * (double)Q;
     int n = 0;
     out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)R, PLOT_EDGE, false};
+    /* Drawn after the grid (the rings go last to first), so they stay whole where they cross it. */
+    for (int i = 0; i < 3; i++) {
+        double s = swr_circles[i];
+        out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)lround(R * (s - 1) / (s + 1)), SWR_COLOR, false};
+    }
     for (int i = 0; i < 5; i++) {
         double v = values[i];
         /* Resistance v: centre (v / (1 + v), 0), radius 1 / (1 + v). */
@@ -592,6 +601,7 @@ static void smith_column(int c)
 
 static void smith_scales(void)
 {
+    plot_text(PANEL_X, 344, "SWR circles: 1.5, 2, 3", SWR_COLOR, PLOT_BG, 1);
     plot_text(PANEL_X, 376, "Tap the chart: marker", DIM_COLOR, PLOT_BG, 1);
     plot_text(PANEL_X, 392, "Tap here: menu", DIM_COLOR, PLOT_BG, 1);
     plot_text(PANEL_X, 408, "Middle button: sweep view", DIM_COLOR, PLOT_BG, 1);
@@ -608,6 +618,13 @@ static void panel_line(int line, const char *label, const char *value)
 
 static void smith_text(void)
 {
+    /* Each SWR circle's value, just below it on the left. */
+    static const char *const labels[] = {"1.5", "2", "3"};
+    for (int i = 0; i < 3; i++) {
+        double s = swr_circles[i];
+        int r = (int)lround(PLOT_SMITH_R * (s - 1) / (s + 1));
+        plot_text((uint16_t)(PLOT_SMITH_X - r - 26), (uint16_t)(PLOT_SMITH_Y + 3), labels[i], SWR_COLOR, PLOT_BG, 1);
+    }
     /* The markers' numbers beside their squares. */
     for (int n = 0; n < PLOT_MARKERS; n++) {
         if (mark_index[n] < 0) continue;
