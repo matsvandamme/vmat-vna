@@ -141,7 +141,9 @@ final class FirmwareUpdater: ObservableObject {
               let info = run("/usr/sbin/diskutil", ["info", "-plist", mount]),
               let plist = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any]
         else { return nil }
-        guard plist["TotalSize"] as? Int == driveBytes, plist["FilesystemType"] as? String == "msdos",
+        // "Size" is the whole drive's (16 776 704 bytes on the analyser); "TotalSize" only its
+        // filesystem's (16 691 200).
+        guard plist["Size"] as? Int == driveBytes, plist["FilesystemType"] as? String == "msdos",
               plist["BusProtocol"] as? String == "USB", plist["MountPoint"] as? String == mount
         else { return nil }
         return mount
