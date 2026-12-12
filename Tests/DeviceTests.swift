@@ -1,4 +1,4 @@
-// sources: Sources/RFMath.swift Sources/Format.swift Sources/Analysis.swift Sources/Sweep.swift Sources/Calibration.swift Sources/CalibrationRun.swift Sources/Prefs.swift Sources/Simulator.swift Sources/Device.swift Sources/Serial.swift
+// sources: Sources/Release.swift Sources/RFMath.swift Sources/Format.swift Sources/Analysis.swift Sources/Sweep.swift Sources/Calibration.swift Sources/CalibrationRun.swift Sources/Prefs.swift Sources/Simulator.swift Sources/Device.swift Sources/Serial.swift
 
 import Foundation
 
@@ -338,6 +338,25 @@ final class FakeShell: Shell {
             check(FirmwareKind(version: version).canStopScan == can, "\(version) stops a scan: \(can)")
         }
         equal(FirmwareKind(version: "open-0.4.1-i4").openVersion, [0, 4, 1])
+        // The latest release, as GitHub's API gives it: the app's version from the tag, the firmware's
+        // from its file's name, the checksums; and which version is newer.
+        let reply: [String: Any] = [
+            "tag_name": "v0.2.0", "name": "VMAT VNA 0.2.0", "html_url": "https://github.com/matsvandamme/vmat-vna/releases/tag/v0.2.0",
+            "assets": [
+                ["name": "VMAT-VNA-0.2.0.zip", "browser_download_url": "https://example.invalid/app.zip"],
+                ["name": "open-firmware-0.5.10-update.bin", "browser_download_url": "https://example.invalid/fw.bin"],
+                ["name": "SHA256SUMS", "browser_download_url": "https://example.invalid/SHA256SUMS"],
+            ],
+        ]
+        let release = Release(json: reply)
+        equal(release?.appVersion, "0.2.0")
+        equal(release?.firmwareVersion, "0.5.10")
+        equal(release?.firmwareName, "open-firmware-0.5.10-update.bin")
+        check(release?.checksums != nil, "the checksums found")
+        check(Release(json: ["name": "no tag"]) == nil, "a reply without a tag")
+        check(Release.newer("0.5.10", than: "0.5.9"), "0.5.10 is newer than 0.5.9, by number, not by text")
+        check(!Release.newer("0.5.6", than: "0.5.6") && !Release.newer("0.5", than: "0.5.0"), "the same version")
+        check(Release.newer("1.0", than: "0.9.9") && !Release.newer("0.1.0", than: "0.2.0"), "major and minor")
         // A firmware over USB: the open firmware from 0.5.1, image 5.
         for (version, can) in [("0.6.0", false), ("open-0.5.0-i5", false), ("open-0.5.1-i5", true), ("open-0.5.1-i4", false),
                                ("open-0.6.0-i5", true), ("open-0.5.10-i6", true)] {

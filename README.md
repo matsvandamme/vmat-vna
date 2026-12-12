@@ -42,7 +42,7 @@ The app and the tools work with the stock firmware 0.6.0 as well as with the ope
 - **Compare** against kept sweeps or Touchstone files, judge against **limit lines**, and **log** a reading over time to CSV.
 - **Read-outs for filters, cables and components**: insertion loss, bandwidths and Q; a cable's length and loss and the reflections along it; a part's impedance, L or C and Q.
 - **Demo mode** with a simulated analyser, to try everything without one.
-- **Firmware updates** from the app: over USB with the open firmware, through the analyser's drive with any other.
+- **Firmware updates** from the app: over USB with the open firmware, through the analyser's drive with any other. The app tells you when a new release is out.
 
 ## Getting started
 

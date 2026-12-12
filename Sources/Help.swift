@@ -99,6 +99,8 @@ enum Manual {
 
             **Through the analyser's drive.** Any other firmware (the stock one included) installs from the analyser's own drive. Switch it off, hold the middle button and switch it on until it shows "Bootloader V2.0": its drive, NO NAME, appears on the Mac. The app recognises it, copies the file, checks it and ejects the drive; then switch the analyser off and on again without the button. This is also the way back to any firmware, whatever is on the analyser.
 
+            **VMAT VNA › Check for Updates…** asks GitHub for the latest release (and once a day by itself, unless switched off in Settings). A newer app opens its download page; a newer open firmware is downloaded, checked against the release's checksums, and handed to Update Firmware.
+
             Either way the sheet shows the version the analyser comes back with. Never copy a file larger than about 1.9 MB to the analyser's drive: its chip holds 2 MB, though the drive says 16.
             """),
         ManualTopic(id: "integrations", title: "Command line, API and AI assistants", symbol: "terminal", body: """

@@ -10,6 +10,7 @@ enum Shared {
     static let wizard = CalWizard(model)
     static let updater = FirmwareUpdater(model)
     static let analyserFiles = AnalyserFilesSheet(model)
+    static let updates = UpdateChecker(model)
     static let logSetup = LogSetup()
     static let cableSetup = CableSetup()
     static let api: APIServer = {
@@ -38,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let path = Prefs.snapshotPath { Snapshot.schedule(to: path) }
         _ = Shared.api
+        if Prefs.snapshotPath == nil { Shared.updates.checkAtLaunch() }
     }
 
     /// The analyser gets its own sweep range and correction back before the app goes.
@@ -219,7 +221,8 @@ struct VMATVNAApp: App {
 
     var body: some Scene {
         Window("VMAT VNA", id: "main") {
-            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard, updater: Shared.updater, files: Shared.analyserFiles)
+            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard, updater: Shared.updater, files: Shared.analyserFiles,
+                        updates: Shared.updates)
                 .background(EnvironmentCapture())
         }
         .defaultSize(width: 1380, height: 800)
@@ -231,6 +234,7 @@ struct VMATVNAApp: App {
             // Where New would be: the app has one analyser to show, and saves sweeps instead.
             CommandGroup(replacing: .newItem) { FileMenu(m: Shared.model) }
             CommandGroup(replacing: .help) { HelpMenu() }
+            CommandGroup(after: .appInfo) { Button("Check for Updates…") { Shared.updates.check(manual: true) } }
         }
 
         Window("VMAT VNA Help", id: "manual") {
@@ -278,9 +282,14 @@ struct SettingsView: View {
 
 private struct GeneralPane: View {
     @ObservedObject private var look = Look.shared
+    @ObservedObject private var updates = Shared.updates
 
     var body: some View {
         Form {
+            Toggle("Check for updates once a day", isOn: $updates.automatic)
+            Text("Asks GitHub for the latest release of the app and the open firmware; nothing else is sent.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
             Toggle("Glass look", isOn: $look.preferred)
                 .disabled(!Look.available)
             Text(Look.available ? "Liquid Glass on the buttons, the read-outs and the labels over the charts."
@@ -347,6 +356,7 @@ enum Snapshot {
             if Shared.wizard.showing { Shared.wizard.cancel() }
             if Shared.updater.showing { Shared.updater.close() }
             if Shared.analyserFiles.showing { Shared.analyserFiles.close() }
+            if Shared.updates.showing { Shared.updates.showing = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
         }
     }
