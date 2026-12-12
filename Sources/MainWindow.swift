@@ -250,7 +250,7 @@ struct ConnectionStatus: View {
     private var tip: String {
         if m.demo { return "Simulated analyser" }
         if !m.connected, let error = m.error { return error }
-        guard let identity = m.identity else { return "Connect the NanoVNA-F V2 over USB and switch it on" }
+        guard let identity = m.identity else { return "Connect the NanoVNA-F V2 or NanoVNA-H over USB and switch it on" }
         var parts = ["Serial \(identity.serial)", m.selectedPort.replacingOccurrences(of: "/dev/cu.", with: "")]
         if let battery = m.battery { parts.append(String(format: "battery %.2f V", battery)) }
         return parts.joined(separator: " · ")

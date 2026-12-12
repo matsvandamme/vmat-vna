@@ -14,7 +14,7 @@ struct ManualTopic: Identifiable, Hashable {
 enum Manual {
     static let topics: [ManualTopic] = [
         ManualTopic(id: "start", title: "Getting started", symbol: "play.circle", body: """
-            1. Connect the NanoVNA-F V2 to your Mac with its USB cable and switch it on. No driver is needed.
+            1. Connect the NanoVNA-F V2 or NanoVNA-H to your Mac with its USB cable and switch it on. No driver is needed.
             2. Open VMAT VNA. It finds the analyser by its USB identity, connects, and runs a first sweep. The analyser's name appears at the top left of the toolbar, with a green dot.
 
             **The window.** The controls are on the left: the large read-outs, the sweep range, the bands, the calibration and the Sweep button. The charts are in the middle: a Smith chart and three stacked charts. One tool at a time is in the panel on the right, chosen with the symbols at its top: Markers, Calibrate, Tune, Compare, Limits, Log, Filter, Cable and Component. The buttons at the ends of the toolbar hide and show the controls and the panel. Messages appear in a line under the charts.

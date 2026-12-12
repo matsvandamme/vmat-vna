@@ -167,12 +167,13 @@ struct Band: Identifiable, Equatable, Codable {
 
     var id: String { title }
 
-    static let presets = [
+    /// "Full" is the connected analyser's whole range.
+    static var presets: [Band] { [
         Band(title: "433 MHz", start: 413e6, stop: 453e6),
         Band(title: "868 MHz", start: 818e6, stop: 918e6),
         Band(title: "2.4 GHz", start: 2.3e9, stop: 2.6e9),
         Band(title: "Full", start: SweepPlan.minHz, stop: SweepPlan.maxHz),
-    ]
+    ] }
 }
 
 struct SweepSettings: View {
@@ -263,6 +264,8 @@ struct ControlPanel: View {
                             ForEach(Band.presets) { band in
                                 Button(band.title) { m.setRange(start: band.start, stop: band.stop) }
                                     .help("\(Fmt.hz(band.start, maxDecimals: 3)) – \(Fmt.hz(band.stop, maxDecimals: 3))")
+                                    // 2.4 GHz is above the NanoVNA-H's range.
+                                    .disabled(band.start >= SweepPlan.maxHz)
                             }
                         }
                         // Bands of your own, and the button that keeps the range being swept as one.

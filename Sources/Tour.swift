@@ -50,7 +50,7 @@ enum Tour {
         TourStep(title: "Welcome to VMAT VNA",
                  text: "This tour shows the main parts of the window in about a minute. Each step highlights one part, which you can try out. Skip it if you like; Help › Take the Tour shows it again."),
         TourStep(title: "Connection",
-                 text: "The app finds the NanoVNA-F V2 by itself whenever it's plugged in over USB and switched on, and runs a first sweep. When it's connected, its name shows at the top left with a green dot. No analyser at hand? Try Demo Mode there.",
+                 text: "The app finds the NanoVNA-F V2 or NanoVNA-H by itself whenever it's plugged in over USB and switched on, and runs a first sweep. When it's connected, its name shows at the top left with a green dot. No analyser at hand? Try Demo Mode there.",
                  tryIt: "Check that the dot at the top left is green.",
                  done: { m, _ in m.connected }),
         TourStep(spots: [.meters], title: "Read-outs",

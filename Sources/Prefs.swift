@@ -12,6 +12,10 @@ enum Prefs {
     /// VMATVNA_DEMO=1 starts in demo mode; any other value starts with no analyser found.
     static let testCopy = demoSetting != nil
     static let startInDemo = demoSetting == "1"
+    /// VMATVNA_PORT=/dev/cu.usbmodem4001: the one real port a test copy may open (and the only
+    /// one it looks at), if it is an analyser's. For trying a build on one analyser while
+    /// another is busy.
+    static let testPort = testCopy ? env["VMATVNA_PORT"] : nil
     /// VMATVNA_DEMO_DUT=filter (or antenna, dualband, cable, load, open): what the simulated
     /// analyser starts connected to.
     static let startDUT = env["VMATVNA_DEMO_DUT"].flatMap(DemoDUT.init(rawValue:)) ?? .antenna

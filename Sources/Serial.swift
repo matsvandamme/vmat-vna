@@ -1,4 +1,4 @@
-// Serial transport and the NanoVNA-F V2's text shell.
+// Serial transport and the analysers' text shell (the NanoVNA-F V2's and the NanoVNA-H's).
 //
 // The same protocol as vna.py (see docs/device-protocol.md): commands end with a carriage
 // return, the shell echoes the command, replies, then prints "ch> ".
@@ -23,7 +23,7 @@ enum VNAError: LocalizedError {
             return "Can't open \(path): \(String(cString: strerror(err)))\(hint)"
         case let .io(msg): return msg
         case let .timeout(cmd): return "No reply to \(cmd)"
-        case let .wrongModel(model): return "Not a NanoVNA-F V2 (it says \"\(model)\")"
+        case let .wrongModel(model): return "Not a NanoVNA-F V2 or NanoVNA-H (it says \"\(model)\")"
         case let .refused(msg): return msg
         case .stopped: return "Stopped"
         }
@@ -206,9 +206,18 @@ struct USBDevice: Equatable {
     var vendorID: Int?
     var productID: Int?
 
-    /// The NanoVNA-F V2 uses ST's generic virtual COM port IDs, which many other boards share,
-    /// so the vendor name has to match too.
-    var isNanoVNAF2: Bool { vendorID == 0x0483 && productID == 0x5740 && vendor == "SYSJOINT" }
+    /// Both analysers use ST's generic virtual COM port IDs, which many other boards share, so
+    /// the names have to match too: the F V2 says SYSJOINT, the H (hugen79's firmware) ChibiOS's
+    /// own "ChibiOS/RT Virtual COM Port", and later firmwares for it "NanoVNA". The analyser's
+    /// `info` confirms which before anything else is sent.
+    var analyserModel: AnalyserModel? {
+        guard vendorID == 0x0483, productID == 0x5740 else { return nil }
+        if vendor == "SYSJOINT" { return .f2 }
+        if name.contains("ChibiOS/RT Virtual COM Port") || name.localizedCaseInsensitiveContains("NanoVNA") { return .h }
+        return nil
+    }
+
+    var isNanoVNAF2: Bool { analyserModel == .f2 }
 }
 
 /// Looks up the USB device behind a serial port; nil if it isn't found.

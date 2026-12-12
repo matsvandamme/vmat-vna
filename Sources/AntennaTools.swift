@@ -55,6 +55,7 @@ struct TuneTool: View {
                 Menu("Use a Band") {
                     ForEach(Band.presets.filter { $0.title != "Full" } + m.bands) { band in
                         Button(band.title) { m.setTuneBand(start: band.start, stop: band.stop) }
+                            .disabled(band.start >= SweepPlan.maxHz)
                     }
                     Divider()
                     Button("The Range Being Swept") { m.setTuneBand(start: m.start, stop: m.stop) }

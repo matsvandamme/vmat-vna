@@ -40,13 +40,79 @@ struct Sweep: Equatable {
     }
 }
 
+/// The analysers the app drives, and what each can do: its range, how many points one scan
+/// takes, its save slots and its screen.
+enum AnalyserModel: String, CaseIterable {
+    /// SYSJOINT's NanoVNA-F V2: 50 kHz to 3 GHz, scans of up to 301 points, seven slots.
+    case f2 = "NanoVNA-F_V2"
+    /// The NanoVNA-H (nanovna.com, hugen79's firmware): 50 kHz to 1.5 GHz (above 300 MHz on the
+    /// synthesizer's harmonics), 101 points, five slots.
+    case h = "NanoVNA-H"
+
+    var title: String {
+        switch self {
+        case .f2: return "NanoVNA-F V2"
+        case .h: return "NanoVNA-H"
+        }
+    }
+
+    var minHz: Double { 50_000 }
+    var maxHz: Double {
+        switch self {
+        case .f2: return 3_000_000_000
+        case .h: return 1_500_000_000
+        }
+    }
+
+    /// The most points one scan takes.
+    var maxScanPoints: Int {
+        switch self {
+        case .f2: return 301
+        case .h: return 101
+        }
+    }
+
+    /// The size longer sweeps are stitched from: on the F V2 one 301-point scan takes longer than
+    /// two shorter ones; the H takes no more than 101.
+    var segmentPoints: Int {
+        switch self {
+        case .f2: return 201
+        case .h: return 101
+        }
+    }
+
+    var slots: ClosedRange<Int> {
+        switch self {
+        case .f2: return 0...6
+        case .h: return 0...4
+        }
+    }
+
+    /// The analyser's screen: its size, and its pixels' byte order (the F V2 sends the low byte
+    /// first, the H the high byte).
+    var screen: (width: Int, height: Int, highByteFirst: Bool) {
+        switch self {
+        case .f2: return (800, 480, false)
+        case .h: return (320, 240, true)
+        }
+    }
+
+    /// "The analyser has slots 0 to 6."
+    var slotsText: String { "The analyser has slots \(slots.lowerBound) to \(slots.upperBound)" }
+}
+
 enum SweepPlan {
-    static let minHz = 50_000.0
-    static let maxHz = 3_000_000_000.0
+    /// The analyser the app plans for: the connected one, else the one connected last (the
+    /// model keeps it between launches). Set on the main thread; a device scans by its own
+    /// model, not this.
+    static var analyser = AnalyserModel.f2
+
+    static var minHz: Double { analyser.minHz }
+    static var maxHz: Double { analyser.maxHz }
     static let minPoints = 11
-    static let maxScanPoints = 301
-    /// One 301-point scan takes longer than two shorter ones, so longer sweeps are stitched from these.
-    static let segmentPoints = 201
+    static var maxScanPoints: Int { analyser.maxScanPoints }
+    /// Longer sweeps are stitched from scans of up to this many points.
+    static var segmentPoints: Int { analyser.segmentPoints }
 
     struct Segment: Equatable {
         var start: Int
@@ -86,8 +152,8 @@ enum SweepPlan {
 enum Touchstone {
     /// Real and imaginary parts, 50 ohm. Two ports writes zeros for S12 and S22, which this
     /// analyser doesn't measure.
-    static func text(_ sweep: Sweep, ports: Int) -> String {
-        var lines = ["! VMAT VNA, NanoVNA-F V2" + (sweep.raw ? ", raw (uncorrected)" : "")]
+    static func text(_ sweep: Sweep, ports: Int, analyser: AnalyserModel = SweepPlan.analyser) -> String {
+        var lines = ["! VMAT VNA, \(analyser.title)" + (sweep.raw ? ", raw (uncorrected)" : "")]
         if ports == 2 { lines.append("! S12 and S22 are not measured by this analyser and are written as 0") }
         lines.append("# HZ S RI R 50")
         for i in 0..<sweep.count {

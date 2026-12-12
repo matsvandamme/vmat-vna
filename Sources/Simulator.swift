@@ -130,7 +130,7 @@ final class SimulatedVNA: VNADevice {
     func finishCalibration(_ range: SweepPlan.Segment) throws { calRange = range }
 
     func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool) {
-        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused(SweepPlan.analyser.slotsText) }
         guard let held = slots[slot] else { return (calRange, false) }
         let changed = held.taken != calTaken || held.range != calRange
         (calTaken, calRange) = held
@@ -138,7 +138,7 @@ final class SimulatedVNA: VNADevice {
     }
 
     func save(slot: Int) throws {
-        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused(SweepPlan.analyser.slotsText) }
         slots[slot] = (calTaken, calRange)
     }
 

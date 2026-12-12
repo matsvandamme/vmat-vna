@@ -1,4 +1,5 @@
-// What the app asks of an analyser, and the NanoVNA-F V2 behind its shell. Foundation only.
+// What the app asks of an analyser, and the two it drives behind their shells: the SYSJOINT
+// NanoVNA-F V2 and the NanoVNA-H. Foundation only.
 
 import Foundation
 
@@ -8,10 +9,26 @@ struct DeviceIdentity: Equatable {
     var build: String
     var serial: String
 
+    var analyser: AnalyserModel { AnalyserModel(rawValue: model) ?? .f2 }
+
     /// For the toolbar: "NanoVNA-F V2 · 0.6.0".
-    var title: String { model.replacingOccurrences(of: "_", with: " ") + " · " + firmware }
+    var title: String { analyser.title + " · " + firmware }
 
     var kind: FirmwareKind { FirmwareKind(version: firmware) }
+
+    /// Why the analyser can't make its own calibration, or keep it in a slot; nil when it can.
+    func deviceCalibrationProblem(slot: Int?) -> String? {
+        if analyser == .h, slot == nil {
+            return "On the NanoVNA-H the analyser's own calibration goes in a slot: its firmware works the calibration out again from the slot whenever the range changes."
+        }
+        return kind.deviceCalibrationProblem(slot: slot)
+    }
+
+    /// The points the analyser's own calibration takes for a sweep of this many: the H's always
+    /// covers its 101.
+    func deviceCalibrationPoints(_ points: Int) -> Int {
+        analyser == .h ? analyser.maxScanPoints : min(points, analyser.maxScanPoints)
+    }
 }
 
 /// What the analyser's firmware can do, read from its version: the stock firmware ("0.6.0"), or the
@@ -113,20 +130,24 @@ struct AnalyserFile: Equatable, Identifiable {
     var isSweep: Bool { name.hasSuffix(".S1P") || name.hasSuffix(".S2P") }
 }
 
-/// The analyser's own screen: 16-bit pixels (5 bits red, 6 green, 5 blue, low byte first), row by row.
+/// The analyser's own screen: 16-bit pixels (5 bits red, 6 green, 5 blue), row by row; the low
+/// byte first from the F V2, the high byte first from the H.
 struct Screenshot {
-    static let size = (width: 800, height: 480)
+    /// The connected analyser's (the last one's when none is).
+    static var size: (width: Int, height: Int) { (SweepPlan.analyser.screen.width, SweepPlan.analyser.screen.height) }
 
     var width = Screenshot.size.width
     var height = Screenshot.size.height
+    var highByteFirst = false
     var rgb565: [UInt8]
 
     /// Three bytes a pixel: red, green, blue.
     var rgb: [UInt8] {
         var out = [UInt8]()
         out.reserveCapacity(width * height * 3)
+        let (lo, hi) = highByteFirst ? (1, 0) : (0, 1)
         for i in stride(from: 0, to: rgb565.count - 1, by: 2) {
-            let v = Int(rgb565[i]) | Int(rgb565[i + 1]) << 8
+            let v = Int(rgb565[i + lo]) | Int(rgb565[i + hi]) << 8
             out.append(UInt8((v >> 11) * 255 / 31))
             out.append(UInt8(((v >> 5) & 63) * 255 / 63))
             out.append(UInt8((v & 31) * 255 / 31))
@@ -135,11 +156,12 @@ struct Screenshot {
     }
 }
 
-/// The analyser's own calibration and its seven save slots (docs/device-protocol.md).
+/// The analyser's own calibration and its save slots (docs/device-protocol.md): seven on the F V2,
+/// five on the H.
 enum DeviceCal {
-    static let slots = 0...6
+    static var slots: ClosedRange<Int> { SweepPlan.analyser.slots }
     /// Its arrays hold one scan: at most this many points.
-    static let maxPoints = SweepPlan.maxScanPoints
+    static var maxPoints: Int { SweepPlan.maxScanPoints }
 
     /// The word the analyser's `cal` command takes for a standard; nil for one it has no step for.
     static func step(_ standard: CalStandard) -> String? {
@@ -168,6 +190,9 @@ protocol VNADevice: AnyObject {
     func stopScan()
     /// Leaves the analyser as it was found: its own sweep range, its correction on.
     func restore() throws
+    /// Nothing more to scan for now: an analyser that a scan stopped sweeping by itself (the H)
+    /// goes back to its own sweeping.
+    func idle() throws
     /// What the analyser's screen shows.
     func screenshot() throws -> Screenshot
 
@@ -204,6 +229,7 @@ protocol VNADevice: AnyObject {
 }
 
 extension VNADevice {
+    func idle() throws {}
     func updateFirmware(_ data: [UInt8], progress: (Double) -> Void) throws {
         throw VNAError.refused("This analyser can't take a firmware over USB")
     }
@@ -251,8 +277,9 @@ final class NanoVNAF2: VNADevice {
     }
 
     func scan(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
-        guard (SweepPlan.minPoints...SweepPlan.maxScanPoints).contains(s.points) else {
-            throw VNAError.refused("A scan takes \(SweepPlan.minPoints) to \(SweepPlan.maxScanPoints) points")
+        let most = AnalyserModel.f2.maxScanPoints
+        guard (SweepPlan.minPoints...most).contains(s.points) else {
+            throw VNAError.refused("A scan takes \(SweepPlan.minPoints) to \(most) points")
         }
         moved = true
         if raw {
@@ -287,8 +314,8 @@ final class NanoVNAF2: VNADevice {
     }
 
     func screenshot() throws -> Screenshot {
-        let (w, h) = Screenshot.size
-        return Screenshot(rgb565: try shell.bytes("capture", count: w * h * 2, timeout: 30))
+        let (w, h, _) = AnalyserModel.f2.screen
+        return Screenshot(width: w, height: h, rgb565: try shell.bytes("capture", count: w * h * 2, timeout: 30))
     }
 
     /// A command the stock firmware answers with nothing. The open firmware answers one it can't
@@ -337,7 +364,7 @@ final class NanoVNAF2: VNADevice {
 
     func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool) {
         // A slot that isn't a number recalls slot 0 on this firmware: check it here.
-        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        guard AnalyserModel.f2.slots.contains(slot) else { throw VNAError.refused(AnalyserModel.f2.slotsText) }
         // First the analyser's own state again (its range, its correction on), so "nothing
         // changed" means its own calibration, not a range the app happened to scan last.
         try restore()
@@ -352,7 +379,7 @@ final class NanoVNAF2: VNADevice {
     }
 
     func save(slot: Int) throws {
-        guard DeviceCal.slots.contains(slot) else { throw VNAError.refused("The analyser has slots 0 to 6") }
+        guard AnalyserModel.f2.slots.contains(slot) else { throw VNAError.refused(AnalyserModel.f2.slotsText) }
         // A slot keeps the sweep too: the analyser's own, with its correction on, not the last
         // range the app scanned.
         try restore()

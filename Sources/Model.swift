@@ -89,6 +89,8 @@ final class VNAModel: ObservableObject {
     @Published private(set) var connecting = false
     @Published var error: String?
     @Published private(set) var selectedPort = ""
+    /// The analysers found on USB, by port, for choosing between two.
+    @Published private(set) var analyserPorts: [(port: String, model: AnalyserModel)] = []
     @Published private(set) var battery: Double?
     /// What the analyser has measured for its own calibration.
     @Published private(set) var deviceCal: [String] = []
@@ -220,6 +222,10 @@ final class VNAModel: ObservableObject {
 
     init() {
         let d = Prefs.store
+        // The analyser connected last: its range until one connects.
+        if let model = d.string(forKey: "analyserModel").flatMap(AnalyserModel.init(rawValue:)), !Prefs.startInDemo {
+            SweepPlan.analyser = model
+        }
         let savedStart = d.object(forKey: "start") as? Double ?? 800e6
         let savedStop = d.object(forKey: "stop") as? Double ?? 940e6
         if Prefs.startInDemo {
@@ -263,10 +269,12 @@ final class VNAModel: ObservableObject {
 
     // MARK: Connection
 
-    /// Finds the analyser among the serial ports. Only a port whose USB device names itself a
-    /// SYSJOINT NanoVNA is ever opened: opening another board's port can reset it.
+    /// Finds the analyser among the serial ports. Only a port whose USB device names itself one
+    /// (Serial.swift, USBDevice.analyserModel) is ever opened: opening another board's port can
+    /// reset it. With two plugged in, the one chosen last (Analyser › Connect To), else the first.
     func refreshPorts() {
-        if Prefs.testCopy { return }  // a test copy never sees, so never opens, a real port
+        // A test copy never sees, so never opens, a real port, unless VMATVNA_PORT names one.
+        if Prefs.testCopy, Prefs.testPort == nil { return }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: "/dev")) ?? []
         let found = names.filter { $0.hasPrefix("cu.usbmodem") }.sorted().map { "/dev/" + $0 }
         if found != ports {
@@ -280,9 +288,22 @@ final class VNAModel: ObservableObject {
         for p in ports where portDevices[p] == nil {
             if let d = usbDevice(p) { portDevices[p] = d }
         }
+        let analysers = ports.compactMap { p in portDevices[p]?.analyserModel.map { (port: p, model: $0) } }
+            .filter { !otherModelPorts.contains($0.port) && (Prefs.testPort == nil || $0.port == Prefs.testPort) }
+        if analysers.map(\.port) != analyserPorts.map(\.port) { analyserPorts = analysers }
         if connected, !demo, ports.contains(selectedPort) { return }
-        let analyser = ports.first { portDevices[$0]?.isNanoVNAF2 == true && !otherModelPorts.contains($0) } ?? ""
+        let preferred = Prefs.store.string(forKey: "analyserPort")
+        let analyser = (analysers.first { $0.port == preferred } ?? analysers.first)?.port ?? ""
         if analyser != selectedPort { selectedPort = analyser }
+    }
+
+    /// Analyser › Connect To: the analyser on this port from now on, when two are plugged in.
+    func chooseAnalyser(port: String) {
+        Prefs.store.set(port, forKey: "analyserPort")
+        guard port != selectedPort, analyserPorts.contains(where: { $0.port == port }) else { return }
+        if connected, !demo { dropConnection("Changing to the analyser on \(port.replacingOccurrences(of: "/dev/cu.", with: ""))") }
+        selectedPort = port
+        nextRetry = Date()
     }
 
     private func tick() {
@@ -299,6 +320,7 @@ final class VNAModel: ObservableObject {
     private func open(_ path: String) {
         connecting = true
         let (demo, dut, epoch, pointAvg) = (self.demo, demoDUT, deviceEpoch, pointAveraging)
+        let model = portDevices[path]?.analyserModel ?? .f2
         queue.async {
             do {
                 let dev: any VNADevice
@@ -306,6 +328,8 @@ final class VNAModel: ObservableObject {
                     let sim = SimulatedVNA()
                     sim.dut = dut
                     dev = sim
+                } else if model == .h {
+                    dev = try NanoVNAH(shell: try SerialShell(path: path))
                 } else {
                     dev = try NanoVNAF2(shell: try SerialShell(path: path))
                 }
@@ -321,6 +345,7 @@ final class VNAModel: ObservableObject {
                         return
                     }
                     self.connecting = false
+                    self.plan(for: dev.identity.analyser)
                     self.identity = dev.identity
                     self.deviceCal = cal
                     self.battery = demo ? nil : volts
@@ -338,6 +363,17 @@ final class VNAModel: ObservableObject {
                     self.nextRetry = Date().addingTimeInterval(2)
                 }
             }
+        }
+    }
+
+    /// Plans for this analyser from now on: its range, its scans, its slots. A range outside it
+    /// is brought inside.
+    private func plan(for analyser: AnalyserModel) {
+        Prefs.store.set(analyser.rawValue, forKey: "analyserModel")
+        guard analyser != SweepPlan.analyser else { return }
+        SweepPlan.analyser = analyser
+        if start < SweepPlan.minHz || stop > SweepPlan.maxHz {
+            applyRange(start: start, stop: stop, remember: false)
         }
     }
 
@@ -652,14 +688,22 @@ final class VNAModel: ObservableObject {
                     // A dropped sweep's readings, or the last of a link that has gone: not shown.
                     guard epoch == self.deviceEpoch, self.isCurrent(generation) else { return }
                     self.finish(result, interpolated: interpolated)
+                    self.idleIfDone()
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard epoch == self.deviceEpoch, self.isCurrent(generation) else { return }
                     self.fail(error)
+                    self.idleIfDone()
                 }
             }
         }
+    }
+
+    /// No sweep follows straight away: the analyser may go back to its own sweeping.
+    private func idleIfDone() {
+        guard !continuous, !tuning, !sweeping, !calibrating else { return }
+        queue.async { try? self.device?.idle() }
     }
 
     /// A sweep that can't be run as asked: nothing goes on by itself after that.
@@ -890,7 +934,7 @@ final class VNAModel: ObservableObject {
             completion?(ok, text)
         }
         guard connected, !calibrating, sweepLock == nil else { return done(false, sweepLock ?? "The analyser isn't free for that now") }
-        guard DeviceCal.slots.contains(slot) else { return done(false, "The analyser has slots 0 to 6") }
+        guard DeviceCal.slots.contains(slot) else { return done(false, SweepPlan.analyser.slotsText) }
         stopSweeping()
         let epoch = deviceEpoch
         queue.async {
@@ -927,7 +971,7 @@ final class VNAModel: ObservableObject {
             completion?(ok, text)
         }
         guard connected, !calibrating else { return done(false, "The analyser isn't free for that now") }
-        guard DeviceCal.slots.contains(slot) else { return done(false, "The analyser has slots 0 to 6") }
+        guard DeviceCal.slots.contains(slot) else { return done(false, SweepPlan.analyser.slotsText) }
         let epoch = deviceEpoch
         queue.async {
             let result = Result { try self.device?.save(slot: slot) }

@@ -52,7 +52,7 @@ final class CalWizard: ObservableObject {
     /// From the questions to the standards.
     func start(replacing: Bool = false) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if onDevice, let why = m.identity?.kind.deviceCalibrationProblem(slot: saveSlot) { problem = why; return }
+        if onDevice, let why = m.identity?.deviceCalibrationProblem(slot: saveSlot) { problem = why; return }
         if !onDevice {
             if let p = CalibrationRun.nameProblem(name) { problem = p; return }
             if !replacing, m.calSets.contains(where: { $0.name == trimmed }) { confirmReplace = true; return }
@@ -61,7 +61,7 @@ final class CalWizard: ObservableObject {
         var r = CalibrationRun()
         r.name = onDevice ? "the analyser's own" : trimmed
         (r.start, r.stop) = range == .whole ? (SweepPlan.minHz, SweepPlan.maxHz) : (m.start, m.stop)
-        r.points = onDevice ? min(points, DeviceCal.maxPoints) : points
+        r.points = onDevice ? (m.identity?.deviceCalibrationPoints(points) ?? min(points, DeviceCal.maxPoints)) : points
         r.withThrough = withThrough
         r.onDevice = onDevice
         run = r
@@ -100,9 +100,9 @@ final class CalWizard: ObservableObject {
         guard !showing else { return "A calibration is already being made in the app. Finish or cancel it first." }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if device {
-            if let why = m.identity?.kind.deviceCalibrationProblem(slot: slot) { return why }
+            if let why = m.identity?.deviceCalibrationProblem(slot: slot) { return why }
             guard points <= DeviceCal.maxPoints else { return "The analyser's own calibration has at most \(DeviceCal.maxPoints) points" }
-            if let slot, !DeviceCal.slots.contains(slot) { return "The analyser has slots 0 to 6" }
+            if let slot, !DeviceCal.slots.contains(slot) { return SweepPlan.analyser.slotsText }
         } else {
             if let p = CalibrationRun.nameProblem(name) { return p }
             if !replacing, m.calSets.contains(where: { $0.name == trimmed }) {

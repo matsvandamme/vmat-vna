@@ -77,7 +77,7 @@ struct AnalyserMenu: View {
         // unavailable command has to look unavailable.
         ForEach(Band.presets + m.bands) { band in
             Button("Go to \(band.title == "Full" ? "the Full Band" : band.title)") { m.setRange(start: band.start, stop: band.stop) }
-                .disabled(!m.connected)
+                .disabled(!m.connected || band.start >= SweepPlan.maxHz)
         }
         Button("Keep This Range as a Band") { m.keepBand() }
             .disabled(!m.connected || m.bands.count >= VNAModel.maxBands)
@@ -92,9 +92,20 @@ struct AnalyserMenu: View {
         Divider()
         Button("Files on the Analyser…") { Shared.analyserFiles.open() }
             .disabled(!m.connected || m.demo || m.identity?.kind.hasFiles != true || m.calibrating || m.updatingFirmware)
+        // The firmwares it installs are the F V2's: never offered with a NanoVNA-H connected.
         Button("Update Firmware…") { Shared.updater.open() }
-            .disabled(m.demo || m.calibrating)
+            .disabled(m.demo || m.calibrating || m.identity?.analyser == .h)
         Divider()
+        // Two analysers plugged in: which one the app drives.
+        if m.analyserPorts.count > 1 {
+            Picker("Connect To", selection: Binding(get: { m.selectedPort }, set: { m.chooseAnalyser(port: $0) })) {
+                ForEach(m.analyserPorts, id: \.port) { a in
+                    Text("\(a.model.title) on \(a.port.replacingOccurrences(of: "/dev/cu.", with: ""))").tag(a.port)
+                }
+            }
+            .disabled(m.demo || m.sweeping || m.calibrating || m.updatingFirmware)
+            Divider()
+        }
         // A simulated analyser, for trying the app without one. Not offered while a real one
         // is connected.
         Toggle("Demo Mode", isOn: Binding(get: { m.demo }, set: { m.setDemo($0) }))

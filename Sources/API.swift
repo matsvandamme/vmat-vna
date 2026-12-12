@@ -176,8 +176,8 @@ final class APIServer {
         ("GET", "/log/data", "the log's readings: rows=500 at most, thinned evenly, by=swr keeps each stretch's extremes"),
         ("POST", "/log/start", "start a log: freq_hz (or none for the dip), interval_s (0: every sweep), narrow"),
         ("POST", "/log/stop", "stop the log; its CSV file stays"),
-        ("POST", "/device/recall", "load one of the analyser's save slots and use its calibration: slot 0 to 6"),
-        ("POST", "/device/save", "keep the analyser's own calibration in a save slot: slot 0 to 6"),
+        ("POST", "/device/recall", "load one of the analyser's save slots and use its calibration: slot 0 to 6 (0 to 4 on a NanoVNA-H)"),
+        ("POST", "/device/save", "keep the analyser's own calibration in a save slot: slot 0 to 6 (0 to 4 on a NanoVNA-H)"),
         ("GET", "/screenshot", "the analyser's own screen: PNG, base64"),
         ("GET", "/device/files", "the files on the analyser's drive (open firmware from 0.5.3): name and size of each, free_bytes"),
         ("GET", "/device/files/{name}", "one of them: name, size, text (null when it isn't text), base64"),
@@ -480,7 +480,7 @@ final class APIServer {
             reply(200, m.logDict())
 
         case ("POST", "/device/recall"), ("POST", "/device/save"):
-            guard let slot = integer("slot"), DeviceCal.slots.contains(slot) else { return bad("Give slot: 0 to 6") }
+            guard let slot = integer("slot"), DeviceCal.slots.contains(slot) else { return bad("Give slot: \(DeviceCal.slots.lowerBound) to \(DeviceCal.slots.upperBound)") }
             let done: (Bool, String) -> Void = { ok, text in
                 ok ? reply(200, ["done": text, "calibration": m.calibrationDict(), "sweep": m.statusDict()["sweep"] ?? NSNull()]) : refused(text)
             }
