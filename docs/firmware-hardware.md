@@ -421,6 +421,7 @@ Image 4 0.4.1 flashed through the update drive (checksum of the copy identical t
 - **Touch** answers on PB3/PB4/PB5 with chip select PD6 and pen on PB6, driven by hand. The owner's four-cross calibration gave x = (-13155 rx - 83 ry + 53115002) / 65536 and y = (-117 rx + 8285 ry - 860808) / 65536: the raw x axis runs right to left, y top to bottom, hardly any cross-talk. A tap on the "S" of "SWR" (about 72, 230) landed at 70, 229; two taps on the lower plot's bottom-right corner (785, 402), 15 pixels from the screen's right edge, landed at 773, 423 and 769, 425. So within a few pixels in the middle, and 20 to 30 near the edge (a resistive panel's edge, or the finger on the label below): buttons of 60 pixels and more are safe.
 - **Sweeping by itself:** with the app idle, the screen's readout changed from sweep to sweep (SWR 16.45, then 16.41 on an open port).
 - A tap during a `capture` (about 1.2 s of USB transfer) isn't seen: the main loop doesn't read the touch controller during a command.
+- **The menus (step 3b)** work with the owner's touch calibration: points, view and averaging set from the screen; the analyser then swept 768 - 968 MHz at 301 points, `avg 8`, by itself and corrected through slot 0's calibration (loaded at power-on), and drew it in 267 ms.
 
 ## Open questions and what would settle them
 
