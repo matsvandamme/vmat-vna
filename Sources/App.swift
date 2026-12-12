@@ -85,7 +85,7 @@ struct AnalyserMenu: View {
         Divider()
         Button("New Calibration…") { Shared.wizard.open() }
             .keyboardShortcut("k", modifiers: [.command, .shift])
-            .disabled(!m.connected || m.calibrating)
+            .disabled(!m.connected || m.calibrating || m.updatingFirmware)
         Divider()
         Button("Update Firmware…") { Shared.updater.open() }
             .disabled(m.demo || m.calibrating)

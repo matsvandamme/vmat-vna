@@ -352,22 +352,28 @@ final class NanoVNAF2: VNADevice {
             try? shell.skipToPrompt(timeout: 3)
             throw VNAError.refused(reply.hasPrefix("update: ") ? String(reply.dropFirst(8)) : reply)
         }
-        _ = try shell.line(timeout: 3)  // the echo
-        let ready = try shell.line(timeout: 5)
-        if ready != "ready" { try refused(ready) }
-        var done = 0
-        while done < data.count {
-            let n = min(FirmwareFile.piece, data.count - done)
-            try shell.send(Array(data[done..<(done + n)]))
-            // A piece can wait for a 4 KB block's erase and write.
-            let reply = try shell.line(timeout: 10)
-            if reply != "ok" { try refused(reply) }
-            done += n
-            progress(Double(done) / Double(data.count))
+        do {
+            _ = try shell.line(timeout: 3)  // the echo
+            let ready = try shell.line(timeout: 5)
+            if ready != "ready" { try refused(ready) }
+            var done = 0
+            while done < data.count {
+                let n = min(FirmwareFile.piece, data.count - done)
+                try shell.send(Array(data[done..<(done + n)]))
+                // A piece can wait for a 4 KB block's erase and write.
+                let reply = try shell.line(timeout: 10)
+                if reply != "ok" { try refused(reply) }
+                done += n
+                progress(Double(done) / Double(data.count))
+            }
+            let end = try shell.line(timeout: 20)
+            try? shell.skipToPrompt(timeout: 3)
+            if !end.hasPrefix("update: written") { try refused(end) }
+        } catch let error as VNAError {
+            // A timeout leaves half a reply behind: the next command must start at a prompt.
+            if case .timeout = error { try? shell.skipToPrompt(timeout: 4) }
+            throw error
         }
-        let end = try shell.line(timeout: 20)
-        try? shell.skipToPrompt(timeout: 3)
-        if !end.hasPrefix("update: written") { try refused(end) }
     }
 
     func restart() throws {
