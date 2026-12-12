@@ -83,7 +83,7 @@ static void gain_pins(uint8_t g)
 #define SCL GPIO8
 #define SDA GPIO9
 
-static void i2c_wait(void) { delay_us(2); }  /* about 200 kHz: inside the chip's 400 kHz */
+static void i2c_wait(void) { delay_us(1); }  /* about 400 kHz, the chip's rating (was 200 kHz) */
 
 static void i2c_start(void)
 {
@@ -164,6 +164,7 @@ enum source { SOURCE_NONE, SOURCE_SI5351, SOURCE_ADF4350 };
 static enum source source = SOURCE_NONE;
 static enum si5351_band si_band = SI5351_BAND_NONE;
 static uint32_t adf_khz = 0;
+static uint32_t adf_r4[2];  /* each chip's R4 as last written: rewritten only when it changes */
 static uint32_t last_freq;
 
 static void set_frequency(uint32_t f)
@@ -176,6 +177,7 @@ static void set_frequency(uint32_t f)
             for (int chip = 0; chip < 2; chip++) {
                 adf_write(chip, ADF4350_OFF_R4);
                 adf_write(chip, ADF4350_OFF_R0);
+                adf_r4[chip] = ADF4350_OFF_R4;
             }
             adf_khz = 0;
             gpio_set(GPIOA, GPIO7);   /* PA7 = 1, PB1 = 0: the Si5351's path */
@@ -198,14 +200,17 @@ static void set_frequency(uint32_t f)
             struct adf4350_setting s;
             for (int chip = 0; chip < 2; chip++) {
                 if (adf4350_setting(khz + (chip ? IF_HZ / 1000 : 0), &s) != 0) continue;
-                adf_write(chip, s.r4);
+                if (s.r4 != adf_r4[chip]) {
+                    adf_write(chip, s.r4);
+                    adf_r4[chip] = s.r4;
+                }
                 adf_write(chip, s.r0);
             }
             adf_khz = khz;
         }
     }
     last_freq = f;
-    delay_ms(2);  /* settling: at least the stock firmware's one tick (a 1 ms wait can end at once) */
+    delay_us(1000);  /* settling: 1 ms, the stock firmware's longest (one tick); was 1 to 2 ms */
 }
 
 /* ---- one receiver state ---- */
@@ -244,7 +249,7 @@ int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
     r->a4.re = r->a4.im = 0;
     if (with_s21) {
         state_pins(4);
-        delay_ms(2);
+        delay_us(1000);  /* the port-2 switch settling: 1 ms (was 1 to 2 ms) */
         for (int attempt = 0; attempt < 4; attempt++) {
             bool clip;
             r->a4 = measure_state(4, g, &clip);
