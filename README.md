@@ -46,7 +46,12 @@ The app and the tools work with the stock firmware 0.6.0 as well as with the ope
 
 ## Getting started
 
-1. Download `VMAT-VNA-*.zip` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest), unzip it and move **VMAT VNA** to Applications. It runs on macOS 14 or later, on Apple silicon and Intel.
+1. Download `VMAT-VNA-*.zip` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest), unzip it and move **VMAT VNA** to Applications. It runs on macOS 14 or later, on Apple silicon and Intel. Or install it with [Homebrew](https://github.com/matsvandamme/homebrew-tap), which also puts the command-line tool on your path as `vna`:
+   ```sh
+   brew tap matsvandamme/tap
+   brew trust --cask matsvandamme/tap/vmat-vna
+   brew install --cask vmat-vna
+   ```
 2. Open it. The app is signed without a paid Apple developer certificate, so the first time macOS asks: right-click it, choose **Open**, then **Open** again.
 3. Plug the analyser in. The app finds it, connects and runs a first sweep. **Help › VMAT VNA Help** describes every feature, and a short tour runs on the first launch.
 
