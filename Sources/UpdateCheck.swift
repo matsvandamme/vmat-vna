@@ -139,6 +139,9 @@ struct UpdateView: View {
                             Button(u.downloading ? "Downloading…" : "Download and Install…") { u.installFirmware() }
                                 .disabled(u.downloading || !m.connected)
                         }
+                    } else if m.identity?.analyser == .h {
+                        Text("The open firmware \(fw) is for the NanoVNA-F V2: the NanoVNA-H keeps its own.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text(m.connected
                              ? "The analyser runs the stock firmware. The open firmware \(fw) is in the release; Update Firmware installs it through the analyser's drive."

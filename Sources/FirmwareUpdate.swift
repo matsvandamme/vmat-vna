@@ -50,6 +50,11 @@ final class FirmwareUpdater: ObservableObject {
 
     func open() {
         guard !showing, !m.demo else { return }
+        // Its firmwares are the F V2's; the H has no drive to put one on.
+        if m.identity?.analyser == .h {
+            m.message = "Update Firmware is for the NanoVNA-F V2: the NanoVNA-H keeps its own firmware"
+            return
+        }
         phase = .choosing
         progress = 0
         problem = nil
