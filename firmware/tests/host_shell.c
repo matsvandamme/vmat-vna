@@ -97,6 +97,12 @@ static void cmd_dut(int argc, char **argv)
         return;
     }
     /* `dut beeps`: how often the beeper was switched on; `dut backlight`: its duty in percent. */
+    /* `dut drive {path}`: the SPI flash's drive is that image file (read only). */
+    if (argc == 2 && strcmp(argv[0], "drive") == 0) {
+        if (stub_drive) fclose(stub_drive);
+        stub_drive = fopen(argv[1], "rb");
+        return;
+    }
     if (argc == 1 && strcmp(argv[0], "beeps") == 0) {
         out_u32((uint32_t)stub_beeps);
         out_crlf();

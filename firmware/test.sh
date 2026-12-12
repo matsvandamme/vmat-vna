@@ -22,7 +22,7 @@ OUT=../build/firmware/host
 mkdir -p "$OUT"
 CC=${CC:-cc}
 CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -DIMAGE=2"
-COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c src/common/storage.c src/common/plot.c src/common/ui.c src/common/font8x8.c"
+COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c src/common/storage.c src/common/plot.c src/common/ui.c src/common/drive.c src/common/font8x8.c"
 status=0
 
 python3 tools/check_sources.py src || status=1

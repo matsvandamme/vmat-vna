@@ -6,6 +6,7 @@
  * stub_errors adds a known set of error terms that a calibration must take out again. */
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -36,6 +37,18 @@ bool engine_touch(uint16_t *rx, uint16_t *ry)
 }
 
 bool engine_host_connected(void) { return true; }
+
+FILE *stub_drive;  /* an image of the drive, or none */
+
+uint16_t engine_drive_id(void) { return stub_drive ? 0xEF17 : 0xFFFF; }
+
+bool engine_drive_read(uint32_t sector, uint8_t *buf)
+{
+    if (!stub_drive || fseek(stub_drive, (long)sector * 512, SEEK_SET) != 0) return false;
+    size_t got = fread(buf, 1, 512, stub_drive);
+    if (got < 512) memset(buf + got, 0xFF, 512 - got);  /* past the image: erased flash */
+    return true;
+}
 
 int stub_beeps;
 void engine_beep(bool on) { stub_beeps += on; }

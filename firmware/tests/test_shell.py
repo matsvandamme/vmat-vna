@@ -1036,6 +1036,59 @@ class Image5(Image4):
         self.press(*self.key(1, 3))  # MHz
         self.assertEqual(self.vna.command("sweep")[0].split()[:2], ["868000000", "868000000"])
 
+    @staticmethod
+    def fat16_image(path):
+        """A small FAT16 volume as the analyser's drive is: 512-byte sectors from sector 0, four
+        sectors a cluster, two FATs, 512 root entries; a file, a folder, a deleted entry and a long name."""
+        import struct
+        sectors, per, reserved, fat_sectors, root = 32767, 4, 1, 32, 512
+        img = bytearray(b"\xff" * sectors * 512)
+        bs = bytearray(512)
+        bs[0:3] = b"\xeb\x3c\x90"
+        bs[3:11] = b"MSDOS5.0"
+        struct.pack_into("<HBHBHHBHHHII", bs, 11, 512, per, reserved, 2, root, sectors, 0xF8, fat_sectors, 63, 255, 0, 0)
+        bs[54:62] = b"FAT16   "
+        bs[510:512] = b"\x55\xaa"
+        img[0:512] = bs
+        data = reserved + 2 * fat_sectors + root // 16
+        for f in range(2):  # the FATs: media, end, then the file's two clusters (2 -> 3 -> end), the folder (4)
+            fat = bytearray(fat_sectors * 512)
+            struct.pack_into("<HHHHH", fat, 0, 0xFFF8, 0xFFFF, 3, 0xFFFF, 0xFFFF)
+            img[(reserved + f * fat_sectors) * 512:(reserved + (f + 1) * fat_sectors) * 512] = fat
+        rootdir = bytearray(root * 32)
+        def entry(i, name, attr, cluster, size):
+            struct.pack_into("<11sB10xHHHI", rootdir, i * 32, name, attr, 0, 0, cluster, size)
+        entry(0, b"NO NAME    ", 0x08, 0, 0)
+        entry(1, b"\xe5LD     TXT", 0x20, 0, 5)
+        rootdir[64:96] = b"\x41" + b"x" * 10 + b"\x0f" + b"\x00" * 20  # a long-name piece
+        entry(3, b"UPDATE  BIN", 0x20, 2, 4000)
+        entry(4, b"FILE       ", 0x10, 4, 0)
+        img[(reserved + 2 * fat_sectors) * 512:data * 512] = rootdir
+        img[data * 512:(data + 8) * 512] = bytes(range(256)) * 16
+        with open(path, "wb") as f:
+            f.write(img)
+        return img
+
+    def test_reading_the_drive(self):
+        self.assertIn("drive: the flash didn't answer", self.vna.command("drive"))
+        path = os.path.join(os.path.dirname(SERVER_5), "drive-test.img")
+        img = self.fat16_image(path)
+        self.vna.command(f"dut drive {path}")
+        lines = self.vna.command("drive")
+        self.assertEqual(lines[0], "id EF17")
+        self.assertEqual(lines[1], "fat16, 32767 sectors, 4 a cluster, 8167 clusters, 2 FATs of 32, root at 65 (512 entries), data at 97")
+        self.assertEqual(lines[2:], ["UPDATE.BIN 4000", "FILE folder"], "the file and the folder only")
+        # Raw sectors, framed as capture: the echo, the bytes, the prompt.
+        os.write(self.vna.fd, b"drive read 97 2\r")
+        want = len(b"drive read 97 2\r\n") + 1024 + len(PROMPT)
+        buf, end = b"", time.monotonic() + 5
+        while len(buf) < want and time.monotonic() < end:
+            if select.select([self.vna.fd], [], [], 1)[0]:
+                buf += os.read(self.vna.fd, 65536)
+        self.assertEqual(buf[len(b"drive read 97 2\r\n"):-len(PROMPT)], bytes(img[97 * 512:99 * 512]))
+        self.assertIn("usage: drive", " ".join(self.vna.command("drive write 1")))
+        os.remove(path)
+
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")
         for x, y in self.CROSSES[:3]:

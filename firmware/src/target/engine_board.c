@@ -8,6 +8,7 @@
 #include "lcd.h"
 #include "usb_cdc.h"
 #if IMAGE >= 5
+#include "spiflash.h"
 #include "touch.h"
 #endif
 #if IMAGE >= 4
@@ -45,6 +46,17 @@ bool engine_host_connected(void) { return usb_cdc_configured(); }
 
 #if IMAGE >= 5
 bool engine_touch(uint16_t *rx, uint16_t *ry) { return touch_read(rx, ry); }
+
+uint16_t engine_drive_id(void) { return spiflash_id(); }
+
+bool engine_drive_read(uint32_t sector, uint8_t *buf)
+{
+    uint16_t id = spiflash_id();
+    if (id == 0x0000 || id == 0xFFFF) return false;  /* nothing answers */
+    if (sector >= 32768) return false;
+    spiflash_read(sector * 512, buf, 512);
+    return true;
+}
 #endif
 
 void engine_backlight(double duty) { backlight_set(duty); }

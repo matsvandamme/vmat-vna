@@ -14,6 +14,7 @@
 #include "storage.h"
 #endif
 #if IMAGE >= 5
+#include "drive.h"
 #include "plot.h"
 #include "ui.h"
 #endif
@@ -838,6 +839,66 @@ static void cmd_cwfreq(int argc, char **argv)
     sweep_set(f, f, sweep_now.points);
 }
 
+/* `drive`: the SPI flash's FAT volume (the bootloader's drive), read only: the chip's ID, the
+ * layout, and the root directory as "name size". `drive read {sector} {count}`: count sectors (1 to
+ * 2048) as raw bytes, framed as `capture`: the echo and a line end, count x 512 bytes, the prompt. */
+static void list_one(const char *name, uint32_t size, uint8_t attributes, uint16_t cluster, void *ctx)
+{
+    (void)cluster;
+    (void)ctx;
+    out_str(name);
+    out_str(attributes & 0x10 ? " folder" : " ");
+    if (!(attributes & 0x10)) out_u32(size);
+    out_crlf();
+}
+
+static void cmd_drive(int argc, char **argv)
+{
+    uint32_t first, n;
+    if (argc == 3 && strcmp(argv[0], "read") == 0 && number(argv[1], 0, 32767, &first) && number(argv[2], 1, 2048, &n)) {
+        static uint8_t buf[512];
+        for (uint32_t s = first; s < first + n; s++) {
+            if (!engine_drive_read(s, buf)) memset(buf, 0xFF, sizeof buf);
+            out_write((const char *)buf, sizeof buf);
+        }
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: drive [read {sector} {count}]");
+        return;
+    }
+    out_str("id ");
+    out_hex(engine_drive_id(), 4);
+    out_crlf();
+    struct drive_info d;
+    const char *why = drive_info(&d);
+    if (why) {
+        out_str("drive: ");
+        out_line(why);
+        return;
+    }
+    out_str("fat");
+    out_u32(d.fat_bits);
+    out_str(", ");
+    out_u32(d.sectors);
+    out_str(" sectors, ");
+    out_u32(d.per_cluster);
+    out_str(" a cluster, ");
+    out_u32(d.clusters);
+    out_str(" clusters, ");
+    out_u32(d.fats);
+    out_str(" FATs of ");
+    out_u32(d.fat_sectors);
+    out_str(", root at ");
+    out_u32(d.root_sector);
+    out_str(" (");
+    out_u32(d.root_entries);
+    out_str(" entries), data at ");
+    out_u32(d.data_sector);
+    out_crlf();
+    drive_list(list_one, 0);
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -882,6 +943,7 @@ const struct shell_cmd commands[] = {
 #endif
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
+    {"drive", "usage: drive [read {sector} {count}]: the SPI flash's FAT volume, read only", cmd_drive},
     {"view", "usage: view [sweep|smith|tdr]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]", cmd_marker},

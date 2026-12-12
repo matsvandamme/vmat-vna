@@ -21,6 +21,8 @@ void stub_truth(double f, double *s11r, double *s11i, double *s21r, double *s21i
 /* The simulated touch controller (image 5): down, with these raw readings. */
 extern bool stub_touch_down;
 extern int stub_beeps;  /* how many times the beeper was switched on */
+#include <stdio.h>
+extern FILE *stub_drive;  /* an image of the SPI flash's drive, or NULL */
 extern uint16_t stub_touch_x, stub_touch_y;
 
 /* The simulated screen (image 5), RGB565. */
