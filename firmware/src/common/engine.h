@@ -21,6 +21,9 @@ struct reading {
 #define ENGINE_MIN_HZ 50000u
 #define ENGINE_MAX_HZ 3000000000u
 
+/* The receiver's settling waits after a change of frequency and before port 2, in microseconds:
+ * sets them when `set` isn't 0; returns them. */
+uint32_t engine_settle_us(uint32_t set);
 /* Measures one point: returns 0, or -1 when the hardware can't. */
 int engine_measure(uint32_t freq, bool with_s21, struct reading *r);
 /* The relative gain of each of the four gain steps (reference state at 2.6 GHz), measured at

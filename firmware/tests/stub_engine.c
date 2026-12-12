@@ -141,6 +141,13 @@ static void reads(double f, double *m11r, double *m11i, double *m21r, double *m2
     *m21i = exi + (ui * dr - ur * di) / dd;
 }
 
+static uint32_t settle = 1000;
+uint32_t engine_settle_us(uint32_t set)
+{
+    if (set) settle = set;
+    return settle;
+}
+
 int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
 {
     stub_measurements++;

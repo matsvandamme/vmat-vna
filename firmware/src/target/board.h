@@ -18,7 +18,9 @@ uint8_t board_buttons(void);
 
 uint32_t millis(void);
 void delay_ms(uint32_t ms);
-/* Busy wait of about `us` microseconds at 72 MHz. */
+/* A wait of `us` microseconds, timed by the SysTick counter. */
+void delay_exact_us(uint32_t us);
+/* Busy wait of about `us` microseconds at 72 MHz (at least that long; a counted loop). */
 void delay_us(uint32_t us);
 
 #endif

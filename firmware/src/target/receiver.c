@@ -83,7 +83,7 @@ static void gain_pins(uint8_t g)
 #define SCL GPIO8
 #define SDA GPIO9
 
-static void i2c_wait(void) { delay_us(1); }  /* about 400 kHz, the chip's rating (was 200 kHz) */
+static void i2c_wait(void) { delay_us(2); }  /* about 200 kHz: inside the chip's 400 kHz (400 kHz gained nothing measurable) */
 
 static void i2c_start(void)
 {
@@ -164,6 +164,8 @@ enum source { SOURCE_NONE, SOURCE_SI5351, SOURCE_ADF4350 };
 static enum source source = SOURCE_NONE;
 static enum si5351_band si_band = SI5351_BAND_NONE;
 static uint32_t adf_khz = 0;
+/* The settling waits after a change of frequency and before port 2, in microseconds (`settle`). */
+static uint32_t settle_us = 1000;
 static uint32_t adf_r4[2];  /* each chip's R4 as last written: rewritten only when it changes */
 static uint32_t last_freq;
 
@@ -210,7 +212,7 @@ static void set_frequency(uint32_t f)
         }
     }
     last_freq = f;
-    delay_us(1000);  /* settling: 1 ms, the stock firmware's longest (one tick); was 1 to 2 ms */
+    delay_exact_us(settle_us);  /* settling (the stock firmware waits one tick: 0 to 1 ms) */
 }
 
 /* ---- one receiver state ---- */
@@ -235,6 +237,12 @@ static struct cplx measure_state(int state, uint8_t gain, bool *clip)
 
 static uint8_t band_gain(uint32_t f) { return f < SI5351_TOP_HZ ? 0 : f <= GAIN_TOP_HZ ? 1 : 2; }
 
+uint32_t engine_settle_us(uint32_t set)
+{
+    if (set) settle_us = set;
+    return settle_us;
+}
+
 int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
 {
     if (freq < ENGINE_MIN_HZ || freq > ENGINE_MAX_HZ) return -1;
@@ -249,7 +257,7 @@ int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
     r->a4.re = r->a4.im = 0;
     if (with_s21) {
         state_pins(4);
-        delay_us(1000);  /* the port-2 switch settling: 1 ms (was 1 to 2 ms) */
+        delay_exact_us(settle_us);  /* the port-2 switch settling */
         for (int attempt = 0; attempt < 4; attempt++) {
             bool clip;
             r->a4 = measure_state(4, g, &clip);

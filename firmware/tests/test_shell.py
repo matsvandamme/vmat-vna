@@ -350,6 +350,13 @@ class Image3(unittest.TestCase):
         self.vna.command("dut slow 0")
         self.assertEqual(self.vna.device_calibration(), ["open"], "the stopped standard isn't taken; the one before stays")
 
+    def test_settle(self):
+        self.assertEqual(self.vna.command("settle"), ["1000"])
+        self.vna.command("settle 500")
+        self.assertEqual(self.vna.command("settle"), ["500"])
+        for bad in ("50", "6000", "x"):
+            self.assertIn("usage: settle", " ".join(self.vna.command("settle " + bad)))
+
     def test_averaging(self):
         count = lambda: int(self.vna.command("dut count")[0])
         self.assertEqual(self.vna.command("avg"), ["1"], "one measurement a point by default")

@@ -35,6 +35,19 @@ void delay_ms(uint32_t ms)
     }
 }
 
+void delay_exact_us(uint32_t us)
+{
+    /* Timed by the 1 ms tick's count-down (SysTick, one count a CPU cycle), not by a counted loop
+     * whose speed depends on the flash's wait states. */
+    uint32_t reload = STK_RVR + 1, needed = us * (reload / 1000);
+    uint32_t t0 = ticks, v0 = STK_CVR;
+    for (;;) {
+        uint32_t t = ticks, v = STK_CVR;
+        if (t != ticks) continue;  /* a tick in between: read both again */
+        if ((t - t0) * reload + v0 - v >= needed) return;
+    }
+}
+
 void delay_us(uint32_t us)
 {
     /* About 6 cycles a turn at 72 MHz; generous rather than short. */

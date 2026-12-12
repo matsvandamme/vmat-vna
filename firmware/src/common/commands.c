@@ -470,6 +470,23 @@ static void cmd_gains(int argc, char **argv)
     }
 }
 
+/* `settle [us]`: the receiver's settling waits (after a change of frequency, before port 2), 100 to
+ * 5000 microseconds; without a number it prints them. For measuring how short they may be. */
+static void cmd_settle(int argc, char **argv)
+{
+    uint32_t us;
+    if (argc == 1 && number(argv[0], 100, 5000, &us)) {
+        engine_settle_us(us);
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: settle [100-5000] (microseconds)");
+        return;
+    }
+    out_u32(engine_settle_us(0));
+    out_crlf();
+}
+
 static void cmd_ifsign(int argc, char **argv)
 {
     if (argc == 1 && (strcmp(argv[0], "1") == 0 || strcmp(argv[0], "-1") == 0)) {
@@ -740,6 +757,7 @@ const struct shell_cmd commands[] = {
     {"ratios", "usage: ratios {frequency(Hz)}: the receiver states as ratios", cmd_ratios},
     {"gains", "usage: gains: measure the four gain steps at 2.6 GHz", cmd_gains},
     {"ifsign", "usage: ifsign [1|-1]: direction of the detector's rotation", cmd_ifsign},
+    {"settle", "usage: settle [100-5000]: the receiver's settling waits, microseconds", cmd_settle},
     {"data", "usage: data [array]", cmd_data},
 #endif
 #if IMAGE >= 3
