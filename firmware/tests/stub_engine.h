@@ -14,6 +14,8 @@ extern double stub_noise;
 extern int stub_slow_us;
 /* Asked by engine_stop_requested; the host shell sets it. */
 extern bool (*stub_stop_hook)(void);
+extern int (*stub_getc_hook)(void);  /* engine_getc's bytes */
+extern int stub_restarts;            /* engine_restart calls */
 
 /* The device's own S11 and S21 at f, whatever the error terms. */
 void stub_truth(double f, double *s11r, double *s11i, double *s21r, double *s21i);

@@ -59,9 +59,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.1-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.0-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.1-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -78,7 +78,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.0-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.1-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -141,7 +141,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.5.0-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.5.1-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -156,7 +156,7 @@ class Driver(unittest.TestCase):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
         self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
-        self.assertEqual(self.vna.command("version"), ["open-0.5.0-i2"], "the shell is in step afterwards")
+        self.assertEqual(self.vna.command("version"), ["open-0.5.1-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
@@ -185,7 +185,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.5.0-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.5.1-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -241,7 +241,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.0-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.1-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -406,6 +406,13 @@ class Image4(Image3):
     """Image 4: everything image 3 does, and seven slots in (simulated) internal flash."""
 
     IMAGE = 4
+
+    def test_no_update_over_usb(self):
+        if self.IMAGE >= 5:
+            self.skipTest("image 5 takes updates")
+        self.assertFalse(self.vna.can_update)
+        image = open(os.path.join(os.path.dirname(SERVER_5), "..", "image5", "update.bin"), "rb").read()
+        self.assertRaisesRegex(vna.DeviceRefused, "middle button", self.vna.update, image)
 
     def test_refusals(self):
         # What image 4 still refuses: a set it can't solve, a slot that isn't 0 to 6, nothing to save.
@@ -1267,6 +1274,88 @@ class Image5(Image4):
                             if b not in written:
                                 self.assertEqual(cutimg[b * 4096:(b + 1) * 4096], bytes(img[b * 4096:(b + 1) * 4096]), f"block {b}")
         for p in (img_path, out_path, check_path, file_path):
+            os.remove(p)
+
+    def read_until(self, ends, timeout=10):
+        """Up to and with the first `ends`; what came after it stays for the next read."""
+        buf, end = getattr(self, "_rx", b""), time.monotonic() + timeout
+        while ends not in buf:
+            self.assertTrue(time.monotonic() < end and select.select([self.vna.fd], [], [], end - time.monotonic())[0],
+                            f"waiting for {ends!r}, got {buf[-200:]!r}")
+            buf += os.read(self.vna.fd, 65536)
+        k = buf.index(ends) + len(ends)
+        self._rx = buf[k:]
+        return buf[:k]
+
+    def send_update(self, data, crc=None, stop_after=None):
+        """`update` as the Mac sends it; the reply lines after "ready" (or the refusal)."""
+        import zlib
+        crc = zlib.crc32(data) if crc is None else crc
+        os.write(self.vna.fd, f"update {len(data)} {crc:08x}\r".encode())
+        first = self.read_until(b"\r\n", 5)  # the echo
+        line = self.read_until(b"\r\n", 5).decode().strip()
+        if line != "ready":
+            self.read_until(PROMPT)
+            return [line]
+        for k in range(0, len(data), 256):
+            if stop_after is not None and k >= stop_after:
+                break
+            os.write(self.vna.fd, data[k:k + 256])
+            reply = self.read_until(b"\r\n", 10).decode().strip()
+            if reply != "ok":
+                self.read_until(PROMPT)
+                return [reply]
+        tail = self.read_until(PROMPT, 15).decode()[:-len(PROMPT)]
+        return [l.strip() for l in tail.split("\r\n") if l.strip()]
+
+    def test_update_over_usb(self):
+        d = os.path.dirname(SERVER_5)
+        img_path, out_path = os.path.join(d, "drive-u.img"), os.path.join(d, "drive-u-out.img")
+        image = open(os.path.join(d, "..", "image5", "update.bin"), "rb").read()
+        with open(img_path, "wb") as f:
+            f.write(self.analyser_layout_image())
+        self.assertIn("the flash didn't answer", self.send_update(image)[0])
+        self.vna.command(f"dut drive load {img_path}")
+        self.assertIn("usage: update", " ".join(self.vna.command("update 100 0")))
+        self.assertIn("usage: update", " ".join(self.vna.command(f"update {300 * 1024} 0")))
+        self.assertIn("usage: update", " ".join(self.vna.command("update 2000 xyz")))
+        # Not firmware: refused at the first piece, nothing referred to.
+        self.assertIn("stack isn't in RAM", self.send_update(bytes(4096))[0])
+        bad_start = bytearray(image)
+        bad_start[4:8] = (0x08000101).to_bytes(4, "little")
+        self.assertIn("start isn't inside it", self.send_update(bytes(bad_start))[0])
+        # A wrong CRC, and a host that stops: no file.
+        self.assertIn("didn't arrive whole", self.send_update(image, crc=0x12345678)[-1])
+        self.assertIn("stopped coming", self.send_update(image, stop_after=4096)[-1])
+        self.vna.command(f"dut drive save {out_path}")
+        problems, lost, files = self.fsck(open(out_path, "rb").read())
+        self.assertEqual((problems, lost, "/UPDATE.BIN" in files), ([], set(), False))
+        # The real thing.
+        t0 = time.monotonic()
+        self.assertEqual(self.send_update(image)[-1], "update: written; `restart` installs it")
+        self.vna.command(f"dut drive save {out_path}")
+        problems, lost, files = self.fsck(open(out_path, "rb").read())
+        self.assertEqual((problems, lost), ([], set()))
+        self.assertEqual(files["/UPDATE.BIN"], image)
+        self.assertIn(f"UPDATE.BIN {len(image)}", self.vna.command("drive"))
+        self.assertIn("already there", self.send_update(image)[0])
+        self.assertEqual(self._rx, b"")
+        self.assertEqual(self.vna.command("restart"), ["restarting"])
+        self.assertEqual(self.vna.command("dut drive restarts"), ["1"])
+        # vna.py's own driver: its checks, then the same again from a clean drive.
+        self.assertTrue(self.vna.can_update)
+        for bad in (bytes(512), bytes(4096), bytes(bad_start)):
+            self.assertRaises(ValueError, self.vna.check_firmware, bad)
+        self.vna.command(f"dut drive load {img_path}")
+        seen = []
+        self.vna.update(image, progress=lambda done, total: seen.append(done))
+        self.assertEqual(seen[-1], len(image))
+        self.assertIn(f"UPDATE.BIN {len(image)}", self.vna.command("drive"))
+        self.assertRaisesRegex(vna.DeviceRefused, "already there", self.vna.update, image)
+        self.vna.restart()
+        self.assertIsNone(self.vna.fd)
+        print(f"  update of {len(image)} bytes on the host: {time.monotonic() - t0:.1f} s", file=sys.stderr)
+        for p in (img_path, out_path):
             os.remove(p)
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):

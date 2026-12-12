@@ -45,6 +45,13 @@ static bool stop_requested(void)
     return true;
 }
 
+/* engine_getc, as on the analyser: the next byte, or -1 (after waiting a little for one). */
+static int next_byte(void)
+{
+    if (head == tail) receive(1);
+    return head == tail ? -1 : (unsigned char)pending[head++];
+}
+
 static void to_pty(const char *s, size_t n)
 {
     while (n) {
@@ -120,6 +127,9 @@ static void cmd_dut(int argc, char **argv)
             }
         } else if (argc == 3 && strcmp(argv[1], "fail") == 0) {
             stub_drive_fail_at = atoi(argv[2]);
+        } else if (argc == 2 && strcmp(argv[1], "restarts") == 0) {
+            out_u32((uint32_t)stub_restarts);
+            out_crlf();
         } else if (argc == 2 && strcmp(argv[1], "writes") == 0) {
             for (int b = 0; b < 512; b++)
                 if (stub_drive_blocks_written[b]) {
@@ -197,6 +207,7 @@ int main(void)
     out_set(to_pty);
     shell_init(table);
     stub_stop_hook = stop_requested;
+    stub_getc_hook = next_byte;
 #if IMAGE >= 5
     ui_init();
 #endif

@@ -16,6 +16,7 @@
 #if IMAGE >= 5
 #include "drive.h"
 #include "plot.h"
+#include "storage.h"
 #include "ui.h"
 #endif
 
@@ -839,7 +840,7 @@ static void cmd_cwfreq(int argc, char **argv)
     sweep_set(f, f, sweep_now.points);
 }
 
-/* `drive`: the SPI flash's FAT volume (the bootloader's drive), read only: the chip's ID, the
+/* `drive`: the SPI flash's FAT volume (the bootloader's drive): the chip's ID, the
  * layout, and the root directory as "name size". `drive read {sector} {count}`: count sectors (1 to
  * 2048) as raw bytes, framed as `capture`: the echo and a line end, count x 512 bytes, the prompt. */
 static void list_one(const char *name, uint32_t size, uint8_t attributes, uint16_t cluster, void *ctx)
@@ -899,6 +900,83 @@ static void cmd_drive(int argc, char **argv)
     drive_list(list_one, 0);
 }
 
+/* `update {size} {crc32}`: a new firmware for the bootloader, written as update.bin on its drive;
+ * it takes it at the next start (`restart`). size bytes follow in pieces of UPDATE_PIECE: the
+ * analyser answers "ready" once it has checked what it can, then "ok" after each piece, so the host
+ * never sends more than the receive buffer holds; the CRC-32 is storage_crc32's, in hex. Before a
+ * byte goes to the drive: the size (1 KB up to the stock firmware's limit), and in the first piece
+ * the stack pointer inside RAM and the reset vector inside the image, as tools/check_image.py does.
+ * No byte for UPDATE_WAIT_MS ends it. A refusal is "update: why"; the end, "update: written". */
+#define UPDATE_PIECE 256u
+#define UPDATE_MAX 229376u
+#define UPDATE_WAIT_MS 3000u
+
+static const char *update_receive(uint8_t *buf, uint32_t n)
+{
+    uint32_t last = engine_millis();
+    for (uint32_t got = 0; got < n;) {
+        int c = engine_getc();
+        if (c >= 0) {
+            buf[got++] = (uint8_t)c;
+            last = engine_millis();
+        } else if (engine_millis() - last > UPDATE_WAIT_MS) {
+            return "the bytes stopped coming";
+        }
+    }
+    return 0;
+}
+
+static void cmd_update(int argc, char **argv)
+{
+    uint32_t size, crc;
+    char *end = 0;
+    if (argc != 2 || !number(argv[0], 1024, UPDATE_MAX, &size) || !*argv[1] ||
+        (crc = (uint32_t)strtoul(argv[1], &end, 16), *end)) {
+        out_line("usage: update {size, 1024 to 229376} {crc32, hex}");
+        return;
+    }
+    const char *why = drive_create_begin("UPDATE.BIN", size);
+    if (why) {
+        out_str("update: ");
+        out_line(why);
+        return;
+    }
+    out_line("ready");
+    static uint8_t piece[UPDATE_PIECE];
+    for (uint32_t done = 0; done < size && !why; done += UPDATE_PIECE) {
+        uint32_t n = size - done < UPDATE_PIECE ? size - done : UPDATE_PIECE;
+        why = update_receive(piece, n);
+        if (!why && done == 0) {
+            uint32_t sp = (uint32_t)piece[0] | (uint32_t)piece[1] << 8 | (uint32_t)piece[2] << 16 | (uint32_t)piece[3] << 24;
+            uint32_t pc = (uint32_t)piece[4] | (uint32_t)piece[5] << 8 | (uint32_t)piece[6] << 16 | (uint32_t)piece[7] << 24;
+            if (sp < 0x20000400u || sp > 0x20010000u) why = "not a firmware for this analyser (its stack isn't in RAM)";
+            else if (!(pc & 1) || pc < 0x08010000u || pc >= 0x08010000u + size) why = "not a firmware for this analyser (its start isn't inside it)";
+        }
+        if (!why) why = drive_create_write(piece, n);
+        if (!why) out_line("ok");
+    }
+    if (!why) why = drive_create_finish(crc);
+    if (why) {
+        drive_create_abandon();
+        out_str("update: ");
+        out_line(why);
+        return;
+    }
+    out_line("update: written; `restart` installs it");
+}
+
+/* `restart`: the analyser starts again, through the bootloader (which installs update.bin). */
+static void cmd_restart(int argc, char **argv)
+{
+    (void)argv;
+    if (argc != 0) {
+        out_line("usage: restart");
+        return;
+    }
+    out_line("restarting");
+    engine_restart();
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -943,7 +1021,9 @@ const struct shell_cmd commands[] = {
 #endif
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
-    {"drive", "usage: drive [read {sector} {count}]: the SPI flash's FAT volume, read only", cmd_drive},
+    {"drive", "usage: drive [read {sector} {count}]: the SPI flash's FAT volume", cmd_drive},
+    {"update", "usage: update {size} {crc32}: a new firmware, written as update.bin on the drive", cmd_update},
+    {"restart", "usage: restart: start again through the bootloader (it installs update.bin)", cmd_restart},
     {"view", "usage: view [sweep|smith|tdr]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]", cmd_marker},

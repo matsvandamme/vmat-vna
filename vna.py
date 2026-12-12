@@ -10,6 +10,7 @@ Standard library only (termios), so no pyserial needed. macOS/Linux.
     python3 vna.py watch --freq 868M
     python3 vna.py cal measure bench --start 50k --stop 3G --points 401
     python3 vna.py capture screen.png
+    python3 vna.py update build/firmware/image5/update.bin
 
 As a library:
 
@@ -56,6 +57,8 @@ MIN_POINTS, MAX_POINTS = 11, 301
 # One 301-point scan takes longer than two shorter ones, so longer sweeps are stitched from these.
 SEGMENT_POINTS = 201
 SCREEN = (800, 480)
+UPDATE_MAX = 229376  # the largest update.bin the bootloader takes
+UPDATE_PIECE = 256  # bytes the analyser acknowledges at a time (its receive buffer holds 512)
 # The device's own calibration: seven save slots, and the word its `cal` command takes per standard.
 SLOTS = range(7)
 DEVICE_STEPS = {"open": "open", "short": "short", "load": "load", "through": "thru"}
@@ -576,6 +579,74 @@ class NanoVNA:
         sweep = self.sweep(freq, freq, MIN_POINTS, raw=raw)
         return sum(sweep.s11) / len(sweep), sum(sweep.s21) / len(sweep)
 
+    # Firmware updates (the open firmware from 0.5.1: `update` and `restart`)
+
+    @property
+    def can_update(self):
+        """The open firmware with `update`: a new firmware goes over USB, no button needed."""
+        return self.open_firmware_image is not None and any(line.split(":")[0] == "update" for line in self.command("help"))
+
+    @staticmethod
+    def check_firmware(data):
+        """What the analyser checks too, before anything is sent: the size the bootloader takes,
+        the stack pointer in RAM, the start inside the image. Raises ValueError."""
+        if not 1024 <= len(data) <= UPDATE_MAX:
+            raise ValueError(f"{len(data)} bytes: a firmware is 1 KB to {UPDATE_MAX} bytes")
+        sp, pc = struct.unpack_from("<II", data)
+        if not 0x20000400 <= sp <= 0x20010000:
+            raise ValueError(f"not a firmware for this analyser: its stack pointer {sp:#010x} isn't in RAM")
+        if not (pc & 1) or not 0x08010000 <= pc < 0x08010000 + len(data):
+            raise ValueError(f"not a firmware for this analyser: its start {pc:#010x} isn't inside it")
+
+    def update(self, data, progress=None):
+        """Writes data as update.bin on the analyser's drive, in pieces it acknowledges; the
+        bootloader installs it at the next start (restart()). Raises DeviceRefused."""
+        self.check_firmware(data)
+        if not self.can_update:
+            raise DeviceRefused("this firmware can't take an update over USB (the open firmware can, from 0.5.1): "
+                                "use the middle button and the drive")
+        self.restore()  # before the update: afterwards the analyser restarts
+        os.write(self.fd, f"update {len(data)} {zlib.crc32(data):08x}\r".encode())
+        rx = b""
+
+        def line(timeout):
+            nonlocal rx
+            deadline = time.monotonic() + timeout
+            while b"\r\n" not in rx:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
+                    raise TimeoutError(f"no answer from the analyser within {timeout:.0f} s")
+                rx += os.read(self.fd, 4096)
+            text, rx = rx.split(b"\r\n", 1)
+            return text.decode("ascii", "replace").strip()
+
+        line(3)  # the echo
+        reply = line(5)
+        if reply != "ready":
+            self._read_reply(3, required=False)
+            raise DeviceRefused(reply)
+        for k in range(0, len(data), UPDATE_PIECE):
+            os.write(self.fd, data[k:k + UPDATE_PIECE])
+            reply = line(10)  # a piece can wait for a 4 KB block's erase and write
+            if reply != "ok":
+                self._read_reply(3, required=False)
+                raise DeviceRefused(reply)
+            if progress:
+                progress(min(k + UPDATE_PIECE, len(data)), len(data))
+        reply = line(20)
+        self._read_reply(3, required=False)
+        if not reply.startswith("update: written"):
+            raise DeviceRefused(reply)
+
+    def restart(self):
+        """The analyser starts again through its bootloader, which installs update.bin. The port
+        goes away: this connection is closed."""
+        self.restore()
+        os.write(self.fd, b"restart\r")
+        time.sleep(0.5)
+        os.close(self.fd)
+        self.fd = None
+
     def capture(self):
         """A screenshot of the device as PNG bytes."""
         width, height = SCREEN
@@ -881,8 +952,25 @@ def measure_device_calibration(vna, start, stop, points, through=False, slot=Non
     return vna.finish_device_calibration(start, stop, points, slot)
 
 
+def wait_for_analyser(port, seconds):
+    """After a restart: the firmware it answers with, once it is back; None if it isn't in time."""
+    deadline = time.monotonic() + seconds
+    time.sleep(3)  # the old port has to go first
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        print(".", end="", flush=True)
+        try:
+            with NanoVNA(port) as vna:
+                return vna.identity["firmware"]
+        except (OSError, TimeoutError):
+            continue
+    return None
+
+
 def main_through_app(app, args):
     """The commands while VMAT VNA.app is running and holds the analyser."""
+    if args.cmd == "update":
+        raise AppError("an update needs the analyser to itself: quit VMAT VNA.app first")
     if args.cmd in ("recall", "save"):
         print(app.call("POST", f"/device/{args.cmd}", {"slot": args.slot})["done"])
         return 0
@@ -977,6 +1065,10 @@ def main(argv=None):
     d.add_argument("--through", action="store_true", help="also calibrate S21")
     d.add_argument("--save", type=int, choices=SLOTS, metavar="SLOT", help="keep it in save slot 0-6")
 
+    p = sub.add_parser("update", help="install a firmware over USB (the open firmware from 0.5.1; no button needed)")
+    p.add_argument("file", help="the update.bin to install")
+    p.add_argument("--no-restart", action="store_true", help="write it to the drive only; it installs at the next power-on")
+
     for name, what in (("recall", "load one of the device's save slots"), ("save", "keep the device's own calibration in a save slot")):
         sub.add_parser(name, help=what).add_argument("slot", type=int, choices=SLOTS, help="0 to 6")
     args = ap.parse_args(argv)
@@ -1039,6 +1131,19 @@ def main(argv=None):
                 with open(args.file, "wb") as f:
                     f.write(vna.capture())
                 print(f"Wrote {args.file}")
+            elif args.cmd == "update":
+                data = open(args.file, "rb").read()
+                before = vna.identity["firmware"]
+                vna.update(data, progress=lambda done, total: print(f"\r{done * 100 // total:3d}% sent", end="", flush=True))
+                print(f"\rWrote {len(data)} bytes as update.bin on the analyser's drive")
+                if args.no_restart:
+                    print("It installs at the next power-on")
+                    return 0
+                vna.restart()
+                print("Restarting: the bootloader installs it, then the analyser starts", end="", flush=True)
+                after = wait_for_analyser(args.port, 60)
+                print(f"\nWas {before}, now {after}" if after else "\nThe analyser hasn't come back within a minute: "
+                      "switch it off and on; if it stays on the bootloader's screen, hold the middle button and use the drive")
             elif args.cmd == "recall":
                 (start, stop, points), changed = vna.recall(args.slot)
                 print(f"Recalled slot {args.slot}: {format_hz(start)} to {format_hz(stop)}, {points} points" if changed else

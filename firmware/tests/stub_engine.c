@@ -23,6 +23,12 @@ bool (*stub_stop_hook)(void);
 
 bool engine_stop_requested(void) { return stub_stop_hook && stub_stop_hook(); }
 
+int (*stub_getc_hook)(void);
+int engine_getc(void) { return stub_getc_hook ? stub_getc_hook() : -1; }
+
+int stub_restarts;
+void engine_restart(void) { stub_restarts++; }
+
 uint16_t stub_screen[480][800];
 bool stub_touch_down;
 uint16_t stub_touch_x, stub_touch_y;

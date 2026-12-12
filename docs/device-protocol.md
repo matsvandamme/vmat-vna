@@ -115,6 +115,10 @@ Arrays 2 to 4 hold the raw readings of the standards, not derived error terms. C
 
 `capture` replies with the echoed command and a line end, then 800 × 480 pixels as 16-bit RGB565, little-endian, row by row (768 000 bytes), then `ch> `. It took 3.7 s. The pixel data can contain the bytes of the prompt, so read by length. The open firmware has `capture` from image 5, in the same framing; it reads the screen back from the panel (RGB 888, two words a pixel).
 
+## Firmware update over USB (open firmware 0.5.1)
+
+`update {size} {crc32 hex}`, size 1024 to 229 376 bytes, CRC-32 as zlib's. The analyser answers `ready` (or `update: why`), then takes the bytes in pieces of 256 and answers `ok` after each; the host sends the next piece only after that `ok`, because the analyser's receive buffer holds 512 bytes and drops the rest. The first piece is checked for a stack pointer in RAM and a reset vector inside the image before anything is written. After the last piece: `update: written; ...` or `update: why`, then the prompt. No byte for 3 s ends it. `restart` answers `restarting` and resets; the bootloader installs update.bin and deletes it, and the port comes back when the new firmware has started (time to be measured on the bench). A file named update.bin already on the drive is refused (it is installed at the next start).
+
 ## Not yet exercised
 
 `reset`, `cwfreq`, `saveconfig`, `clearconfig`, `touchcal`, `touchtest`, `pause`, `resume`, `trace`, `marker`, `edelay`, `pwm`, `beep`, `lcd`. `sweep` with arguments sets the range and point count and prints nothing.

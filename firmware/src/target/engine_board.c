@@ -1,5 +1,6 @@
 /* The parts of the engine interface every image has: identity, display ID, backlight. */
 
+#include <libopencm3/cm3/scb.h>
 #include <libopencm3/stm32/desig.h>
 
 #include "../common/engine.h"
@@ -59,6 +60,14 @@ bool engine_drive_read(uint32_t sector, uint8_t *buf)
 }
 
 const char *engine_drive_write_block(uint32_t block, const uint8_t *data) { return spiflash_write_block(block, data); }
+
+int engine_getc(void) { return usb_cdc_getc(); }
+
+void engine_restart(void)
+{
+    delay_ms(200);  /* the last reply on its way to the host */
+    scb_reset_system();
+}
 #endif
 
 void engine_backlight(double duty) { backlight_set(duty); }

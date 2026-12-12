@@ -43,7 +43,7 @@ struct AppAgainstImage3 {
 
         let shell = try SerialShell(path: path)
         let vna = try NanoVNAF2(shell: shell)
-        equal(vna.identity.firmware, "open-0.5.0-i\(image)")
+        equal(vna.identity.firmware, "open-0.5.1-i\(image)")
         _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
 
         // Stopping a scan part-way, from another thread, the way the app's Stop does: the scan
