@@ -57,6 +57,7 @@ static bool shown;
 static uint32_t draw_ms;
 static enum plot_view view = PLOT_VIEW_SWEEP;
 static int scales_for = -1;  /* the view whose fixed parts are on the screen */
+static bool held;
 
 /* What the screen shows: one scan, or the parts of a sweep taken one after the other (each
  * starting a step after the last one ended), up to PLOT_MAX_POINTS. Each point's reflection, and
@@ -489,14 +490,27 @@ void plot_sweep(bool raw)
     struct cplx v;
     if (sweep_data(0, 0, &v) < 2) return;
     take(raw);
-    draw();
+    if (!held) draw();
 }
 
 void plot_set_view(enum plot_view v)
 {
     if (v >= PLOT_VIEWS || v == view) return;
     view = v;
-    if (count >= 2) draw();
+    if (count >= 2 && !held) draw();
+}
+
+void plot_hold(bool on)
+{
+    held = on;
+    if (on) return;
+    scales_for = -1;
+    if (count >= 2) {
+        draw();
+    } else {
+        engine_screen_fill(0, 0, SCREEN_WIDTH, 480, PLOT_BG);
+        shown = false;  /* the firmware's status screen comes back */
+    }
 }
 
 #endif

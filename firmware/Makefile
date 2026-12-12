@@ -44,7 +44,7 @@ SOURCES_3 := $(SOURCES_2)
 # Image 4 adds storage: the one flash writer (src/target/flash.c) and the slot format.
 SOURCES_4 := $(SOURCES_3) src/target/flash.c src/common/storage.c
 # Image 5 adds the sweep screen.
-SOURCES_5 := $(SOURCES_4) src/common/plot.c
+SOURCES_5 := $(SOURCES_4) src/common/plot.c src/common/ui.c src/target/touch.c
 HEADERS := $(wildcard src/common/*.h src/target/*.h)
 
 .PHONY: all test clean

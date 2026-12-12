@@ -48,6 +48,10 @@ bool engine_stop_requested(void);
 void engine_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
 void engine_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px);
 void engine_screen_capture(void);
+/* The touch controller: true while touched, with the raw 12-bit readings (image 5). */
+bool engine_touch(uint16_t *rx, uint16_t *ry);
+/* Whether a host has the USB port open (configured). */
+bool engine_host_connected(void);
 /* Milliseconds since start. */
 uint32_t engine_millis(void);
 /* Backlight duty 0..1. */

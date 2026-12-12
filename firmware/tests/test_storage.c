@@ -134,6 +134,24 @@ int main(void)
     cal_reset();
     check(storage_recall(6, &why) == 0 && same_standards(0x1F, 301, saved), "and come back");
 
+    /* Image 5's settings page: the touch calibration, after slot 6, under its own magic. */
+    check(flash_page_allowed(FLASH_SETTINGS_PAGE) && FLASH_SETTINGS_PAGE >= STORAGE_BASE + STORAGE_SLOTS * STORAGE_SLOT_SPACING,
+          "the settings page is inside the window, past the last slot");
+    int32_t touch[6] = {12345, -6789, 1000000, -42, 99999, -3000000}, back[6];
+    stub_flash_reset();  /* erases the simulated flash */
+    check(storage_save(6) == 0, "a calibration in slot 6 beside it");
+    check(!storage_load_touch(back), "an erased settings page holds no touch calibration");
+    int writes = stub_flash_writes;
+    stub_flash_lowest = 0xFFFFFFFFu;
+    stub_flash_highest = 0;
+    check(storage_save_touch(touch) == 0, "the touch calibration is kept");
+    check(stub_flash_writes == writes + 1 && stub_flash_lowest == FLASH_SETTINGS_PAGE && stub_flash_highest == FLASH_SETTINGS_PAGE,
+          "in one page, the settings page");
+    check(storage_load_touch(back) && memcmp(back, touch, sizeof touch) == 0, "and comes back");
+    stub_flash_at(FLASH_SETTINGS_PAGE)[10] ^= 1;
+    check(!storage_load_touch(back), "a damaged one is refused");
+    check(storage_recall(6, &why) == 0, "and the slots don't notice it");
+
     printf("%s test_storage: %d checks%s\n", failed ? "FAIL" : "ok  ", checks, failed ? ", some failed" : "");
     return failed ? 1 : 0;
 }

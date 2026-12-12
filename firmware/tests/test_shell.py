@@ -569,6 +569,90 @@ class Image5(Image4):
         px = self.screen()
         self.assertEqual(px(self.LEFT + 72, self.S11_TOP + 100), grid, "back to the plots (the open runs along their top)")
 
+    # A touch controller with its axes swapped and one of them flipped against the screen.
+    @staticmethod
+    def raw(x, y):
+        return round(3900 - 4.6 * y), round(250 + 4.4 * x)
+
+    def press(self, x, y, polls=3):
+        rx, ry = self.raw(x, y)
+        self.vna.command(f"dut touch {rx} {ry}")
+        self.vna.command(f"dut idle {polls}")
+        self.vna.command("dut touch up")
+        self.vna.command(f"dut idle {polls}")
+
+    CROSSES = [(80, 80), (720, 80), (80, 400), (720, 400)]  # ui.c
+
+    def test_touch_calibration(self):
+        self.assertEqual(self.vna.command("touch")[0], "not calibrated")
+        white = self.rgb565(240, 240, 240)
+        # Uncalibrated, any tap starts the calibration; the press that started it isn't the first cross.
+        self.press(400, 240)
+        px = self.screen()
+        self.assertEqual(px(80 - 15, 80), white, "the first cross")
+        self.assertEqual(px(720, 80), 0, "only the first")
+        for n, (x, y) in enumerate(self.CROSSES):
+            self.press(x, y)
+            if n < 3:
+                cx, cy = self.CROSSES[n + 1]
+                self.assertEqual(self.screen()(cx, cy - 15), white, f"then cross {n + 2}")
+        lines = self.vna.command("touch")
+        self.assertTrue(lines[0].startswith("calibrated "), lines)
+        # A tap lands where it was made, and is marked there.
+        rx, ry = self.raw(500, 300)
+        self.vna.command(f"dut touch {rx} {ry}")
+        self.vna.command("dut idle 3")
+        x, y = map(int, self.vna.command("touch")[1].split(" at ")[1].split())
+        self.assertLessEqual(abs(x - 500) + abs(y - 300), 2, f"mapped to {x},{y}")
+        self.vna.command("dut touch up")
+        self.vna.command("dut idle 70")  # the message goes, the screen comes back
+        self.assertEqual(self.vna.command("view"), ["sweep"])
+        self.press(200, 150)
+        self.assertIn(white, self.colours(self.screen(), 192, 147, 209, 154), "the tap's mark")
+
+    def test_a_calibration_that_doesnt_fit_is_done_again(self):
+        self.vna.command("touch cal")
+        for x, y in self.CROSSES[:3]:
+            self.press(x, y)
+        self.press(400, 240)  # the fourth tap far from its cross
+        self.assertEqual(self.vna.command("touch")[0], "not calibrated")
+        self.vna.command("dut idle 70")
+        self.assertEqual(self.screen()(80 - 15, 80), self.rgb565(240, 240, 240), "the first cross again")
+
+    def test_a_scan_doesnt_draw_over_the_calibration(self):
+        self.vna.command("touch cal")
+        self.vna.command("scan 800000000 940000000 101 7")
+        px = self.screen()
+        self.assertEqual(px(80 - 15, 80), self.rgb565(240, 240, 240))
+        self.assertNotIn(self.rgb565(60, 60, 60), self.colours(px, self.LEFT, self.S11_TOP, self.LEFT + 300, self.S11_TOP + 100), "no grid")
+
+    def test_it_sweeps_by_itself(self):
+        self.vna.command("dut errors off")
+        self.vna.command("scan 800000000 940000000 101 7")  # the antenna
+        antenna = self.screen()
+        self.vna.command("dut open")
+        self.vna.command("pause")
+        self.vna.command("dut idle 250")
+        paused = self.screen()
+        self.assertTrue(all(antenna(x, y) == paused(x, y) for y in range(0, 480, 4) for x in range(0, 800, 4)), "paused: nothing drawn")
+        self.vna.command("resume")
+        self.vna.command("dut idle 60")  # part of a sweep of 101 points
+        part = self.screen()
+        self.assertTrue(all(antenna(x, y) == part(x, y) for y in range(0, 480, 4) for x in range(0, 800, 4)), "not yet")
+        self.vna.command("dut idle 45")
+        px = self.screen()
+        # Its own sweep of the same range, with the open on now: |S11| along the top of its plot.
+        s11 = self.rgb565(255, 214, 10)
+        self.assertEqual({px(self.LEFT + 300, y) for y in range(self.S11_TOP, self.S11_TOP + 3)} & {s11}, {s11}, "the open at 0 dB")
+        # A scan by the host starts its own sweep again from the beginning.
+        self.vna.command("dut antenna")
+        self.vna.command("dut idle 60")
+        self.vna.command("scan 800000000 940000000 101 7")
+        self.vna.command("dut open")
+        self.vna.command("dut idle 60")
+        mid = self.screen()
+        self.assertNotIn(s11, {mid(self.LEFT + 300, y) for y in range(self.S11_TOP, self.S11_TOP + 3)}, "the host's scan still shown")
+
     def test_a_raw_scan_says_so(self):
         self.vna.command("scan 800000000 940000000 101 23")  # bit 16: raw
         px = self.screen()

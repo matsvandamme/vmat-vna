@@ -13,6 +13,8 @@
 #endif
 #if IMAGE >= 5
 #include "../common/plot.h"
+#include "../common/ui.h"
+#include "touch.h"
 #endif
 #include "../common/version.h"
 #include "board.h"
@@ -62,6 +64,25 @@ static void footer(void)
     n += 11;
     n += fmt_u32(b + n, plot_draw_ms());
     memcpy(b + n, " ms", 4);
+    struct ui_touch t = ui_last_touch();
+    if (t.down) {
+        /* While touched: the touch controller's raw reading, and where that is on the screen. */
+        n = 0;
+        memcpy(b, "touch: raw ", 11);
+        n = 11;
+        n += fmt_u32(b + n, t.rx);
+        b[n++] = ' ';
+        n += fmt_u32(b + n, t.ry);
+        int32_t a[6];
+        if (ui_touch_calibrated(a)) {
+            memcpy(b + n, "  at ", 5);
+            n += 5;
+            n += fmt_u32(b + n, (uint32_t)(t.x < 0 ? 0 : t.x));
+            b[n++] = ',';
+            n += fmt_u32(b + n, (uint32_t)(t.y < 0 ? 0 : t.y));
+        }
+        b[n] = 0;
+    }
     uint16_t x = lcd_text(8, PLOT_FOOTER_TOP + 2, b, DIM, BG, SCALE);
     lcd_fill(x, PLOT_FOOTER_TOP + 2, (uint16_t)(LCD_WIDTH - x), 16, BG);
 }
@@ -89,7 +110,7 @@ static void buttons(void)
 static void status(void)
 {
 #if IMAGE >= 5
-    if (plot_shown()) return footer();
+    if (plot_shown() || ui_owns_screen()) return footer();
 #endif
     char b[48];
     size_t n = fmt_u32(b, millis() / 1000);
@@ -167,17 +188,25 @@ int main(void)
     const char *ignored;
     storage_recall(0, &ignored);
 #endif
+#if IMAGE >= 5
+    touch_init();
+    ui_init();
+#endif
 #endif
 
     uint32_t next = 0;
     for (;;) {
         int c = usb_cdc_getc();
         if (c >= 0) {
+#if IMAGE >= 5
+            ui_byte(millis());
+#endif
             shell_input((char)c);
             continue;
         }
 #if IMAGE >= 5
         buttons();
+        ui_poll(millis());
 #endif
         if (millis() >= next) {
             next = millis() + 500;

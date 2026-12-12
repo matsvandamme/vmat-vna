@@ -8,6 +8,7 @@
 #ifndef STORAGE_H
 #define STORAGE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define STORAGE_SLOTS 7
@@ -23,6 +24,13 @@ const char *storage_save(int slot);
  * none of this firmware's calibrations (empty, or a stock one: nothing changes), or -1 when it
  * holds one that is damaged (*why says how; nothing changes). */
 int storage_recall(int slot, const char **why);
+
+/* Image 5's settings page (FLASH_SETTINGS_PAGE): the touch calibration, as six coefficients
+ * (screen x = (a0 rx + a1 ry + a2) / 65536, screen y the same with a3 to a5), under its own magic
+ * and a CRC-32. Saving writes the one page; loading returns false for an empty or damaged page. */
+#define STORAGE_SETTINGS_MAGIC 0x53414D56u  /* "VMAS" */
+const char *storage_save_touch(const int32_t a[6]);
+bool storage_load_touch(int32_t a[6]);
 
 /* CRC-32 (the zlib one), for the tests too. */
 uint32_t storage_crc32(uint32_t crc, const uint8_t *p, uint32_t n);

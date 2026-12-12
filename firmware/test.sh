@@ -22,13 +22,13 @@ OUT=../build/firmware/host
 mkdir -p "$OUT"
 CC=${CC:-cc}
 CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -DIMAGE=2"
-COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c src/common/storage.c src/common/plot.c src/common/font8x8.c"
+COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c src/common/storage.c src/common/plot.c src/common/ui.c src/common/font8x8.c"
 status=0
 
 python3 tools/check_sources.py src || status=1
 python3 tests/test_check_sources.py || status=1
 
-$CC $CFLAGS -UIMAGE -DIMAGE=4 -o "$OUT/test_storage" tests/test_storage.c $COMMON tests/stub_engine.c -lm
+$CC $CFLAGS -UIMAGE -DIMAGE=5 -o "$OUT/test_storage" tests/test_storage.c $COMMON tests/stub_engine.c -lm
 "$OUT/test_storage" || status=1
 
 $CC $CFLAGS -o "$OUT/test_units" tests/test_units.c $COMMON tests/stub_engine.c -lm

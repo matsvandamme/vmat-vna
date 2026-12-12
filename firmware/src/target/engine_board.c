@@ -7,6 +7,9 @@
 #include "board.h"
 #include "lcd.h"
 #include "usb_cdc.h"
+#if IMAGE >= 5
+#include "touch.h"
+#endif
 #if IMAGE >= 4
 #include "../common/flash_window.h"
 #include "flash.h"
@@ -37,6 +40,12 @@ void engine_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const ui
 void engine_screen_capture(void) { lcd_capture(out_write); }
 
 uint32_t engine_millis(void) { return millis(); }
+
+bool engine_host_connected(void) { return usb_cdc_configured(); }
+
+#if IMAGE >= 5
+bool engine_touch(uint16_t *rx, uint16_t *ry) { return touch_read(rx, ry); }
+#endif
 
 void engine_backlight(double duty) { backlight_set(duty); }
 

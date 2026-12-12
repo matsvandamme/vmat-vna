@@ -24,6 +24,18 @@ bool (*stub_stop_hook)(void);
 bool engine_stop_requested(void) { return stub_stop_hook && stub_stop_hook(); }
 
 uint16_t stub_screen[480][800];
+bool stub_touch_down;
+uint16_t stub_touch_x, stub_touch_y;
+
+bool engine_touch(uint16_t *rx, uint16_t *ry)
+{
+    if (!stub_touch_down) return false;
+    *rx = stub_touch_x;
+    *ry = stub_touch_y;
+    return true;
+}
+
+bool engine_host_connected(void) { return true; }
 
 void engine_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {

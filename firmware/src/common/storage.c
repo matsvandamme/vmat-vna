@@ -1,5 +1,6 @@
 #include "storage.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "engine.h"
@@ -119,4 +120,38 @@ int storage_recall(int slot, const char **why)
     struct sweep_settings range = {h.start, h.stop, h.points};
     *why = cal_restore(range, h.taken);
     return *why ? -1 : 0;
+}
+
+/* ---- image 5's settings page ---- */
+
+struct settings {
+    uint32_t magic, version;
+    int32_t touch[6];
+    uint32_t crc;  /* over the bytes before it */
+};
+
+const char *storage_save_touch(const int32_t a[6])
+{
+    struct settings s = {STORAGE_SETTINGS_MAGIC, 1, {a[0], a[1], a[2], a[3], a[4], a[5]}, 0};
+    s.crc = storage_crc32(0, (const uint8_t *)&s, offsetof(struct settings, crc));
+    memset(page, 0xFF, sizeof page);
+    memcpy(page, &s, sizeof s);
+    const char *why = engine_flash_write_page(FLASH_SETTINGS_PAGE, page);
+    if (why) return why;
+    const uint8_t *stored = engine_flash_map(FLASH_SETTINGS_PAGE);
+    if (!stored || memcmp(stored, &s, sizeof s) != 0) return "the settings didn't read back as written";
+    return 0;
+}
+
+bool storage_load_touch(int32_t a[6])
+{
+    const uint8_t *p = engine_flash_map(FLASH_SETTINGS_PAGE);
+    if (!p) return false;
+    struct settings s;
+    memcpy(&s, p, sizeof s);
+    if (s.magic != STORAGE_SETTINGS_MAGIC || s.version != 1 ||
+        storage_crc32(0, (const uint8_t *)&s, offsetof(struct settings, crc)) != s.crc)
+        return false;
+    memcpy(a, s.touch, sizeof s.touch);
+    return true;
 }

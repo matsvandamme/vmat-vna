@@ -15,6 +15,9 @@
 #include "../src/common/out.h"
 #include "../src/common/shell.h"
 #include "stub_engine.h"
+#if IMAGE >= 5
+#include "../src/common/ui.h"
+#endif
 
 static int master;
 /* Received and not yet given to the shell. */
@@ -64,6 +67,28 @@ static void cmd_dut(int argc, char **argv)
         stub_noise = atof(argv[1]);
         return;
     }
+#if IMAGE >= 5
+    /* `dut touch {rx} {ry}` touches the simulated screen with those raw readings, `dut touch up`
+     * lets go; `dut idle {n}` runs n turns of the main loop 25 ms apart, with no byte from the host
+     * for longer than UI_IDLE_MS (a clock of its own that only goes forward). */
+    if (argc >= 2 && strcmp(argv[0], "touch") == 0) {
+        stub_touch_down = argc == 3;
+        if (argc == 3) {
+            stub_touch_x = (uint16_t)atoi(argv[1]);
+            stub_touch_y = (uint16_t)atoi(argv[2]);
+        }
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "idle") == 0) {
+        static uint32_t clock;
+        if (clock < engine_millis() + UI_IDLE_MS) clock = engine_millis() + UI_IDLE_MS;
+        for (int i = atoi(argv[1]); i > 0; i--) {
+            clock += 25;
+            ui_poll(clock);
+        }
+        return;
+    }
+#endif
     if (argc == 2 && strcmp(argv[0], "slow") == 0) {
         stub_slow_us = atoi(argv[1]);
         return;
@@ -108,12 +133,20 @@ int main(void)
     out_set(to_pty);
     shell_init(table);
     stub_stop_hook = stop_requested;
+#if IMAGE >= 5
+    ui_init();
+#endif
     for (;;) {
         receive(-1);
         if (head == tail) {
             usleep(10000);  /* nobody has the other end open yet */
             continue;
         }
-        while (head < tail) shell_input(pending[head++]);
+        while (head < tail) {
+#if IMAGE >= 5
+            ui_byte(engine_millis());
+#endif
+            shell_input(pending[head++]);
+        }
     }
 }

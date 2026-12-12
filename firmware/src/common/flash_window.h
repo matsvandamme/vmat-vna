@@ -18,6 +18,9 @@
 #define FLASH_WINDOW_START 0x08048800u  /* the stock slot 0; the settings page below stays untouched */
 #define FLASH_WINDOW_END 0x08080000u    /* the end of the 512 KB */
 #define FLASH_TEST_PAGE 0x0807F800u     /* the last page: outside every slot */
+/* Image 5's own settings (the touch calibration): the first page after slot 6, inside the window.
+ * The stock firmware's `clearconfig` range covers it too, which only empties it. */
+#define FLASH_SETTINGS_PAGE 0x0807D000u
 
 /* True for the address of a whole page inside the window. */
 static inline bool flash_page_allowed(uint32_t addr)

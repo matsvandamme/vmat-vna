@@ -15,6 +15,7 @@
 #endif
 #if IMAGE >= 5
 #include "plot.h"
+#include "ui.h"
 #endif
 
 /* A whole number from the shell, in range; false if it isn't one. */
@@ -190,6 +191,9 @@ static void cmd_scan(int argc, char **argv)
         b = t;
     }
     sweep_set(a, b, (uint16_t)n);
+#if IMAGE >= 5
+    ui_host_measured++;  /* a sweep the analyser makes by itself starts again after this */
+#endif
     bool print = (mask & (MASK_FREQ | MASK_S11 | MASK_S21)) != 0;
     /* S21 when it is printed, or when nothing is: then the result is read with `data`. */
     bool with_s21 = (mask & MASK_S21) || !print;
@@ -279,6 +283,9 @@ static void cmd_cal(int argc, char **argv)
     if (argc == 1) {
         for (int k = 0; k < CAL_STANDARDS; k++) {
             if (strcmp(argv[0], cal_words[k]) == 0) {
+#if IMAGE >= 5
+                ui_host_measured++;
+#endif
                 int r = cal_take((enum cal_standard)k);
                 if (r == -2) out_line("cal: stopped");
                 else if (r != 0) out_line("cal: the receiver failed");
@@ -494,6 +501,57 @@ static void cmd_view(int argc, char **argv)
     out_line("usage: view [sweep|smith]");
 }
 
+/* `pause` and `resume`, as in the stock firmware: the analyser stops or starts sweeping by itself
+ * (which it does when no host has sent anything for UI_IDLE_MS). */
+static void cmd_pause(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    ui_set_running(false);
+}
+
+static void cmd_resume(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    ui_set_running(true);
+}
+
+/* `touch`: the touch calibration's coefficients (or none) and the last touch; `touch cal` puts the
+ * calibration on the screen. */
+static void cmd_touch(int argc, char **argv)
+{
+    if (argc == 1 && strcmp(argv[0], "cal") == 0) {
+        ui_start_touch_calibration();
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: touch [cal]");
+        return;
+    }
+    int32_t a[6];
+    if (ui_touch_calibrated(a)) {
+        out_str("calibrated");
+        for (int i = 0; i < 6; i++) {
+            out_char(' ');
+            out_i32(a[i]);
+        }
+        out_crlf();
+    } else {
+        out_line("not calibrated");
+    }
+    struct ui_touch t = ui_last_touch();
+    out_str(t.down ? "down raw " : "up, last raw ");
+    out_u32(t.rx);
+    out_char(' ');
+    out_u32(t.ry);
+    out_str(" at ");
+    out_i32(t.x);
+    out_char(' ');
+    out_i32(t.y);
+    out_crlf();
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -537,6 +595,9 @@ const struct shell_cmd commands[] = {
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
+    {"pause", "usage: pause: stop sweeping by itself", cmd_pause},
+    {"resume", "usage: resume: sweep by itself when no host is talking", cmd_resume},
+    {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},
 #endif
 #if IMAGE >= 4
     {"save", "usage: save {id}", cmd_save},
