@@ -159,6 +159,11 @@ curl -X POST -H 'Content-Type: application/json' -d '{"start_hz": 800e6, "stop_h
 | `POST /log/start`, `/log/stop` | `freq_hz` (none: the dip), `interval_s` (0: every sweep), `narrow` |
 | `POST /device/recall`, `/device/save` | `slot`: 0 to 6 |
 | `GET /screenshot` | The analyser's own screen: `png_base64` |
+| `GET /device/files` | The files on the analyser's drive, the sweeps it saved (open firmware from 0.5.3): `files: [{name, size}]`, `free_bytes` |
+| `GET /device/files/{name}` | One of them: `name`, `size`, `text` (the Touchstone; `null` for a file that isn't text), `base64` |
+| `DELETE /device/files/{name}` | Delete one from the analyser's drive: `deleted`, and the files left |
+
+Reaching the analyser's files stops continuous sweeping, as the app's Files on the Analyser sheet does; names are matched regardless of case.
 
 A refusal comes back as `{"error": "…"}` with status 409 (400 for a malformed request). SWR and other readings that have no finite value are `null`.
 

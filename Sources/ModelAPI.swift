@@ -97,7 +97,7 @@ extension VNAModel {
             var device: [String: Any] = ["model": identity.model, "firmware": identity.firmware, "serial": identity.serial,
                                          "open_firmware_image": kind.openImage.map { $0 as Any } ?? NSNull(),
                                          "can": ["own_calibration": kind.hasOwnCalibration, "save_slots": kind.hasSlots,
-                                                 "point_averaging": kind.hasPointAveraging]]
+                                                 "point_averaging": kind.hasPointAveraging, "files": kind.hasFiles]]
             if let battery { device["battery_volts"] = JSONValue.number(battery, digits: 2) }
             d["device"] = device
         }

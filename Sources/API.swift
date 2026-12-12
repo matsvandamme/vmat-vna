@@ -179,6 +179,9 @@ final class APIServer {
         ("POST", "/device/recall", "load one of the analyser's save slots and use its calibration: slot 0 to 6"),
         ("POST", "/device/save", "keep the analyser's own calibration in a save slot: slot 0 to 6"),
         ("GET", "/screenshot", "the analyser's own screen: PNG, base64"),
+        ("GET", "/device/files", "the files on the analyser's drive (open firmware from 0.5.3): name and size of each, free_bytes"),
+        ("GET", "/device/files/{name}", "one of them: name, size, text (null when it isn't text), base64"),
+        ("DELETE", "/device/files/{name}", "delete one from the analyser's drive; the files left"),
     ]
 
     private func route(_ req: Request, _ json: [String: Any], reply: @escaping (Int, Any) -> Void) {
@@ -203,6 +206,16 @@ final class APIServer {
         for key in ["start_hz", "stop_hz", "freq_hz", "interval_s", "sweep_width_hz", "port_extension_s", "port_extension_loss_db", "swr_edges"]
             where json[key] != nil && number(key) == nil {
             return bad("\(key) must be a number")
+        }
+        /// Why the analyser's files can't be reached now; nil when they can.
+        func filesProblem() -> String? {
+            if m.demo { return "Demo mode's simulated analyser keeps no files" }
+            guard m.connected, let kind = m.identity?.kind else { return "The analyser isn't connected" }
+            guard kind.hasFiles else { return "The analyser's firmware keeps no files the app can reach: the open firmware does, from 0.5.3" }
+            return nil
+        }
+        func filesReply(_ list: (files: [AnalyserFile], free: Int)) -> [String: Any] {
+            ["files": list.files.map { ["name": $0.name, "size": $0.size] as [String: Any] }, "free_bytes": list.free]
         }
         /// The sweep on the charts, as /sweep gives it.
         func sweepReply(_ sweep: Sweep, data: Bool, swr: Double = 2, drop: Double = 3) -> [String: Any] {
@@ -480,6 +493,55 @@ final class APIServer {
                 case let .success(png):
                     reply(200, ["width": Screenshot.size.width, "height": Screenshot.size.height, "png_base64": png.base64EncodedString()])
                 case let .failure(error): refused(error.localizedDescription)
+                }
+            }
+
+        case ("GET", "/device/files"):
+            if let problem = filesProblem() { return refused(problem) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { reply(504, ["error": "The analyser's drive wasn't read in 20 s"]) }
+            m.analyserFiles { result in
+                switch result {
+                case let .success(list): reply(200, filesReply(list))
+                case let .failure(error): refused(error.localizedDescription)
+                }
+            }
+
+        case (_, let path) where path.hasPrefix("/device/files/"):
+            guard req.method == "GET" || req.method == "DELETE" else { return reply(405, ["error": "Wrong method for \(path)"]) }
+            let name = String(path.dropFirst("/device/files/".count)).removingPercentEncoding ?? ""
+            if let problem = filesProblem() { return refused(problem) }
+            // A file of about 200 KB takes 25 s to come over; a delete waits for the flash.
+            let patience: Double = req.method == "GET" ? 90 : 30
+            DispatchQueue.main.asyncAfter(deadline: .now() + patience) { reply(504, ["error": "The analyser didn't answer in \(Int(patience)) s"]) }
+            // The name goes to the analyser's shell only as the analyser listed it, so nothing else
+            // typed into the address can reach the shell. The drive's names ignore case.
+            m.analyserFiles { listed in
+                let list: (files: [AnalyserFile], free: Int)
+                switch listed {
+                case let .success(l): list = l
+                case let .failure(error): return refused(error.localizedDescription)
+                }
+                guard let file = list.files.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                    return refused("There is no file named “\(name)” on the analyser")
+                }
+                if req.method == "GET" {
+                    m.fetchAnalyserFile(file) { result in
+                        switch result {
+                        case let .success(bytes):
+                            reply(200, ["name": file.name, "size": bytes.count, "base64": Data(bytes).base64EncodedString(),
+                                        "text": String(bytes: bytes, encoding: .utf8).map { $0 as Any } ?? NSNull()])
+                        case let .failure(error): refused(error.localizedDescription)
+                        }
+                    }
+                    return
+                }
+                m.deleteAnalyserFile(file.name) { result in
+                    if case let .failure(error) = result { return refused(error.localizedDescription) }
+                    m.analyserFiles { after in
+                        var d = (try? after.get()).map(filesReply) ?? [:]
+                        d["deleted"] = file.name
+                        reply(200, d)
+                    }
                 }
             }
 

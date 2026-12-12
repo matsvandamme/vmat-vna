@@ -243,7 +243,7 @@ struct IntegrationsPane: View {
                 LabeledContent("Address") {
                     Text(m.apiStatus).font(.callout.monospaced()).textSelection(.enabled)
                 }
-                Text(APIServer.endpoints.map { "\($0.method.padding(toLength: 4, withPad: " ", startingAt: 0)) \($0.path)" }.joined(separator: "\n"))
+                Text(APIServer.endpoints.map { "\($0.method.padding(toLength: 6, withPad: " ", startingAt: 0)) \($0.path)" }.joined(separator: "\n"))
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
             } header: {
