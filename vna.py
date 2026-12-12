@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Control a SYSJOINT NanoVNA-F V2 vector network analyser over its USB serial port.
+"""Control a SYSJOINT NanoVNA-F V2 or a NanoVNA-H vector network analyser over its USB serial port.
 
 Standard library only (termios), so no pyserial needed. macOS/Linux.
 
@@ -52,8 +52,11 @@ import zlib
 from vnacal import IDEAL_KIT, Z0, Calibration
 
 MODEL = "NanoVNA-F_V2"
+MODEL_H = "NanoVNA-H"
 USB_VENDOR_ID, USB_PRODUCT_ID = 0x0483, 0x5740  # ST's generic virtual COM port IDs: not enough alone
 USB_VENDOR = "SYSJOINT"
+# The NanoVNA-H's USB name with hugen79's firmware (ChibiOS's own); later firmwares say NanoVNA.
+USB_PRODUCT_H = "ChibiOS/RT Virtual COM Port"
 PROMPT = b"ch> "
 MIN_HZ, MAX_HZ = 50_000, 3_000_000_000
 MIN_POINTS, MAX_POINTS = 11, 301
@@ -65,28 +68,58 @@ UPDATE_PIECE = 256  # bytes the analyser acknowledges at a time (its receive buf
 # The device's own calibration: seven save slots, and the word its `cal` command takes per standard.
 SLOTS = range(7)
 DEVICE_STEPS = {"open": "open", "short": "short", "load": "load", "through": "thru"}
+# What each analyser can do: the F V2's figures above, the NanoVNA-H's 50 kHz to 1.5 GHz in scans
+# of up to 101 points, five slots and a 320 x 240 screen sent high byte first.
+MODELS = {
+    MODEL: {"title": "NanoVNA-F V2", "max_hz": MAX_HZ, "max_points": MAX_POINTS, "segment_points": SEGMENT_POINTS,
+            "slots": SLOTS, "screen": SCREEN, "pixel_order": "<"},
+    MODEL_H: {"title": "NanoVNA-H", "max_hz": 1_500_000_000, "max_points": 101, "segment_points": 101,
+              "slots": range(5), "screen": (320, 240), "pixel_order": ">"},
+}
 # Where VMAT VNA.app answers while it is running.
 API_URL = os.environ.get("VNA_API_URL", "http://127.0.0.1:53006")
 
 
 def find_port():
-    """$VNA_PORT, else the serial port of the USB device that names itself SYSJOINT."""
+    """$VNA_PORT, else the serial port of an analyser on USB: a NanoVNA-F V2 before a NanoVNA-H."""
     if os.environ.get("VNA_PORT"):
         return os.environ["VNA_PORT"]
+    found = find_ports()
+    return found[0][0] if found else None
+
+
+def find_ports():
+    """The analysers on USB by their USB names, as (port, model): F V2s first, then Hs."""
     if sys.platform == "darwin":
-        return _find_port_macos()
-    ports = sorted(glob.glob("/dev/serial/by-id/*SYSJOINT*"))
-    return ports[0] if ports else None
+        found = _find_ports_macos()
+    else:
+        found = [(p, MODEL) for p in sorted(glob.glob("/dev/serial/by-id/*SYSJOINT*"))]
+        found += [(p, MODEL_H) for p in sorted(set(glob.glob("/dev/serial/by-id/*ChibiOS*")) | set(glob.glob("/dev/serial/by-id/*NanoVNA*")))
+                  if "SYSJOINT" not in p]
+    return sorted(found, key=lambda pm: pm[1] != MODEL)
 
 
-def _find_port_macos():
+def usb_model(props):
+    """The analyser a USB device's properties (ioreg's names) say it is, or None."""
+    if props.get("idVendor") != str(USB_VENDOR_ID) or props.get("idProduct") != str(USB_PRODUCT_ID):
+        return None
+    if props.get("USB Vendor Name") == USB_VENDOR:
+        return MODEL
+    product = props.get("USB Product Name", "")
+    if USB_PRODUCT_H in product or "nanovna" in product.lower():
+        return MODEL_H
+    return None
+
+
+def _find_ports_macos():
     # Other boards on the same Mac must be left alone, so the port is picked by its
     # USB identity and never by opening candidates to see what answers.
     try:
         out = subprocess.run(["ioreg", "-r", "-c", "IOUSBHostDevice", "-l", "-w", "0"],
                              capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return None
+        return []
+    found = []
     stack = []  # (depth, properties) of the node being read and its ancestors
     for line in out.splitlines():
         depth = line.find("+-o ")
@@ -102,13 +135,12 @@ def _find_port_macos():
                 for _, props in reversed(stack):
                     # The nearest node above the serial port that names its vendor is the USB
                     # device, or one of its interfaces, which repeat the device's identity.
-                    if "USB Vendor Name" in props:
-                        if (props.get("idVendor") == str(USB_VENDOR_ID)
-                                and props.get("idProduct") == str(USB_PRODUCT_ID)
-                                and props.get("USB Vendor Name") == USB_VENDOR):
-                            return value.strip().strip('"')
+                    if "USB Vendor Name" in props or "USB Product Name" in props:
+                        model = usb_model(props)
+                        if model:
+                            found.append((value.strip().strip('"'), model))
                         break
-    return None
+    return found
 
 
 def parse_hz(text):
@@ -129,8 +161,9 @@ def format_hz(hz):
 class Sweep:
     """One sweep: frequencies in Hz with complex S11 and S21 per point."""
 
-    def __init__(self, freqs, s11, s21, raw=False, outside_device_cal=False, has_s21=True):
+    def __init__(self, freqs, s11, s21, raw=False, outside_device_cal=False, has_s21=True, analyser="NanoVNA-F V2"):
         self.freqs, self.s11, self.s21 = list(freqs), list(s11), list(s21)
+        self.analyser = analyser  # named in Touchstone files
         self.raw = raw  # True: no correction applied yet
         # The device answers exact zeros outside its own calibrated range.
         self.outside_device_cal = outside_device_cal
@@ -154,7 +187,7 @@ class Sweep:
 
     def touchstone(self, ports=1):
         """Touchstone text, real/imaginary, 50 ohm. ports=2 writes zeros for S12 and S22."""
-        lines = ["! VMAT VNA, NanoVNA-F V2" + (", raw (uncorrected)" if self.raw else "")]
+        lines = [f"! VMAT VNA, {self.analyser}" + (", raw (uncorrected)" if self.raw else "")]
         if ports == 2:
             lines.append("! S12 and S22 are not measured by this analyser and are written as 0")
         lines.append(f"# HZ S RI R {Z0:g}")
@@ -278,14 +311,15 @@ def read_touchstone(text):
     return Sweep(freqs, s11, s21)
 
 
-def segments(start, stop, points):
-    """Split a sweep into (start, stop, points) scans the device accepts, joining without overlap."""
-    if not MIN_HZ <= start <= stop <= MAX_HZ:
-        raise ValueError(f"frequencies must be {format_hz(MIN_HZ)} to {format_hz(MAX_HZ)}, start before stop")
+def segments(start, stop, points, max_hz=MAX_HZ, segment_points=SEGMENT_POINTS):
+    """Split a sweep into (start, stop, points) scans the device accepts, joining without overlap.
+    The F V2's limits unless others are given (the H: 1.5 GHz, 101)."""
+    if not MIN_HZ <= start <= stop <= max_hz:
+        raise ValueError(f"frequencies must be {format_hz(MIN_HZ)} to {format_hz(max_hz)}, start before stop")
     if points < MIN_POINTS:
         raise ValueError(f"at least {MIN_POINTS} points")
     freqs = [start + round(n * (stop - start) / (points - 1)) for n in range(points)]
-    count = -(-points // SEGMENT_POINTS)
+    count = -(-points // segment_points)
     plan, first = [], 0
     for k in range(count):
         size = points // count + (1 if k < points % count else 0)
@@ -305,12 +339,17 @@ def png(width, height, rgb):
 
 
 class NanoVNA:
-    """Direct serial connection."""
+    """Direct serial connection to a NanoVNA-F V2 or a NanoVNA-H.
+
+    The H's shell (hugen79's firmware) is the F V2's ancestor: its `scan` answers nothing and leaves
+    it paused, so a scan is read back with `frequencies`, `data 0` and `data 1`, and `resume` puts
+    it back. A scan doesn't change its own sweep. Its calibration follows a save slot: whenever the
+    range changes, the firmware works it out again from the slot saved or recalled last."""
 
     def __init__(self, port=None, timeout=3.0):
         port = port or find_port()
         if not port:
-            raise OSError("no NanoVNA-F V2 found; plug it in, or pass --port / set VNA_PORT")
+            raise OSError("no NanoVNA-F V2 or NanoVNA-H found; plug it in, or pass --port / set VNA_PORT")
         self.port = port
         self.timeout = timeout
         self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -320,11 +359,16 @@ class NanoVNA:
             tty.setraw(self.fd)
             self._correction_off = False
             self._moved = False
+            self._paused = False  # the H after a scan
+            self._unsaved = False  # the H: a calibration worked out here, not yet in a slot
             os.write(self.fd, b"\r")  # a fresh prompt, whatever was typed before
             self._read_reply(1.0, required=False)
             self.identity = self._identify()
             # The device's own sweep, put back on close: scans leave it changed.
             self.home = self.sweep_range()
+            # The H's correction is switched off for a raw sweep only if it was on: with nothing
+            # measured, switching it on would correct with whatever its arrays hold.
+            self._correction_was_on = "cal'ed" in " ".join(self.command("cal"))
         except BaseException:
             os.close(self.fd)
             raise
@@ -405,14 +449,27 @@ class NanoVNA:
         for line in self.command("info"):
             key, _, value = line.partition(":")
             info[key.strip().lower()] = value.strip()
-        if info.get("model") != MODEL:
-            raise OSError(f"{self.port} is not a NanoVNA-F V2 (it says {info.get('model') or 'nothing'})")
+        # The F V2 says "Model: NanoVNA-F_V2"; the H "Board: NanoVNA-H" (the H4's "NanoVNA-H 4" isn't driven).
+        model = MODEL if info.get("model") == MODEL else MODEL_H if info.get("board") == MODEL_H else None
+        if model is None:
+            raise OSError(f"{self.port} is not a NanoVNA-F V2 or NanoVNA-H "
+                          f"(it says {info.get('model') or info.get('board') or 'nothing'})")
         return {
-            "model": info["model"],
+            "model": model,
             "firmware": " ".join(self.command("version")),
             "build": info.get("build time", ""),
-            "serial": " ".join(self.command("SN")),
+            # The H has no serial number command.
+            "serial": " ".join(self.command("SN")) if model == MODEL else "",
         }
+
+    @property
+    def is_h(self):
+        return self.identity["model"] == MODEL_H
+
+    @property
+    def limits(self):
+        """What this analyser can do (MODELS): max_hz, max_points, segment_points, slots, screen."""
+        return MODELS[self.identity["model"]]
 
     # Device state
 
@@ -446,12 +503,22 @@ class NanoVNA:
             raise DeviceRefused(" ".join(reply))
 
     def device_calibration(self):
-        """What the device has measured for its own calibration, e.g. ['load', 'open', 'short']."""
-        words = " ".join(self.command("cal")).split()
-        return [w for w in words if w in ("load", "open", "short", "thru", "isoln")]
+        """What the device has measured for its own calibration, e.g. ['load', 'open', 'short'].
+        Once worked out, the H reports the open as Es, the short as Er and the through as Et."""
+        words = set(" ".join(self.command("cal")).split())
+        found = {"load": {"load"}, "open": {"open", "Es"}, "short": {"short", "Er"}, "thru": {"thru", "Et"}, "isoln": {"isoln"}}
+        return [name for name, said in found.items() if words & said]
 
     def restore(self):
         """Leave the device as it was found: its own sweep range, correction on."""
+        if self.is_h:
+            if self._correction_off:
+                self.command("cal on")
+                self._correction_off = False
+            if self._paused:
+                self.command("resume")  # its own sweep again, its calibration from its slot
+                self._paused = False
+            return
         if self._moved:
             self.command("sweep %d %d %d" % self.home)
             self._moved = False
@@ -462,9 +529,12 @@ class NanoVNA:
     # Measuring
 
     def scan(self, start, stop, points):
-        """One scan of 11 to 301 points: frequencies, S11 and S21 as the device gives them."""
-        if not MIN_POINTS <= points <= MAX_POINTS:
-            raise ValueError(f"a scan takes {MIN_POINTS} to {MAX_POINTS} points")
+        """One scan of 11 to 301 points (101 on the H): frequencies, S11 and S21 as the device gives them."""
+        most = self.limits["max_points"]
+        if not MIN_POINTS <= points <= most:
+            raise ValueError(f"a scan takes {MIN_POINTS} to {most} points")
+        if self.is_h:
+            return self._scan_h(start, stop, points)
         self._moved = True
         # Up to about 140 ms a point on the open firmware with `avg 16` (the stock one: 25 ms at most).
         lines = self.command(f"scan {start:d} {stop:d} {points:d} 7", timeout=self.timeout + points * 0.25)
@@ -480,6 +550,30 @@ class NanoVNA:
             raise OSError(f"scan returned {len(freqs)} of {points} points")
         return freqs, s11, s21
 
+    def _scan_h(self, start, stop, points):
+        if not MIN_HZ <= start <= stop <= self.limits["max_hz"]:
+            raise ValueError(f"the NanoVNA-H covers {format_hz(MIN_HZ)} to {format_hz(self.limits['max_hz'])}")
+        self._paused = True
+        # About 0.85 s for 101 points; it answers when the scan is done.
+        reply = self.command(f"scan {start:d} {stop:d} {points:d}", timeout=self.timeout + points * 0.1)
+        if reply:
+            raise DeviceRefused(f"the analyser refused the scan: {reply[0]}")
+        freqs = [int(line) for line in self.command("frequencies")]
+
+        def values(n):
+            out = []
+            for line in self.command(f"data {n}"):
+                re, im = line.split()
+                out.append(complex(float(re), float(im)))
+            return out
+
+        s11, s21 = values(0), values(1)
+        if not len(freqs) == len(s11) == len(s21) == points:
+            raise OSError(f"scan returned {len(freqs)} of {points} points")
+        if (freqs[0], freqs[-1]) != (start, stop):
+            raise OSError("the analyser's points don't match the scan asked for")
+        return freqs, s11, s21
+
     def sweep(self, start, stop, points=101, raw=False):
         """A sweep of any length, stitched from scans.
 
@@ -491,8 +585,13 @@ class NanoVNA:
             # Left off by an earlier raw sweep; a scan of the same range would not bring it back.
             self.command("cal on")
             self._correction_off = False
-        for a, b, n in segments(int(start), int(stop), int(points)):
-            if raw:
+        if raw and self.is_h and self._correction_was_on and not self._correction_off:
+            # The H's scans don't touch its correction: off once, for the whole sweep.
+            self.command("cal off")
+            self._correction_off = True
+        plan = segments(int(start), int(stop), int(points), self.limits["max_hz"], self.limits["segment_points"])
+        for a, b, n in plan:
+            if raw and not self.is_h:
                 # A change of range switches the device's correction back on, so the
                 # range goes first, then the correction is switched off, then the scan.
                 self._moved = True
@@ -504,7 +603,7 @@ class NanoVNA:
             s11 += r
             s21 += t
         zeros = not raw and not any(s11) and not any(s21)
-        return Sweep(freqs, s11, s21, raw=raw, outside_device_cal=zeros)
+        return Sweep(freqs, s11, s21, raw=raw, outside_device_cal=zeros, analyser=self.limits["title"])
 
     # The device's own calibration and its save slots (docs/device-protocol.md)
 
@@ -518,18 +617,40 @@ class NanoVNA:
         An empty slot loads nothing, and neither does one holding what is loaded already; the
         two can't be told apart, so `changed` is False for both.
         """
-        if slot not in SLOTS:  # the firmware reads a word that isn't a number as slot 0
-            raise ValueError("the device has slots 0 to 6")
+        self._check_slot(slot)  # the F V2's firmware reads a word that isn't a number as slot 0
+        if self.is_h:
+            self.restore()
         before = (self._range_now(), self.device_calibration(), self.command("data 2"))
         self.checked(f"recall {slot:d}")
         after = (self._range_now(), self.device_calibration(), self.command("data 2"))
         self.home, self._moved = after[0], False  # the device keeps this range now
+        if self.is_h:
+            # It paused, loaded the slot and sweeps again by itself.
+            self._paused = self._unsaved = self._correction_off = False
+            self._correction_was_on = "cal'ed" in " ".join(self.command("cal"))
         return after[0], after != before
 
+    def _check_slot(self, slot):
+        slots = self.limits["slots"]
+        if slot not in slots:
+            raise ValueError(f"the device has slots {slots[0]} to {slots[-1]}")
+
     def save(self, slot):
-        """Keep the device's own calibration and sweep in save slot 0-6, replacing what it held."""
-        if slot not in SLOTS:
-            raise ValueError("the device has slots 0 to 6")
+        """Keep the device's own calibration and sweep in save slot 0-6 (0-4 on the H), replacing what it held."""
+        self._check_slot(slot)
+        if self.is_h:
+            if self._unsaved:
+                # As it is: resuming first would work the calibration out again from the slot saved
+                # last. Its correction on, so the slot keeps it switched on.
+                if self._correction_off:
+                    self.command("cal on")
+                    self._correction_off = False
+            else:
+                self.restore()  # its own sweep and the calibration for it, not the last scan's points
+            self.command(f"save {slot:d}", timeout=10)
+            self._unsaved = False
+            self.restore()
+            return
         self.checked(f"save {slot:d}", timeout=10)
 
     def device_calibration_step(self, standard, start, stop, points, first=False):
@@ -540,6 +661,17 @@ class NanoVNA:
         """
         if standard not in DEVICE_STEPS:
             raise ValueError("the device's own calibration takes open, short, load and through")
+        if self.is_h:
+            # The H copies its whole 101-point arrays: the calibration covers its 101 points. After
+            # the reset its correction is off, so the scan is raw.
+            if int(points) != self.limits["max_points"]:
+                raise ValueError(f"the NanoVNA-H's own calibration takes {self.limits['max_points']} points")
+            if first:
+                self.command("cal reset")
+                self._correction_was_on = self._correction_off = False
+            freqs, s11, s21 = self.scan(int(start), int(stop), int(points))
+            self.command(f"cal {DEVICE_STEPS[standard]}")
+            return Sweep(freqs, s11, s21, raw=True)
         if not MIN_POINTS <= points <= MAX_POINTS:
             raise ValueError(f"the device's own calibration has {MIN_POINTS} to {MAX_POINTS} points")
         self._moved = True
@@ -561,8 +693,20 @@ class NanoVNA:
         None, or why the slot was refused (the open firmware's image 3 has no storage): the
         calibration is made and in use all the same.
         """
-        if slot is not None and slot not in SLOTS:
-            raise ValueError("the device has slots 0 to 6")
+        if slot is not None:
+            self._check_slot(slot)
+        if self.is_h:
+            # It follows a slot: whenever the range changes, the firmware works the calibration out
+            # again from the slot saved or recalled last. So it goes in one, before anything resumes.
+            if slot is None:
+                raise ValueError("the NanoVNA-H's own calibration goes in a slot (0 to 4)")
+            self.command(f"sweep {int(start):d} {int(stop):d}")  # its own sweep becomes the calibration's range
+            self.command("cal done", timeout=10)
+            self.home = self.sweep_range()
+            self._paused = self._unsaved = self._correction_was_on = True
+            self._correction_off = False
+            self.save(slot)
+            return None
         # The device works the calibration out for its current sweep: make sure that is the one.
         self.home = (int(start), int(stop), int(points))
         self.command("sweep %d %d %d" % self.home)
@@ -604,6 +748,8 @@ class NanoVNA:
     def update(self, data, progress=None):
         """Writes data as update.bin on the analyser's drive, in pieces it acknowledges; the
         bootloader installs it at the next start (restart()). Raises DeviceRefused."""
+        if self.is_h:
+            raise DeviceRefused("the NanoVNA-H's firmware isn't installed from here: these firmwares are the F V2's")
         self.check_firmware(data)
         if not self.can_update:
             raise DeviceRefused("this firmware can't take an update over USB (the open firmware can, from 0.5.1): "
@@ -719,7 +865,7 @@ class NanoVNA:
 
     def capture(self):
         """A screenshot of the device as PNG bytes."""
-        width, height = SCREEN
+        width, height = self.limits["screen"]
         os.write(self.fd, b"capture\r")
         want = len(b"capture\r\n") + width * height * 2 + len(PROMPT)
         buf = b""
@@ -732,7 +878,7 @@ class NanoVNA:
             buf += os.read(self.fd, 65536)
         pixels = buf[len(b"capture\r\n"):-len(PROMPT)]
         rgb = bytearray()
-        for (v,) in struct.iter_unpack("<H", pixels):  # RGB565, little-endian
+        for (v,) in struct.iter_unpack(self.limits["pixel_order"] + "H", pixels):  # RGB565: the F V2 low byte first, the H high
             rgb += bytes(((v >> 11) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31))
         return png(width, height, bytes(rgb))
 
@@ -1145,11 +1291,12 @@ def main_through_app(app, args):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="NanoVNA-F V2 control")
+    ap = argparse.ArgumentParser(description="NanoVNA-F V2 and NanoVNA-H control")
     ap.add_argument("--port", help="serial device (env VNA_PORT)")
     ap.add_argument("--direct", action="store_true", help="open the serial port even if VMAT VNA.app seems to be running")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("id", help="print the device's identity")
+    sub.add_parser("ports", help="the analysers on USB, by port")
     sub.add_parser("status", help="identity, battery, sweep range and device calibration")
 
     p = sub.add_parser("sweep", help="run a sweep")
@@ -1178,22 +1325,23 @@ def main(argv=None):
     m = cal.add_parser("measure", help="measure open, short and load (and a through)")
     m.add_argument("name")
     m.add_argument("--start", type=parse_hz, default=MIN_HZ)
-    m.add_argument("--stop", type=parse_hz, default=MAX_HZ)
+    m.add_argument("--stop", type=parse_hz, help="default: the top of the analyser's range")
     m.add_argument("--points", type=int, default=401)
     m.add_argument("--through", action="store_true", help="also calibrate S21")
     d = cal.add_parser("device", help="make the device's own calibration (open, short, load, and a through)")
     d.add_argument("--start", type=parse_hz, default=MIN_HZ)
-    d.add_argument("--stop", type=parse_hz, default=MAX_HZ)
-    d.add_argument("--points", type=int, default=101, help=f"{MIN_POINTS} to {MAX_POINTS}")
+    d.add_argument("--stop", type=parse_hz, help="default: the top of the analyser's range")
+    d.add_argument("--points", type=int, default=101, help=f"{MIN_POINTS} to {MAX_POINTS} (the NanoVNA-H: 101)")
     d.add_argument("--through", action="store_true", help="also calibrate S21")
-    d.add_argument("--save", type=int, choices=SLOTS, metavar="SLOT", help="keep it in save slot 0-6")
+    d.add_argument("--save", type=int, choices=SLOTS, metavar="SLOT",
+                   help="keep it in save slot 0-6 (0-4 on a NanoVNA-H, where a slot is needed)")
 
     p = sub.add_parser("update", help="install a firmware over USB (the open firmware from 0.5.1; no button needed)")
     p.add_argument("file", help="the update.bin to install")
     p.add_argument("--no-restart", action="store_true", help="write it to the drive only; it installs at the next power-on")
 
     for name, what in (("recall", "load one of the device's save slots"), ("save", "keep the device's own calibration in a save slot")):
-        sub.add_parser(name, help=what).add_argument("slot", type=int, choices=SLOTS, help="0 to 6")
+        sub.add_parser(name, help=what).add_argument("slot", type=int, choices=SLOTS, help="0 to 6 (0 to 4 on a NanoVNA-H)")
 
     sub.add_parser("files", help="the files on the analyser's drive: sweeps it saved (the open firmware from 0.5.3)")
     p = sub.add_parser("get", help="copy a file from the analyser's drive")
@@ -1221,8 +1369,19 @@ def main(argv=None):
             print(f"Deleted {args.name}")
             return 0
 
+        if args.cmd == "ports":
+            found = find_ports()
+            for port, model in found:
+                print(f"{port}  {MODELS[model]['title']}")
+            if not found:
+                print("No analyser on USB")
+            return 0
+
         cal_set = load_calibration(args.cal) if getattr(args, "cal", None) else None
         with open_vna(args.port, direct=args.direct) as vna:
+            if getattr(args, "stop", "") is None:
+                # The top of this analyser's range: the F V2's or the H's.
+                args.stop = MODELS.get(vna.identity["model"], MODELS[MODEL])["max_hz"]
             if isinstance(vna, AppClient):
                 return main_through_app(vna, args)
             if args.cmd == "id":

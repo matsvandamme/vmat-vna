@@ -19,7 +19,9 @@ enum Manual {
 
             **The window.** The controls are on the left: the large read-outs, the sweep range, the bands, the calibration and the Sweep button. The charts are in the middle: a Smith chart and three stacked charts. One tool at a time is in the panel on the right, chosen with the symbols at its top: Markers, Calibrate, Tune, Compare, Limits, Log, Filter, Cable and Component. The buttons at the ends of the toolbar hide and show the controls and the panel. Messages appear in a line under the charts.
 
-            The app only ever opens the serial port of a USB device that names itself a SYSJOINT NanoVNA, so other boards are left alone. While it runs it has the analyser to itself; the command-line tool and the MCP server then go through the app.
+            The app only ever opens the serial port of a USB device that names itself one of the analysers it knows (SYSJOINT's NanoVNA-F V2, or the NanoVNA-H by its ChibiOS port), so other boards are left alone. While it runs it has the analyser to itself; the command-line tool and the MCP server then go through the app. With both analysers plugged in, **Analyser › Connect To** chooses which one.
+
+            **The NanoVNA-H** sweeps 50 kHz to 1.5 GHz, 101 points at a time: longer sweeps are stitched from several, and the 2.4 GHz band is greyed. The app pauses the H's own sweeping for each of its scans and lets it run again in between. Its own calibration covers its 101 points and goes in one of its five slots, because its firmware works the calibration out again from the slot whenever the range changes; outside that slot's range the H doesn't answer zeros, so calibrate over the range you sweep. Firmware updates, point averaging and the analyser's files belong to the F V2's open firmware and aren't offered for the H.
 
             **No analyser at hand?** Click **Try Demo Mode** (or **Analyser › Demo Mode**). A simulated analyser is connected to an antenna, a filter, a cable, a load or nothing; choose with the **Demo** badge. Nothing real is measured in demo mode.
 

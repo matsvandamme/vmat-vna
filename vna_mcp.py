@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP server (stdio) for the SYSJOINT NanoVNA-F V2. Standard library only.
+"""MCP server (stdio) for the SYSJOINT NanoVNA-F V2 and the NanoVNA-H. Standard library only.
 
 Register with Claude Code:
 
@@ -25,7 +25,8 @@ from vnacal import Calibration  # noqa: E402
 
 SERVER_INFO = {"name": "vmat-vna", "version": "0.2.0"}
 INSTRUCTIONS = (
-    "Runs a SYSJOINT NanoVNA-F V2 vector network analyser (50 kHz to 3 GHz; S11 on port 1, S21 into port 2). "
+    "Runs a vector network analyser: a SYSJOINT NanoVNA-F V2 (50 kHz to 3 GHz) or a NanoVNA-H (50 kHz to 1.5 GHz); "
+    "S11 on port 1, S21 into port 2. "
     "Call get_status first: it says whether VMAT VNA.app is running, which calibration is in use and over what "
     "range it holds. A reading is only as good as the calibration: a sweep outside the calibration's range is "
     "refused or comes back as zeros. You cannot see the bench, so ask the person what is connected to the ports "
@@ -139,10 +140,11 @@ TOOLS = [
                        "isolation and a through measurement for S21. Nothing is measured yet: this returns the first "
                        "standard to ask the person for. Then call measure_standard once per standard, and "
                        "save_calibration at the end. A set over the whole band (the default) serves any narrower sweep. "
-                       "on_device=true makes the analyser's own calibration instead (no name; at most 301 points; no "
+                       "on_device=true makes the analyser's own calibration instead (no name; at most 301 points, exactly 101 "
+                       "on a NanoVNA-H, which also needs a save_slot; no "
                        "isolation step): it corrects inside the analyser, on its own screen too, but only over that "
                        "range, and it replaces the analyser's calibration as soon as the first standard is measured. "
-                       "save_slot keeps it in one of the analyser's slots 0-6, overwriting what the slot held: only on "
+                       "save_slot keeps it in one of the analyser's slots 0-6 (0-4 on a NanoVNA-H), overwriting what the slot held: only on "
                        "the person's say-so.",
         "inputSchema": {"type": "object", "properties": {
             "name": {"type": "string"}, "start_hz": HZ, "stop_hz": HZ,
@@ -176,7 +178,7 @@ TOOLS = [
     },
     {
         "name": "recall_device_slot",
-        "description": "Load one of the analyser's save slots 0-6: its own calibration and the range it holds for, "
+        "description": "Load one of the analyser's save slots 0-6 (0-4 on a NanoVNA-H): its own calibration and the range it holds for, "
                        "which then becomes the sweep and the calibration in use. An empty slot changes nothing; the "
                        "reply says whether anything changed. Slot 0 is the one the analyser starts with.",
         "inputSchema": {"type": "object", "properties": {"slot": {"type": "integer", "minimum": 0, "maximum": 6}},
@@ -184,7 +186,7 @@ TOOLS = [
     },
     {
         "name": "save_device_slot",
-        "description": "Keep the analyser's own calibration in save slot 0-6, replacing what it held. The analyser "
+        "description": "Keep the analyser's own calibration in save slot 0-6 (0-4 on a NanoVNA-H), replacing what it held. The analyser "
                        "can't show what a slot holds without loading it, so this can overwrite something the person "
                        "wanted: only on their say-so.",
         "inputSchema": {"type": "object", "properties": {"slot": {"type": "integer", "minimum": 0, "maximum": 6}},
@@ -354,6 +356,12 @@ def app():
     """The running app's client, or None when it isn't running."""
     s = V.app_status()
     return (V.AppClient(), s) if s is not None else (None, None)
+
+
+def direct_limits():
+    """The limits of the analyser on the serial port (vna.MODELS): the F V2's or the H's."""
+    with V.NanoVNA() as vna:
+        return vna.limits
 
 
 def need_connected(status):
@@ -589,10 +597,15 @@ def call_tool(name, a):
             state = client.call("POST", "/calibration/start", body)
         elif on_device:
             slot = a.get("save_slot")
-            if slot is not None and slot not in V.SLOTS:
-                raise ValueError("the analyser has slots 0 to 6")
+            limits = direct_limits()
+            if slot is not None and slot not in limits["slots"]:
+                raise ValueError(f"the analyser has slots {limits['slots'][0]} to {limits['slots'][-1]}")
+            if int(a.get("points", 101)) > limits["max_points"]:
+                raise ValueError(f"the analyser's own calibration has at most {limits['max_points']} points")
+            if limits["title"] == "NanoVNA-H" and slot is None:
+                raise ValueError("the NanoVNA-H's own calibration goes in a save_slot (0 to 4)")
             STATE["making"] = {"name": "the analyser's own", "start": int(a.get("start_hz", V.MIN_HZ)),
-                               "stop": int(a.get("stop_hz", V.MAX_HZ)), "points": int(a.get("points", 101)),
+                               "stop": int(a.get("stop_hz", limits["max_hz"])), "points": int(a.get("points", 101)),
                                "through": bool(a.get("through", False)), "raw": {}, "on_device": True, "slot": slot}
             state = making_state(STATE["making"])
         else:
@@ -600,7 +613,8 @@ def call_tool(name, a):
             V.calibration_path(cname)
             if cname in V.list_calibrations() and not a.get("replace"):
                 raise RuntimeError(f"there is already a calibration named {cname!r}; pass replace=true to replace it")
-            STATE["making"] = {"name": cname, "start": int(a.get("start_hz", V.MIN_HZ)), "stop": int(a.get("stop_hz", V.MAX_HZ)),
+            STATE["making"] = {"name": cname, "start": int(a.get("start_hz", V.MIN_HZ)),
+                               "stop": int(a.get("stop_hz", direct_limits()["max_hz"])),
                                "points": int(a.get("points", 1001)), "through": bool(a.get("through", False)), "raw": {}}
             state = making_state(STATE["making"])
         state["do_next"] = next_step(state)

@@ -212,3 +212,124 @@ class FakeDevice:
             del self.files[found]
             return b""
         return b"usage: file read|delete {NAME} | file save\r\n"
+
+
+class FakeH(FakeDevice):
+    """The NanoVNA-H with hugen79's firmware (v0.2.3-2-g8ac9166), from its source and the replies
+    measured from one: `scan` answers nothing and leaves it paused, the readings are read back with
+    `frequencies` and `data`, `sweep` ignores a point count, a scan doesn't change its own sweep, and
+    with the correction on any new range works the calibration out again from the slot saved or
+    recalled last. Five slots, a 320 x 240 screen sent high byte first."""
+
+    board = "NanoVNA-H"
+
+    def __init__(self):
+        self.home = (500_000_000, 900_000_000)
+        self.freqs = []
+        self.paused = False
+        self.applied = True
+        self.status = {"load", "Es", "Er"}
+        self.made = "slot 0"
+        self.h_slots = {0: ((500_000_000, 900_000_000), {"load", "Es", "Er"}, "slot 0")}
+        self.last_saved = 0
+        self.measured = ([], [])
+        self.corrected_with = None
+        super().__init__()
+        self._frequencies(*self.home, 101)
+
+    def _frequencies(self, start, stop, points):
+        self.freqs = [start + (i * (stop - start)) // (points - 1) if i < points else 0 for i in range(101)]
+
+    def _interpolate(self):
+        if self.last_saved in self.h_slots:
+            _, self.status, self.made = self.h_slots[self.last_saved]
+            self.status = set(self.status)
+
+    def _reply(self, cmd):
+        words = cmd.split()
+        if not words:
+            return b""
+        name, args = words[0], words[1:]
+        text = ""
+        if name == "info":
+            text = f"Kernel:       4.0.0\r\nBoard:        {self.board}\r\nBuild time:   Oct 18 2019 - 16:10:54\r\n"
+        elif name == "version":
+            text = "v0.2.3-2-g8ac9166\r\n"
+        elif name == "vbat":
+            text = "3469 mV\r\n"
+        elif name == "sweep":
+            if not args:
+                text = "%d %d 101\r\n" % self.home
+            else:
+                self.home = (int(args[0]), int(args[1]) if len(args) > 1 else self.home[1])
+                self._frequencies(*self.home, 101)
+                if self.applied:
+                    self._interpolate()
+        elif name == "scan":
+            if len(args) not in (2, 3):
+                return b"usage: sweep {start(Hz)} {stop(Hz)} [points]\r\n"
+            points = int(args[2]) if len(args) == 3 else 101
+            if not 0 < points <= 101:
+                return b"sweep points exceeds range\r\n"
+            self.paused = True
+            self._frequencies(int(args[0]), int(args[1]), points)
+            if self.applied:
+                self._interpolate()
+            corrected = self.applied and self.made != "none"
+            self.corrected_with = self.made if corrected else None
+            fs = [f for f in self.freqs if f]
+            pairs = [(self.s11(f), self.s21(f)) if corrected else self.raw(f) for f in fs]
+            self.measured = ([a for a, _ in pairs], [b for _, b in pairs])
+        elif name == "frequencies":
+            text = "".join(f"{f}\r\n" for f in self.freqs if f)
+        elif name == "data":
+            n = int(args[0]) if args else 0
+            if n in (0, 1):
+                text = "".join(f"{v.real:.9f} {v.imag:.9f}\r\n" for v in self.measured[n])
+            else:
+                text = "".join("0.000000000 0.000000000\r\n" for f in self.freqs if f)
+        elif name == "resume":
+            self._frequencies(*self.home, 101)
+            if self.applied:
+                self._interpolate()
+            self.paused = False
+        elif name == "cal":
+            if not args:
+                order = ["load", "open", "short", "thru", "isoln", "Es", "Er", "Et"]
+                text = "".join(w + " " for w in order if w in self.status) + ("cal'ed " if self.applied else "") + "\r\n"
+            elif args[0] == "on":
+                self.applied = True
+            elif args[0] == "off":
+                self.applied = False
+            elif args[0] == "reset":
+                self.status, self.made, self.applied = set(), "none", False
+            elif args[0] in ("load", "open", "short", "thru"):
+                self.status.add(args[0])
+                if args[0] in ("open", "short"):
+                    self.applied = False
+            elif args[0] == "done":
+                for raw_name, worked in (("open", "Es"), ("short", "Er"), ("thru", "Et")):
+                    if raw_name in self.status:
+                        self.status.discard(raw_name)
+                        self.status.add(worked)
+                self.made, self.applied = "made here", True
+            else:
+                text = "usage: cal [load|open|short|thru|isoln|done|reset|on|off|in]\r\n"
+        elif name in ("save", "recall"):
+            n = int(args[0]) if args and args[0].isdigit() else -1
+            if not 0 <= n < 5:
+                return f"{name} {{id}}\r\n".encode("ascii")
+            if name == "save":
+                self.h_slots[n] = (self.home, set(self.status), self.made)
+                self.last_saved = n
+            else:
+                if n in self.h_slots:
+                    self.home, status, self.made = self.h_slots[n]
+                    self.status, self.applied, self.last_saved = set(status), True, n
+                    self._frequencies(*self.home, 101)
+                self.paused = False
+        elif name == "capture":
+            return bytes([0xF8, 0x1F]) * (320 * 240)
+        else:
+            text = f"{name} ?\r\n"
+        return text.encode("ascii")

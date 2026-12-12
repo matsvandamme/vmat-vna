@@ -4,7 +4,7 @@
 
 # VMAT VNA
 
-**Run a SYSJOINT NanoVNA-F V2 from your Mac, and give it a faster open firmware.**
+**Run a SYSJOINT NanoVNA-F V2 or a NanoVNA-H from your Mac, and give the F V2 a faster open firmware.**
 
 [![Release](https://img.shields.io/github/v/release/matsvandamme/vmat-vna?style=flat-square)](https://github.com/matsvandamme/vmat-vna/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/matsvandamme/vmat-vna/build.yml?branch=main&style=flat-square&label=build)](https://github.com/matsvandamme/vmat-vna/actions/workflows/build.yml)
@@ -21,7 +21,7 @@
 </div>
 
 > [!IMPORTANT]
-> For the **SYSJOINT NanoVNA-F V2** only: the 4.3-inch, metal-cased model, 50 kHz to 3 GHz. The NanoRFE "NanoVNA V2" (S-A-A-2) and other NanoVNA models are different devices and are refused. Not affiliated with SYSJOINT.
+> For the **SYSJOINT NanoVNA-F V2** (the 4.3-inch, metal-cased model, 50 kHz to 3 GHz) and the **NanoVNA-H** (nanovna.com, 2.8-inch, 50 kHz to 1.5 GHz, with hugen79's firmware). The open firmware is for the F V2 only. The NanoRFE "NanoVNA V2" (S-A-A-2), the NanoVNA-H4 and other models are different devices and are refused. Not affiliated with SYSJOINT or nanovna.com.
 
 ## Overview
 
@@ -31,7 +31,7 @@ VMAT VNA is three things that work together:
 - **A command-line tool, a Python library, an MCP server and a local JSON API**, so scripts and AI assistants can measure too.
 - **An open firmware for the analyser itself**, faster and quieter than the stock one, with a touch-screen interface of its own and updates over USB.
 
-The app and the tools work with the stock firmware 0.6.0 as well as with the open one.
+The app and the tools work with the F V2's stock firmware 0.6.0 as well as with the open one, and with the NanoVNA-H: its 101 points a scan are stitched into longer sweeps, and everything but the firmware updates and the analyser's files works the same. With both plugged in, **Analyser › Connect To** chooses.
 
 ## Features
 

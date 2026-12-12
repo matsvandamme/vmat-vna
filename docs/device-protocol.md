@@ -1,5 +1,7 @@
 # NanoVNA-F V2 serial protocol, as measured
 
+(The NanoVNA-H's, which differs, is [at the end](#the-nanovna-h-as-measured).)
+
 Measured on 2026-12-10 on one SYSJOINT NanoVNA-F V2 with stock firmware 0.6.0 (build `Jun 18 2025 - 13:48:38 CST`). Where the vendor's guide and the device disagree, this file records what the device did.
 
 ## Link
@@ -122,3 +124,34 @@ Arrays 2 to 4 hold the raw readings of the standards, not derived error terms. C
 ## Not yet exercised
 
 `reset`, `cwfreq`, `saveconfig`, `clearconfig`, `touchcal`, `touchtest`, `pause`, `resume`, `trace`, `marker`, `edelay`, `pwm`, `beep`, `lcd`. `sweep` with arguments sets the range and point count and prints nothing.
+
+# The NanoVNA-H, as measured
+
+Measured on 2026-12-13 on one NanoVNA-H (nanovna.com) with hugen79's firmware `v0.2.3-2-g8ac9166` (build `Oct 18 2019 - 16:10:54`), and read in that firmware's source ([hugen79/NanoVNA-H](https://github.com/hugen79/NanoVNA-H) at `8ac9166`: `main.c`, `flash.c`). Only commands that change nothing kept were sent to it: no `cal reset`, `cal done`, `save`, `recall`, `saveconfig`, `clearconfig`, `touchcal`, `reset`. What those do is from the source.
+
+## Link and identity
+
+- USB CDC, product `ChibiOS/RT Virtual COM Port`, vendor `STMicroelectronics`, VID `0x0483`, PID `0x5740`: ChibiOS's own name, which other ChibiOS boards share, so `info` confirms it. The same shell framing as the F V2: echo, `\r\n` line ends, `ch> `.
+- `version`: `v0.2.3-2-g8ac9166`. `info`: `Kernel`, `Compiler`, `Architecture: ARMv6-M`, `Core Variant: Cortex-M0`, `Platform: STM32F072xB …`, `Board: NanoVNA-H`, `Build time: …` (a `Board` line, no `Model` line). No `SN` command. `vbat`: `3469 mV`.
+- `help`: `help exit info threads version reset freq offset time dac saveconfig clearconfig data dump frequencies port stat gain power sample scan sweep test touchcal touchtest pause resume cal save recall trace marker edelay capture vbat transform threshold`.
+
+## Sweeps
+
+- 101 points (`sweep_points`), 50 kHz (`START_MIN`) to 1.5 GHz (`STOP_MAX`); above 300 MHz it measures on the synthesizer's harmonics, which shows as a small step in the readings there.
+- `sweep` without arguments: `start stop 101`. `sweep {start} [stop]` sets the analyser's own range; a third number is ignored. A start or stop out of range is clamped, or the command does nothing (`sweep 10000 2700000000` left it unchanged).
+- `scan {start} {stop} [points]`, 1 to 101 points: **pauses the analyser's own sweeping**, measures one scan and answers nothing. `points` above 101: `sweep points exceeds range`. Four arguments (the F V2's `outmask`): `usage: sweep {start(Hz)} {stop(Hz)} [points]`, and nothing happens. A scan doesn't change the analyser's own range: `sweep` still answers it afterwards. The frequencies are `start + i × (stop − start) / (points − 1)` in whole hertz, rounded down. No limit on the stop frequency is applied: the host has to keep to 1.5 GHz.
+- Read back with `frequencies` (one per line), `data 0` (S11) and `data 1` (S21), `%f %f` per line; the arrays' unused tail is left out.
+- `resume` sets the frequencies from the analyser's own range again and sweeps; `pause` stops it.
+- Timing: 0.8 to 0.9 s for a scan of 51 or 101 points; reading the three arrays back adds about 0.1 s. `capture` 0.9 s.
+
+## Calibration
+
+- `cal`: the words for the bits set, from `load open short thru isoln Es Er Et cal'ed`. `cal done` turns the open into `Es`, the short into `Er` and the through into `Et`; `load` stays; `cal'ed` means it is switched on. The one measured: `load Es Er cal'ed` (no through).
+- `cal load|open|short|thru|isoln` copies the last measured arrays (all 101 points); `open` and `short` also switch the correction off. `cal reset` empties it, correction off. `cal on`/`off` switch it.
+- **It follows a save slot.** With the correction on, every change of range (`sweep`, `scan`, `resume`) works the calibration out again from the slot saved or recalled last (`lastsaveid`, slot 0 at start-up), interpolating between its points and holding its end values beyond them. A calibration that isn't in a slot is replaced at the next change of range. So the app makes the H's own calibration over its 101 points and saves it to a slot before anything resumes.
+- Outside the slot's range the end values are held: readings there are corrected with the wrong terms, not answered with zeros as on the F V2.
+- Five slots, 0 to 4. `save {id}` writes the live calibration, the range and the frequencies; `recall {id}` pauses, loads, and sweeps again by itself. Out of range: `save {id}` / `recall {id}`.
+
+## Screenshot
+
+`capture`: the echo, then 320 × 240 RGB565 pixels **high byte first** (153 600 bytes), then `ch> `.
