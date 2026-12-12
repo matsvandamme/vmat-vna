@@ -1401,24 +1401,65 @@ final class VNAModel: ObservableObject {
         guard panel.runModal() == .OK else { return }
         var added: [String] = []
         for url in panel.urls {
-            guard let text = try? String(contentsOf: url, encoding: .utf8), let read = Touchstone.read(text), read.count >= 2,
-                  zip(read.freqs, read.freqs.dropFirst()).allSatisfy({ $0 < $1 }) else {
-                message = "\(url.lastPathComponent) isn't a Touchstone file this app can read"
-                continue
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            switch keepTouchstone(text, base: url.deletingPathExtension().lastPathComponent) {
+            case let .success(name): added.append(name)
+            case let .failure(why): message = "\(url.lastPathComponent): \(why.localizedDescription)"
             }
-            // Under its own name, or that name with a number when it is taken.
-            let base = String(url.deletingPathExtension().lastPathComponent.prefix(50))
-            let taken = SweepStore.names()
-            let name = ([base] + (2...99).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base
-            guard SweepStore.nameProblem(name) == nil, (try? SweepStore.save(read, as: name)) != nil else {
-                message = "Couldn't keep \(url.lastPathComponent)"
-                continue
-            }
-            added.append(name)
         }
         refreshSavedSweeps()
         for name in added where references.count < Self.maxReferences { showReference(name, true) }
         if !added.isEmpty { note(added.count == 1 ? "Kept “\(added[0])”" : "Kept \(added.count) sweeps") }
+    }
+
+    /// Keeps a Touchstone file's sweep to compare against, under base, or base with a number when
+    /// that is taken: the name it is kept under. The caller refreshes and shows it.
+    func keepTouchstone(_ text: String, base: String) -> Result<String, VNAError> {
+        guard let read = Touchstone.read(text), read.count >= 2, zip(read.freqs, read.freqs.dropFirst()).allSatisfy({ $0 < $1 }) else {
+            return .failure(.refused("Not a Touchstone file this app can read"))
+        }
+        let base = String(base.prefix(50))
+        let taken = SweepStore.names()
+        let name = ([base] + (2...99).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base
+        guard SweepStore.nameProblem(name) == nil, (try? SweepStore.save(read, as: name)) != nil else {
+            return .failure(.io("Couldn't keep it as “\(name)”"))
+        }
+        return .success(name)
+    }
+
+    // MARK: Files on the analyser
+
+    /// Runs a file operation on the analyser after stopping what sweeps: one at a time on the serial
+    /// queue, answered on the main queue.
+    private func onAnalyser<T>(_ work: @escaping (any VNADevice) throws -> T, _ completion: @escaping (Result<T, Error>) -> Void) {
+        guard connected, !demo else { return completion(.failure(VNAError.refused("No analyser is connected"))) }
+        guard !calibrating, !updatingFirmware else { return completion(.failure(VNAError.refused("The analyser is busy"))) }
+        if tuning { stopTuning() }
+        continuous = false
+        dropSweep()
+        let epoch = deviceEpoch
+        queue.async {
+            let result = Result { () throws -> T in
+                guard let device = self.device else { throw VNAError.io("The analyser was disconnected") }
+                return try work(device)
+            }
+            DispatchQueue.main.async {
+                guard epoch == self.deviceEpoch else { return completion(.failure(VNAError.io("The analyser was disconnected"))) }
+                completion(result)
+            }
+        }
+    }
+
+    func analyserFiles(_ completion: @escaping (Result<(files: [AnalyserFile], free: Int), Error>) -> Void) {
+        onAnalyser({ try $0.listFiles() }, completion)
+    }
+
+    func fetchAnalyserFile(_ file: AnalyserFile, _ completion: @escaping (Result<[UInt8], Error>) -> Void) {
+        onAnalyser({ try $0.readFile(file) }, completion)
+    }
+
+    func deleteAnalyserFile(_ name: String, _ completion: @escaping (Result<Void, Error>) -> Void) {
+        onAnalyser({ try $0.deleteFile(name) }, completion)
     }
 
     // MARK: Limits

@@ -89,6 +89,7 @@ enum Manual {
             """),
         ManualTopic(id: "files", title: "Files", symbol: "doc", body: """
             - **File › Export Touchstone…** (⌘E) saves the sweep on the charts as .s1p, or .s2p with S21. S12 and S22 are written as zeros: the analyser doesn't measure them.
+            - **Analyser › Files on the Analyser…** lists the sweeps the analyser saved on its own drive (with the open firmware from 0.5.3: on the analyser, Menu › More › Save sweep, as SWEEP001.S1P or .S2P). Keep one to compare against, export it, or delete it; the analyser keeps room for about ten sweeps of 801 points and always enough for a firmware update. Sweeping stops while the sheet is open.
             - **Calibration sets**, **kept sweeps** and **logs** are in ~/Library/Application Support/VMAT VNA, in the folders calibrations, sweeps and logs. Show in Finder in each tool opens them.
             """),
         ManualTopic(id: "firmware", title: "Updating the firmware", symbol: "arrow.down.circle", body: """

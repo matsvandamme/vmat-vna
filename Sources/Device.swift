@@ -48,6 +48,9 @@ struct FirmwareKind: Equatable {
     /// A new firmware over USB, no button (`update` and `restart`): the open firmware from 0.5.1,
     /// image 5. The others take one from the analyser's drive in update mode.
     var canUpdateOverUSB: Bool { (openImage ?? 0) >= 5 && !openVersion.lexicographicallyPrecedes([0, 5, 1]) }
+    /// Sweeps saved as files on the analyser's drive, listed, fetched and deleted over USB
+    /// (`files`, `file read`, `file delete`): the open firmware from 0.5.3.
+    var hasFiles: Bool { (openImage ?? 0) >= 5 && !openVersion.lexicographicallyPrecedes([0, 5, 3]) }
 
     /// Why this firmware can't make the analyser's own calibration, or keep it in a slot; nil
     /// when it can. The open firmware's image 2 has no calibration, image 3 no slots.
@@ -100,6 +103,14 @@ enum FirmwareFile {
         }
         return nil
     }
+}
+
+/// A file on the analyser's drive: a sweep it saved (SWEEP001.S1P), or anything else in its root.
+struct AnalyserFile: Equatable, Identifiable {
+    var name: String
+    var size: Int
+    var id: String { name }
+    var isSweep: Bool { name.hasSuffix(".S1P") || name.hasSuffix(".S2P") }
 }
 
 /// The analyser's own screen: 16-bit pixels (5 bits red, 6 green, 5 blue, low byte first), row by row.
@@ -184,6 +195,12 @@ protocol VNADevice: AnyObject {
     /// Starts the analyser again through its bootloader, which installs update.bin. The port goes
     /// away; the connection is finished.
     func restart() throws
+
+    /// The files in the root of the analyser's drive, and the bytes saved sweeps can still take
+    /// (FirmwareKind.hasFiles); one's bytes; deleting one the analyser wrote.
+    func listFiles() throws -> (files: [AnalyserFile], free: Int)
+    func readFile(_ file: AnalyserFile) throws -> [UInt8]
+    func deleteFile(_ name: String) throws
 }
 
 extension VNADevice {
@@ -191,6 +208,9 @@ extension VNADevice {
         throw VNAError.refused("This analyser can't take a firmware over USB")
     }
     func restart() throws { throw VNAError.refused("This analyser can't be restarted from here") }
+    func listFiles() throws -> (files: [AnalyserFile], free: Int) { throw VNAError.refused("This analyser keeps no files") }
+    func readFile(_ file: AnalyserFile) throws -> [UInt8] { throw VNAError.refused("This analyser keeps no files") }
+    func deleteFile(_ name: String) throws { throw VNAError.refused("This analyser keeps no files") }
 }
 
 final class NanoVNAF2: VNADevice {
@@ -380,6 +400,29 @@ final class NanoVNAF2: VNADevice {
         guard identity.kind.canUpdateOverUSB else { throw VNAError.refused("This firmware has no restart command") }
         try restore()
         try shell.send(Array("restart\r".utf8))
+    }
+
+    func listFiles() throws -> (files: [AnalyserFile], free: Int) {
+        guard identity.kind.hasFiles else { throw VNAError.refused("This firmware keeps no files the app can reach (the open firmware does, from 0.5.3)") }
+        var files: [AnalyserFile] = []
+        var free = 0
+        for line in try checked("files", timeout: 5) {
+            let words = line.split(separator: " ")
+            guard words.count == 2, let n = Int(words[1]) else { throw VNAError.io("Unexpected reply to files: \(line)") }
+            if words[0] == "free" { free = n } else { files.append(AnalyserFile(name: String(words[0]), size: n)) }
+        }
+        return (files, free)
+    }
+
+    func readFile(_ file: AnalyserFile) throws -> [UInt8] {
+        guard identity.kind.hasFiles else { throw VNAError.refused("This firmware keeps no files the app can reach") }
+        // The bytes, exactly as many as `files` said, framed as `capture`: about 20 KB a second.
+        return try shell.bytes("file read \(file.name)", count: file.size, timeout: 5 + Double(file.size) / 10_000)
+    }
+
+    func deleteFile(_ name: String) throws {
+        guard identity.kind.hasFiles else { throw VNAError.refused("This firmware keeps no files the app can reach") }
+        try checked("file delete \(name)", timeout: 10)
     }
 
     /// The analyser's own sweep now.

@@ -138,7 +138,52 @@ struct AppAgainstImage3 {
             let worst = zip(again.freqs, again.s11).map { ($1 - truth($0)).magnitude }.max() ?? 1
             check(worst < 1e-4, "corrected through the recalled calibration: \(worst)")
         }
-        if image >= 5 { try update(vna, shell) }
+        if image >= 5 {
+            try files(vna, shell)
+            try update(vna, shell)
+        }
+    }
+
+    /// The app's files on the analyser (Device.swift): a sweep the analyser saved, listed, fetched
+    /// as Touchstone the app reads, and deleted; on a drive laid out as the analyser's.
+    static func files(_ vna: NanoVNAF2, _ shell: SerialShell) throws {
+        check(vna.identity.kind.hasFiles, "0.5.3 keeps files")
+        let path = try blankDrive("app-vs-image5-files.img")
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        _ = try shell.command("dut drive load \(path)", timeout: 3)
+        // A range of its own: the screen takes it as a new sweep, not a part or a repeat of one before.
+        _ = try vna.scan(SweepPlan.Segment(start: 333_000_000, stop: 433_000_000, points: 101), raw: false)
+        let saved = try shell.command("file save", timeout: 10).first ?? ""
+        check(saved.hasPrefix("SWEEP001.S"), "saved as \(saved)")
+        let (list, free) = try vna.listFiles()
+        equal(list.map(\.name), [saved])
+        check(free > 500_000, "room left: \(free)")
+        let bytes = try vna.readFile(list[0])
+        equal(bytes.count, list[0].size)
+        let sweep = Touchstone.read(String(decoding: bytes, as: UTF8.self))
+        equal(sweep?.count, 101, "a Touchstone file the app reads, all its points")
+        equal(sweep?.freqs.first, 333_000_000)
+        try vna.deleteFile(saved)
+        equal(try vna.listFiles().files, [])
+        do {
+            try vna.deleteFile(saved)
+            check(false, "a file that isn't there")
+        } catch VNAError.refused(let why) {
+            check(why.contains("no such file"), why)
+        }
+    }
+
+    /// An empty drive laid out as the analyser's, in a temporary file: its path.
+    static func blankDrive(_ name: String) throws -> String {
+        var drive = [UInt8](repeating: 0, count: 4096 * 512)
+        drive.replaceSubrange(0..<11, with: [0xEB, 0x3C, 0x90] + Array("MSDOS5.0".utf8))
+        func put16(_ at: Int, _ v: Int) { drive[at] = UInt8(v & 0xFF); drive[at + 1] = UInt8(v >> 8) }
+        put16(11, 512); drive[13] = 1; put16(14, 1); drive[16] = 1; put16(17, 512); put16(19, 32768); drive[21] = 0xF8; put16(22, 135)
+        drive[510] = 0x55; drive[511] = 0xAA
+        drive.replaceSubrange(512..<516, with: [0xF8, 0xFF, 0xFF, 0xFF])
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(name).path
+        try Data(drive).write(to: URL(fileURLWithPath: path))
+        return path
     }
 
     /// The app's firmware update (Device.swift) into image 5's simulated drive: a volume laid out

@@ -96,6 +96,7 @@ struct ContentView: View {
     @ObservedObject var ui: UIState
     @ObservedObject var wizard: CalWizard
     @ObservedObject var updater: FirmwareUpdater
+    @ObservedObject var files: AnalyserFilesSheet
 
     static let controlsWidth: CGFloat = 370
 
@@ -127,6 +128,7 @@ struct ContentView: View {
         .modifier(NoTitleInToolbar())
         .sheet(isPresented: $wizard.showing) { CalibrationWizardView(w: wizard, m: m).tint(Brand.accent) }
         .sheet(isPresented: $updater.showing) { FirmwareUpdateView(u: updater, m: m).tint(Brand.accent) }
+        .sheet(isPresented: $files.showing) { AnalyserFilesView(s: files).tint(Brand.accent) }
         .overlayPreferenceValue(TourAnchors.self) { anchors in
             TourOverlay(m: m, ui: ui, anchors: anchors)
         }

@@ -343,6 +343,9 @@ final class FakeShell: Shell {
                                ("open-0.6.0-i5", true), ("open-0.5.10-i6", true)] {
             check(FirmwareKind(version: version).canUpdateOverUSB == can, "\(version) updates over USB: \(can)")
         }
+        for (version, has) in [("0.6.0", false), ("open-0.5.2-i5", false), ("open-0.5.3-i5", true), ("open-0.6.0-i5", true)] {
+            check(FirmwareKind(version: version).hasFiles == has, "\(version) keeps files: \(has)")
+        }
         // The file: what the analyser would refuse is refused here first; the version inside it.
         equal(CRC32.of(Array("123456789".utf8)), 0xCBF4_3926)
         var image = [UInt8](repeating: 0, count: 4096)

@@ -9,6 +9,7 @@ enum Shared {
     static let zoom = ZoomSelection()
     static let wizard = CalWizard(model)
     static let updater = FirmwareUpdater(model)
+    static let analyserFiles = AnalyserFilesSheet(model)
     static let logSetup = LogSetup()
     static let cableSetup = CableSetup()
     static let api: APIServer = {
@@ -87,6 +88,8 @@ struct AnalyserMenu: View {
             .keyboardShortcut("k", modifiers: [.command, .shift])
             .disabled(!m.connected || m.calibrating || m.updatingFirmware)
         Divider()
+        Button("Files on the Analyser…") { Shared.analyserFiles.open() }
+            .disabled(!m.connected || m.demo || m.identity?.kind.hasFiles != true || m.calibrating || m.updatingFirmware)
         Button("Update Firmware…") { Shared.updater.open() }
             .disabled(m.demo || m.calibrating)
         Divider()
@@ -200,7 +203,7 @@ struct VMATVNAApp: App {
 
     var body: some Scene {
         Window("VMAT VNA", id: "main") {
-            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard, updater: Shared.updater)
+            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard, updater: Shared.updater, files: Shared.analyserFiles)
                 .background(EnvironmentCapture())
         }
         .defaultSize(width: 1380, height: 800)
@@ -327,6 +330,7 @@ enum Snapshot {
             // An open sheet holds the app back from quitting: close it first.
             if Shared.wizard.showing { Shared.wizard.cancel() }
             if Shared.updater.showing { Shared.updater.close() }
+            if Shared.analyserFiles.showing { Shared.analyserFiles.close() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
         }
     }
