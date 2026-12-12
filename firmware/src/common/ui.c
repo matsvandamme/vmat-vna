@@ -845,14 +845,15 @@ bool ui_host_busy(uint16_t done, uint16_t total)
         next = now + 300;
         char b[64];
         size_t k = 0;
-        const char *head = stop ? "Stopped  " : "Measuring for the Mac  ";
+        /* At most 49 characters: the status line is 800 pixels of 16-pixel characters. */
+        const char *head = stop ? "Stopped: " : "For the Mac: ";
         memcpy(b, head, strlen(head));
         k += strlen(head);
         k += fmt_u32(b + k, done);
         memcpy(b + k, " / ", 3);
         k += 3;
         k += fmt_u32(b + k, total);
-        memcpy(b + k, "   middle button: stop", 23);
+        memcpy(b + k, stop ? "" : "    middle button: stop", stop ? 1 : 24);
         uint16_t x = plot_text(8, PLOT_FOOTER_TOP + 2, b, PLOT_S11_COLOR, PLOT_BG, 2);
         engine_screen_fill(x, PLOT_FOOTER_TOP + 2, (uint16_t)(800 - x), 16, PLOT_BG);
     }

@@ -35,7 +35,7 @@ int ui_brightness(void);
 void ui_set_beep(bool on);
 bool ui_beep(void);
 
-/* Between the points of a scan or a calibration step for the host: "Measuring for the Mac" and the
+/* Between the points of a scan or a calibration step for the host: "For the Mac: n / total" and the
  * progress on the status line (a few times a second), and true when the middle button was pressed
  * since the last call, to stop it. done 0 starts it. */
 bool ui_host_busy(uint16_t done, uint16_t total);
