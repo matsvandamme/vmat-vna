@@ -16,7 +16,9 @@
 #include "../src/common/shell.h"
 #include "stub_engine.h"
 #if IMAGE >= 5
+#include "../src/common/drive.h"
 #include "../src/common/plot.h"
+#include "../src/common/storage.h"
 #include "../src/common/ui.h"
 #endif
 
@@ -97,10 +99,47 @@ static void cmd_dut(int argc, char **argv)
         return;
     }
     /* `dut beeps`: how often the beeper was switched on; `dut backlight`: its duty in percent. */
-    /* `dut drive {path}`: the SPI flash's drive is that image file (read only). */
-    if (argc == 2 && strcmp(argv[0], "drive") == 0) {
-        if (stub_drive) fclose(stub_drive);
-        stub_drive = fopen(argv[1], "rb");
+    /* The SPI flash: `dut drive load {path}` takes its first 2 MB (the chip); `dut drive save {path}`
+     * writes them; `dut drive fail {n}` cuts write n (from 0) off after its erase; `dut drive writes`
+     * prints the blocks written as "block count ..."; `dut drive create {name} {path} [crc]` writes
+     * that file's bytes as a new file, 1000 at a time (the crc given, or the right one). */
+    if (argc >= 1 && strcmp(argv[0], "drive") == 0) {
+        if (argc == 3 && strcmp(argv[1], "load") == 0) {
+            FILE *f = fopen(argv[2], "rb");
+            memset(stub_drive, 0xFF, sizeof stub_drive);
+            stub_drive_present = f && fread(stub_drive, 1, sizeof stub_drive, f) > 0;
+            if (f) fclose(f);
+            stub_drive_writes = 0;
+            stub_drive_fail_at = -1;
+            memset(stub_drive_blocks_written, 0, sizeof stub_drive_blocks_written);
+        } else if (argc == 3 && strcmp(argv[1], "save") == 0) {
+            FILE *f = fopen(argv[2], "wb");
+            if (f) {
+                fwrite(stub_drive, 1, sizeof stub_drive, f);
+                fclose(f);
+            }
+        } else if (argc == 3 && strcmp(argv[1], "fail") == 0) {
+            stub_drive_fail_at = atoi(argv[2]);
+        } else if (argc == 2 && strcmp(argv[1], "writes") == 0) {
+            for (int b = 0; b < 512; b++)
+                if (stub_drive_blocks_written[b]) {
+                    out_u32((uint32_t)b);
+                    out_char(' ');
+                    out_u32(stub_drive_blocks_written[b]);
+                    out_char(' ');
+                }
+            out_crlf();
+        } else if ((argc == 4 || argc == 5) && strcmp(argv[1], "create") == 0) {
+            FILE *f = fopen(argv[3], "rb");
+            static uint8_t data[2 << 20] __attribute__((aligned(4096)));
+            size_t n = f ? fread(data, 1, sizeof data, f) : 0;
+            if (f) fclose(f);
+            uint32_t crc = argc == 5 ? (uint32_t)strtoul(argv[4], 0, 16) : storage_crc32(0, data, (uint32_t)n);
+            const char *why = drive_create_begin(argv[2], (uint32_t)n);
+            for (size_t k = 0; !why && k < n; k += 1000) why = drive_create_write(data + k, (uint32_t)(n - k < 1000 ? n - k : 1000));
+            if (!why) why = drive_create_finish(crc);
+            out_line(why ? why : "ok");
+        }
         return;
     }
     if (argc == 1 && strcmp(argv[0], "beeps") == 0) {

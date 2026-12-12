@@ -61,6 +61,9 @@ uint32_t engine_millis(void);
  * flash doesn't answer. And the chip's ID (0xMMDD). */
 bool engine_drive_read(uint32_t sector, uint8_t *buf);
 uint16_t engine_drive_id(void);
+/* Erases and writes one 4 KB block (8 sectors) of it, then reads it back, inside the window in
+ * drive_window.h only (image 6). Returns NULL, or why not. */
+const char *engine_drive_write_block(uint32_t block, const uint8_t *data);
 /* The beeper, on until switched off (image 5). */
 void engine_beep(bool on);
 /* Backlight duty 0..1. */

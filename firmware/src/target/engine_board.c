@@ -57,6 +57,8 @@ bool engine_drive_read(uint32_t sector, uint8_t *buf)
     spiflash_read(sector * 512, buf, 512);
     return true;
 }
+
+const char *engine_drive_write_block(uint32_t block, const uint8_t *data) { return spiflash_write_block(block, data); }
 #endif
 
 void engine_backlight(double duty) { backlight_set(duty); }

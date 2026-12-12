@@ -2,7 +2,9 @@
 
 #include <string.h>
 
+#include "drive_window.h"
 #include "engine.h"
+#include "storage.h"
 
 static uint8_t sector[512];
 
@@ -58,4 +60,232 @@ int drive_list(void (*each)(const char *name, uint32_t size, uint8_t attributes,
         }
     }
     return found;
+}
+
+/* ---- creating a file ---- */
+
+static uint8_t block[DRIVE_BLOCK];
+static struct {
+    bool open;
+    struct drive_info d;
+    char name[11];          /* as in the directory: 8 + 3, space-padded */
+    uint32_t size, got, crc;
+    uint16_t first, clusters;  /* the run of free clusters */
+    uint32_t dir_sector;    /* the free root entry */
+    uint8_t dir_index;
+    int32_t loaded;         /* the block in `block`, or -1 */
+} c;
+
+void drive_create_abandon(void) { c.open = false; }
+
+static const char *fail(const char *why)
+{
+    c.open = false;
+    return why;
+}
+
+static uint32_t cluster_sector(uint16_t cluster) { return c.d.data_sector + (uint32_t)(cluster - 2) * c.d.per_cluster; }
+
+/* Brings block b into `block`, writing the one there first. Every write to the chip goes through
+ * here or store(), and both keep to the window. */
+static const char *store(void)
+{
+    if (c.loaded < 0) return 0;
+    if (!drive_block_allowed((uint32_t)c.loaded)) return "refused: outside the drive's window";
+    const char *why = engine_drive_write_block((uint32_t)c.loaded, block);
+    c.loaded = -1;
+    return why;
+}
+
+static const char *load(uint32_t b)
+{
+    if (c.loaded == (int32_t)b) return 0;
+    const char *why = store();
+    if (why) return why;
+    if (!drive_block_allowed(b)) return "refused: outside the drive's window";
+    for (uint32_t s = 0; s < DRIVE_BLOCK_SECTORS; s++)
+        if (!engine_drive_read(b * DRIVE_BLOCK_SECTORS + s, block + s * 512)) return "the flash didn't answer";
+    c.loaded = (int32_t)b;
+    return 0;
+}
+
+/* The byte in `block` for sector s, offset o (its block loaded). */
+static uint8_t *at(uint32_t s, uint32_t o) { return block + (s % DRIVE_BLOCK_SECTORS) * 512 + o; }
+
+static bool to_83(const char *name, char out[11])
+{
+    memset(out, ' ', 11);
+    int k = 0, i = 0;
+    for (; name[i] && name[i] != '.'; i++) {
+        if (k == 8) return false;
+        char ch = name[i];
+        out[k++] = ch >= 'a' && ch <= 'z' ? (char)(ch - 32) : ch;
+    }
+    if (k == 0) return false;
+    if (name[i] == '.') {
+        k = 8;
+        for (i++; name[i]; i++) {
+            if (k == 11) return false;
+            char ch = name[i];
+            out[k++] = ch >= 'a' && ch <= 'z' ? (char)(ch - 32) : ch;
+        }
+    }
+    for (int j = 0; j < 11; j++)
+        if (out[j] < ' ' || out[j] == '.' || out[j] == '/' || out[j] == '\\' || out[j] == '*' || out[j] == '?') return false;
+    return true;
+}
+
+/* The FAT entry of a cluster, from FAT copy 0. */
+static bool fat_entry(uint16_t cluster, uint16_t *v)
+{
+    uint32_t s = c.d.reserved + cluster / 256u;
+    if (!engine_drive_read(s, sector)) return false;
+    *v = le16(sector + (cluster % 256u) * 2);
+    return true;
+}
+
+const char *drive_create_begin(const char *name, uint32_t size)
+{
+    c.open = false;
+    c.loaded = -1;
+    const char *why = drive_info(&c.d);
+    if (why) return why;
+    if (c.d.fat_bits != 16) return "not a FAT16 volume";
+    if (!to_83(name, c.name)) return "not an 8.3 name";
+    if (size == 0) return "an empty file";
+
+    /* The root directory: no file of this name, and the first free entry. Writing it rewrites its
+     * whole block, so the root has to be inside the window. */
+    if (!drive_block_allowed(c.d.root_sector / DRIVE_BLOCK_SECTORS) ||
+        !drive_block_allowed((c.d.data_sector - 1) / DRIVE_BLOCK_SECTORS))
+        return "the root directory is outside the drive's window";
+    bool found_free = false, end = false, at_end = false;
+    for (uint32_t s = 0; s < (uint32_t)c.d.root_entries / 16 && !end; s++) {
+        if (!engine_drive_read(c.d.root_sector + s, sector)) return "the flash didn't answer";
+        for (int e = 0; e < 16; e++) {
+            const uint8_t *p = sector + e * 32;
+            if (p[0] == 0) end = true;
+            if (end || p[0] == 0xE5) {
+                if (!found_free) {
+                    found_free = true;
+                    at_end = end;
+                    c.dir_sector = c.d.root_sector + s;
+                    c.dir_index = (uint8_t)e;
+                }
+                if (end) break;
+                continue;
+            }
+            if (p[11] != 0x0F && memcmp(p, c.name, 11) == 0) return "a file of that name is already there";
+        }
+    }
+    if (!found_free) return "the root directory is full";
+    /* An end marker taken: the entry after it has to be one too, so the directory still ends there. */
+    uint32_t next = (c.dir_sector - c.d.root_sector) * 16 + c.dir_index + 1;
+    if (at_end && next < c.d.root_entries) {
+        if (!engine_drive_read(c.d.root_sector + next / 16, sector)) return "the flash didn't answer";
+        if (sector[(next % 16) * 32] != 0) return "the root directory doesn't end cleanly";
+    }
+
+    /* A run of free clusters whose data and FAT entries are all inside the window: the FAT sectors
+     * in block 0 (clusters 0 to 256 x (8 - reserved) - 1) and the sectors past the chip are left
+     * alone, whatever the volume says. */
+    uint32_t per_cluster_bytes = 512u * c.d.per_cluster;
+    uint32_t need = (size + per_cluster_bytes - 1) / per_cluster_bytes;
+    uint32_t lowest = DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS > c.d.reserved
+                          ? (DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS - c.d.reserved) * 256u : 2;
+    if (lowest < 2) lowest = 2;
+    uint32_t past = c.d.clusters + 2;  /* one past the last cluster the volume has */
+    uint32_t fits = (DRIVE_CHIP_SECTORS - c.d.data_sector) / c.d.per_cluster + 2;  /* ... and the chip */
+    if (fits < past) past = fits;
+    uint32_t run = 0;
+    for (uint32_t k = lowest; k < past && run < need; k++) {
+        uint16_t v;
+        if (!fat_entry((uint16_t)k, &v)) return "the flash didn't answer";
+        if (v == 0) {
+            if (run++ == 0) c.first = (uint16_t)k;
+        } else {
+            run = 0;
+        }
+    }
+    if (run < need) return "no room on the drive";
+    c.clusters = (uint16_t)need;
+    if (c.d.fats > 1) {
+        /* The other copies' sectors must be in the window too. */
+        uint32_t last = c.d.reserved + (uint32_t)(c.d.fats - 1) * c.d.fat_sectors + (c.first + need - 1) / 256u;
+        if (last >= DRIVE_CHIP_SECTORS) return "the FAT is outside the drive's window";
+    }
+    c.size = size;
+    c.got = 0;
+    c.crc = 0;
+    c.open = true;
+    return 0;
+}
+
+const char *drive_create_write(const uint8_t *data, uint32_t n)
+{
+    if (!c.open) return "no file being written";
+    if (n > c.size - c.got) return fail("more bytes than the file has");
+    c.crc = storage_crc32(c.crc, data, n);
+    while (n) {
+        uint32_t s = cluster_sector(c.first) + c.got / 512, o = c.got % 512;
+        const char *why = load(s / DRIVE_BLOCK_SECTORS);
+        if (why) return fail(why);
+        uint32_t k = 512 - o < n ? 512 - o : n;
+        memcpy(at(s, o), data, k);
+        data += k;
+        n -= k;
+        c.got += k;
+    }
+    return 0;
+}
+
+const char *drive_create_finish(uint32_t crc)
+{
+    if (!c.open) return "no file being written";
+    if (c.got != c.size) return fail("not all the bytes came");
+    if (c.crc != crc) return fail("the bytes didn't arrive whole (CRC)");
+    const char *why = store();
+    if (why) return fail(why);
+
+    /* The bytes, read back from the chip. */
+    uint32_t check = 0;
+    for (uint32_t done = 0; done < c.size; done += 512) {
+        if (!engine_drive_read(cluster_sector(c.first) + done / 512, sector)) return fail("the flash didn't answer");
+        check = storage_crc32(check, sector, c.size - done < 512 ? c.size - done : 512);
+    }
+    if (check != crc) return fail("the file didn't read back as written");
+
+    /* The chain, in each FAT copy, once all its entries are seen to be still free. */
+    for (uint32_t f = 0; f < c.d.fats; f++)
+        for (uint32_t k = c.first; k < (uint32_t)c.first + c.clusters; k++) {
+            if (!engine_drive_read(c.d.reserved + f * c.d.fat_sectors + k / 256u, sector)) return fail("the flash didn't answer");
+            if (le16(sector + (k % 256u) * 2)) return fail("the free clusters were taken meanwhile");
+        }
+    for (uint32_t f = 0; f < c.d.fats; f++) {
+        uint32_t base = c.d.reserved + f * c.d.fat_sectors;
+        for (uint32_t k = c.first; k < (uint32_t)c.first + c.clusters; k++) {
+            uint32_t s = base + k / 256u;
+            if ((why = load(s / DRIVE_BLOCK_SECTORS))) return fail(why);
+            uint8_t *e = at(s, (k % 256u) * 2);
+            uint16_t next = k + 1 < (uint32_t)c.first + c.clusters ? (uint16_t)(k + 1) : 0xFFFF;
+            e[0] = (uint8_t)next;
+            e[1] = (uint8_t)(next >> 8);
+        }
+        if ((why = store())) return fail(why);
+    }
+
+    /* The entry: a plain file, dated 1980-01-01 (no clock), its first cluster and size. */
+    if ((why = load(c.dir_sector / DRIVE_BLOCK_SECTORS))) return fail(why);
+    uint8_t *e = at(c.dir_sector, c.dir_index * 32u);
+    memset(e, 0, 32);
+    memcpy(e, c.name, 11);
+    e[11] = 0x20;
+    e[16] = e[18] = 0x21;  /* created, accessed */
+    e[24] = 0x21;          /* modified */
+    e[26] = (uint8_t)c.first;
+    e[27] = (uint8_t)(c.first >> 8);
+    for (int i = 0; i < 4; i++) e[28 + i] = (uint8_t)(c.size >> (8 * i));
+    if ((why = store())) return fail(why);
+    c.open = false;
+    return 0;
 }

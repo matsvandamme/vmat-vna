@@ -1073,9 +1073,9 @@ class Image5(Image4):
         self.assertIn("drive: the flash didn't answer", self.vna.command("drive"))
         path = os.path.join(os.path.dirname(SERVER_5), "drive-test.img")
         img = self.fat16_image(path)
-        self.vna.command(f"dut drive {path}")
+        self.vna.command(f"dut drive load {path}")
         lines = self.vna.command("drive")
-        self.assertEqual(lines[0], "id EF17")
+        self.assertEqual(lines[0], "id EF14")
         self.assertEqual(lines[1], "fat16, 32767 sectors, 4 a cluster, 8167 clusters, 2 FATs of 32, root at 65 (512 entries), data at 97")
         self.assertEqual(lines[2:], ["UPDATE.BIN 4000", "FILE folder"], "the file and the folder only")
         # Raw sectors, framed as capture: the echo, the bytes, the prompt.
@@ -1088,6 +1088,186 @@ class Image5(Image4):
         self.assertEqual(buf[len(b"drive read 97 2\r\n"):-len(PROMPT)], bytes(img[97 * 512:99 * 512]))
         self.assertIn("usage: drive", " ".join(self.vna.command("drive write 1")))
         os.remove(path)
+
+    @staticmethod
+    def analyser_layout_image():
+        """2 MB as on the analyser (docs/firmware-hardware.md, section 6): FAT16 that says 32768
+        sectors, 1 sector a cluster, one FAT of 135 sectors, 512 root entries, data from sector 168;
+        folders and files where macOS left them, long names, a deleted entry, a file at cluster 192."""
+        import struct
+        img = bytearray(b"\xff" * (2 << 20))
+        bs = bytearray(512)
+        bs[0:3] = b"\xeb\x3c\x90"
+        bs[3:11] = b"MSDOS5.0"
+        struct.pack_into("<HBHBHHBHHHII", bs, 11, 512, 1, 1, 1, 512, 32768, 0xF8, 135, 63, 255, 0, 0)
+        bs[54:62] = b"FAT     "
+        bs[510:512] = b"\x55\xaa"
+        img[0:512] = bs
+        fat = bytearray(135 * 512)
+        def chain(first, n):
+            for c in range(first, first + n):
+                struct.pack_into("<H", fat, c * 2, c + 1 if c < first + n - 1 else 0xFFFF)
+        struct.pack_into("<HH", fat, 0, 0xFFF8, 0xFFFF)
+        for first, n in [(2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 8), (192, 1)]:
+            chain(first, n)
+        img[512:136 * 512] = fat
+        def ent(name, attr, cluster, size):
+            return struct.pack("<11sB10xHHHI", name, attr, 0x21, 0, cluster, size)
+        lfn = b"\x41" + b"x\x00" * 5 + b"\x0f\x00\x00" + b"x\x00" * 6 + b"\x00\x00" + b"x\x00" * 2
+        root = lfn + ent(b"SYSTEM~1   ", 0x16, 2, 0) + lfn + ent(b"FSEVEN~3   ", 0x12, 5, 0) + b"\xe5" + bytes(31) \
+            + lfn + ent(b"_UPDAT~6BIN", 0x22, 7, 4096)
+        img[136 * 512:168 * 512] = bytes(32 * 512)  # formatted: zeros, so the first zero entry ends it
+        img[136 * 512:136 * 512 + len(root)] = root
+        img[168 * 512:4096 * 512] = bytes(3928 * 512)
+        def sec(c): return 166 + c
+        img[sec(2) * 512:sec(2) * 512 + 128] = ent(b".          ", 0x10, 2, 0) + ent(b"..         ", 0x10, 0, 0) \
+            + ent(b"WPSETT~1DAT", 0x20, 3, 12) + ent(b"INDEXE~1   ", 0x20, 4, 76)
+        img[sec(5) * 512:sec(5) * 512 + 128] = ent(b".          ", 0x10, 5, 0) + ent(b"..         ", 0x10, 0, 0) \
+            + ent(b"FSEVEN~2   ", 0x20, 6, 36) + ent(b"FAR     DAT", 0x20, 192, 300)
+        for c, text in [(3, b"x" * 12), (4, b"i" * 76), (6, b"f" * 36), (192, b"far" * 100)]:
+            img[sec(c) * 512:sec(c) * 512 + len(text)] = text
+        img[sec(7) * 512:sec(15) * 512] = bytes(range(256)) * 16
+        return img
+
+    @staticmethod
+    def fsck(img):
+        """Checks a FAT16 volume as a disk checker would: every chain valid and claimed once, each
+        file's chain as long as its size needs. Returns (problems, lost clusters, {path: bytes})."""
+        import struct
+        spc, reserved, fats, root_entries = img[13], struct.unpack_from("<H", img, 14)[0], img[16], struct.unpack_from("<H", img, 17)[0]
+        fat_sectors = struct.unpack_from("<H", img, 22)[0]
+        root = reserved + fats * fat_sectors
+        data = root + root_entries // 16
+        chip = len(img) // 512
+        ncl = min((chip - data) // spc + 2, fat_sectors * 256)
+        fat = struct.unpack_from(f"<{fat_sectors * 256}H", img, reserved * 512)
+        for f in range(1, fats):
+            if img[(reserved + f * fat_sectors) * 512:(reserved + (f + 1) * fat_sectors) * 512] != img[reserved * 512:(reserved + fat_sectors) * 512]:
+                return [f"FAT copy {f} differs"], set(), {}
+        problems, owner, files = [], {}, {}
+        def walk_chain(c, who):
+            out = []
+            while True:
+                if not 2 <= c < ncl:
+                    problems.append(f"{who}: cluster {c} outside the volume"); return out
+                if c in owner:
+                    problems.append(f"{who}: cluster {c} also in {owner[c]}"); return out
+                owner[c] = who
+                out.append(c)
+                n = fat[c]
+                if n >= 0xFFF8: return out
+                if n in (0, 1) or n == 0xFFF7:
+                    problems.append(f"{who}: cluster {c} -> {n:#x}"); return out
+                c = n
+        def entries(raw, path):
+            for e in range(len(raw) // 32):
+                p = raw[e * 32:e * 32 + 32]
+                if p[0] == 0: return
+                if p[0] == 0xE5 or p[11] == 0x0F or p[11] & 0x08 or p[0] == 0x2E: continue
+                name = p[:8].rstrip(b" ").decode("latin-1") + ("." + p[8:11].rstrip(b" ").decode("latin-1") if p[8] != 0x20 else "")
+                first, size = struct.unpack_from("<H", p, 26)[0], struct.unpack_from("<I", p, 28)[0]
+                who = path + "/" + name
+                if p[11] & 0x10:
+                    cl = walk_chain(first, who)
+                    entries(b"".join(img[(data + (c - 2) * spc) * 512:(data + (c - 1) * spc) * 512] for c in cl), who)
+                else:
+                    cl = walk_chain(first, who) if size else []
+                    if len(cl) != -(-size // (512 * spc)):
+                        problems.append(f"{who}: {len(cl)} clusters for {size} bytes")
+                    files[who] = b"".join(img[(data + (c - 2) * spc) * 512:(data + (c - 1) * spc) * 512] for c in cl)[:size]
+        entries(img[root * 512:data * 512], "")
+        lost = {c for c in range(2, ncl) if fat[c] and c not in owner}
+        return problems, lost, files
+
+    def drive_writes(self):
+        words = " ".join(self.vna.command("dut drive writes")).split()
+        return {int(words[i]): int(words[i + 1]) for i in range(0, len(words), 2)}
+
+    def mtools_read(self, img, name):
+        """The file as mtools reads it, from the 16 MB the volume says it has (2 MB eight times)."""
+        d = os.path.dirname(SERVER_5)
+        sixteen = os.path.join(d, "drive-16.img")
+        with open(sixteen, "wb") as f:
+            f.write(bytes(img) * 8)
+        env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+        listing = subprocess.run(["mdir", "-i", sixteen, "-b", "::"], capture_output=True, text=True, env=env).stdout
+        got = subprocess.run(["mtype", "-i", sixteen, "::" + name], capture_output=True, env=env).stdout
+        os.remove(sixteen)
+        return listing, got
+
+    def test_writing_the_drive(self):
+        import random
+        d = os.path.dirname(SERVER_5)
+        img_path, out_path, check_path, file_path = (os.path.join(d, n) for n in ("drive-w.img", "drive-w-out.img", "drive-w-check.img", "drive-w.bin"))
+        payload = bytes(random.Random(5).randrange(256) for _ in range(90001))
+        with open(file_path, "wb") as f:
+            f.write(payload)
+        sources = [("the analyser's layout", self.analyser_layout_image())]
+        real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build", "drive", "drive-2026-12-12.img")
+        if os.path.exists(real):
+            sources.append(("the copy of the analyser's drive", bytearray(open(real, "rb").read())))
+        for label, img in sources:
+            with self.subTest(label):
+                before_problems, before_lost, before_files = self.fsck(img)
+                self.assertEqual((before_problems, before_lost), ([], set()), "the starting volume is clean")
+                with open(img_path, "wb") as f:
+                    f.write(img)
+                self.vna.command(f"dut drive load {img_path}")
+                self.assertEqual(self.vna.command(f"dut drive create update.bin {file_path}"), ["ok"])
+                self.vna.command(f"dut drive save {out_path}")
+                after = open(out_path, "rb").read()
+                problems, lost, files = self.fsck(after)
+                self.assertEqual((problems, lost), ([], set()))
+                self.assertEqual(files.pop("/UPDATE.BIN"), payload)
+                self.assertEqual(files, before_files, "every other file as it was")
+                writes = self.drive_writes()
+                self.assertNotIn(0, writes, "block 0 (the boot sector) never written")
+                self.assertTrue(all(b < 512 and n == 1 for b, n in writes.items()), writes)
+                listing, got = self.mtools_read(after, "UPDATE.BIN")
+                self.assertIn("UPDATE.BIN", listing.upper())
+                self.assertEqual(got, payload, "mtools reads the same bytes")
+                self.assertIn("UPDATE.BIN 90001", self.vna.command("drive"))
+                # Refused, with nothing written: the same name again; too big; a wrong CRC; a bad name.
+                for args, why in [(f"update.bin {file_path}", "already there"),
+                                  (f"update2.bin {file_path} 12345678", "didn't arrive whole"),
+                                  (f"toolongname.bin {file_path}", "not an 8.3 name")]:
+                    self.vna.command(f"dut drive load {out_path}")
+                    self.assertIn(why, self.vna.command(f"dut drive create {args}")[0])
+                    self.vna.command(f"dut drive save {check_path}")
+                    _, lost2, files2 = self.fsck(open(check_path, "rb").read())
+                    self.assertEqual((lost2, files2.get("/UPDATE.BIN")), (set(), payload))
+                    self.assertEqual({b for b in self.drive_writes()} - set(range(200, 512)), set(), "only free data blocks written")
+                big = os.path.join(d, "drive-big.bin")
+                with open(big, "wb") as f:
+                    f.write(bytes(1100 * 1024))  # more than the 1 MB above block 0's FAT entries
+                self.vna.command(f"dut drive load {out_path}")
+                self.assertIn("no room", self.vna.command(f"dut drive create big.bin {big}")[0])
+                self.assertEqual(self.drive_writes(), {})
+                os.remove(big)
+                # A power loss at each block write: before the FAT, the volume as it was; during the
+                # FAT, clusters marked used and no file (lost, harmless); during the directory, that
+                # one block of the root gone, and nothing outside it touched.
+                n_writes = len(writes)
+                for cut in range(n_writes):
+                    self.vna.command(f"dut drive load {img_path}")
+                    self.vna.command(f"dut drive fail {cut}")
+                    self.assertNotEqual(self.vna.command(f"dut drive create update.bin {file_path}"), ["ok"])
+                    self.vna.command(f"dut drive save {out_path}")
+                    cutimg = open(out_path, "rb").read()
+                    if cut < n_writes - 2:
+                        self.assertEqual(self.fsck(cutimg), ([], set(), before_files), f"cut {cut}: during the data")
+                    elif cut == n_writes - 2:
+                        problems, lost, files = self.fsck(cutimg)
+                        self.assertEqual((problems, files), ([], before_files), f"cut {cut}: during the FAT")
+                    else:
+                        written = self.drive_writes()
+                        self.assertIn(17, written, "the root directory's first block, written last")
+                        self.assertEqual(cutimg[17 * 4096:18 * 4096], b"\xff" * 4096)
+                        for b in range(512):
+                            if b not in written:
+                                self.assertEqual(cutimg[b * 4096:(b + 1) * 4096], bytes(img[b * 4096:(b + 1) * 4096]), f"block {b}")
+        for p in (img_path, out_path, check_path, file_path):
+            os.remove(p)
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

@@ -2,6 +2,9 @@
 
 #include <libopencm3/stm32/gpio.h>
 
+#include "../common/drive_window.h"
+#include "board.h"
+
 #define CLK GPIO3   /* PB3 */
 #define MISO GPIO4  /* PB4: the flash's data out */
 #define MOSI GPIO5  /* PB5 */
@@ -61,4 +64,69 @@ void spiflash_read(uint32_t addr, uint8_t *buf, uint32_t n)
     xfer((uint8_t)addr);
     while (n--) *buf++ = xfer(0);
     deselect();
+}
+
+static uint8_t status(void)
+{
+    select();
+    xfer(0x05);
+    uint8_t v = xfer(0);
+    deselect();
+    return v;
+}
+
+/* Waits for the chip to finish an erase or a program (status bit 0), up to ms. */
+static bool wait_ready(uint32_t ms)
+{
+    uint32_t start = millis();
+    while (status() & 1)
+        if (millis() - start > ms) return false;
+    return true;
+}
+
+static void write_enable(void)
+{
+    select();
+    xfer(0x06);
+    deselect();
+}
+
+const char *spiflash_write_block(uint32_t block, const uint8_t *data)
+{
+    /* Everything is checked before a write command goes out. */
+    if (!drive_block_allowed(block)) return "refused: outside the drive's window";
+    if (spiflash_id() != DRIVE_KNOWN_ID) return "refused: a flash chip this writer doesn't know";
+    if (!wait_ready(10)) return "the flash stays busy";
+    uint32_t addr = block * DRIVE_BLOCK;
+
+    write_enable();
+    if (!(status() & 2)) return "the flash didn't take write enable";
+    select();
+    xfer(0x20);  /* erase 4 KB */
+    xfer((uint8_t)(addr >> 16));
+    xfer((uint8_t)(addr >> 8));
+    xfer((uint8_t)addr);
+    deselect();
+    if (!wait_ready(500)) return "the erase didn't finish";  /* 45 ms typical, 400 at most */
+
+    for (uint32_t page = 0; page < DRIVE_BLOCK; page += 256) {
+        write_enable();
+        select();
+        xfer(0x02);  /* program a 256-byte page */
+        xfer((uint8_t)((addr + page) >> 16));
+        xfer((uint8_t)((addr + page) >> 8));
+        xfer((uint8_t)(addr + page));
+        for (uint32_t i = 0; i < 256; i++) xfer(data[page + i]);
+        deselect();
+        if (!wait_ready(10)) return "a page didn't finish";  /* 0.7 ms typical, 3 at most */
+    }
+
+    /* Read back, a page at a time. */
+    uint8_t back[256];
+    for (uint32_t page = 0; page < DRIVE_BLOCK; page += 256) {
+        spiflash_read(addr + page, back, sizeof back);
+        for (uint32_t i = 0; i < 256; i++)
+            if (back[i] != data[page + i]) return "the block didn't read back as written";
+    }
+    return 0;
 }

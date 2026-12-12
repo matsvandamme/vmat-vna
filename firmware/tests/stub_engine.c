@@ -6,7 +6,6 @@
  * stub_errors adds a known set of error terms that a calibration must take out again. */
 
 #include <math.h>
-#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,16 +37,36 @@ bool engine_touch(uint16_t *rx, uint16_t *ry)
 
 bool engine_host_connected(void) { return true; }
 
-FILE *stub_drive;  /* an image of the drive, or none */
+/* ---- a simulated SPI flash: 2 MB that wraps past its end as the W25Q16 does (so a writer that
+ * strays past it overwrites the volume's start, and a test sees it), with no window of its own: the
+ * window is the common code's to keep ---- */
 
-uint16_t engine_drive_id(void) { return stub_drive ? 0xEF17 : 0xFFFF; }
+#include "../src/common/drive_window.h"
+
+uint8_t stub_drive[DRIVE_CHIP_SECTORS * 512] __attribute__((aligned(4096)));
+bool stub_drive_present;
+int stub_drive_writes;              /* blocks written */
+int stub_drive_fail_at = -1;        /* this write is cut off after the erase (a power loss); -1: none */
+uint32_t stub_drive_blocks_written[512];
+
+uint16_t engine_drive_id(void) { return stub_drive_present ? DRIVE_KNOWN_ID : 0xFFFF; }
 
 bool engine_drive_read(uint32_t sector, uint8_t *buf)
 {
-    if (!stub_drive || fseek(stub_drive, (long)sector * 512, SEEK_SET) != 0) return false;
-    size_t got = fread(buf, 1, 512, stub_drive);
-    if (got < 512) memset(buf + got, 0xFF, 512 - got);  /* past the image: erased flash */
+    if (!stub_drive_present) return false;
+    memcpy(buf, stub_drive + (sector % DRIVE_CHIP_SECTORS) * 512, 512);
     return true;
+}
+
+const char *engine_drive_write_block(uint32_t b, const uint8_t *data)
+{
+    if (!stub_drive_present) return "the flash didn't answer";
+    uint8_t *p = stub_drive + (b % (DRIVE_CHIP_SECTORS / DRIVE_BLOCK_SECTORS)) * DRIVE_BLOCK;
+    stub_drive_blocks_written[b % 512]++;
+    memset(p, 0xFF, DRIVE_BLOCK);  /* the erase */
+    if (stub_drive_writes++ == stub_drive_fail_at) return "the simulated power went";
+    memcpy(p, data, DRIVE_BLOCK);
+    return 0;
 }
 
 int stub_beeps;

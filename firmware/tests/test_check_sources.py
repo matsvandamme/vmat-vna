@@ -27,6 +27,10 @@ def main():
         "the key register's address in main.c": ("target/main.c", "volatile unsigned *k = (void *)0x40022004;\n", 1),
         "an option-byte key in the writer": ("target/flash.c", "#define OPT 0x08192A3Bu\n", 1),
         "a call named flash_unlock": ("target/lcd.c", "void flash_unlock(void);\n", 1),
+        "the SPI flash selected in touch.c": ("target/touch.c", "static void f(void) { gpio_clear(GPIOE, GPIO1); }\n", 1),
+        "port E's reset register in lcd.c": ("target/lcd.c", "#define X GPIO_BRR(GPIOE)\n", 1),
+        "the SPI writer called from main.c": ("target/main.c", "void g(void) { spiflash_write_block(1, 0); }\n", 1),
+        "the block writer called from ui.c": ("common/ui.c", "void h(void) { engine_drive_write_block(1, 0); }\n", 1),
     }
     failures = 0
     for name, (rel, line, want) in cases.items():
