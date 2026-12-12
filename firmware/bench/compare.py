@@ -17,6 +17,7 @@ and |S21| in dB: on "terminated" |S21| is the floor, on "thru" the level, and th
 dynamic range.
 """
 import argparse
+import gzip
 import json
 import math
 import os
@@ -82,7 +83,7 @@ def stats(sweeps):
 def report(files):
     rows = []
     for path in files:
-        r = json.load(open(path))
+        r = json.load(gzip.open(path, "rt") if path.endswith(".gz") else open(path))
         label = f"{r['firmware']}" + (f" avg {r['avg']}" if r["avg"] else "")
         for band in r["bands"]:
             n11, m11 = stats(band["s11"])
