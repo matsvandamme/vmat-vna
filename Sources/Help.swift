@@ -106,7 +106,7 @@ enum Manual {
 
             **Local API.** While it runs, the app serves JSON on http://127.0.0.1:53006, reachable from this Mac only. Settings › Integrations lists the endpoints; the README says what each takes.
 
-            **AI assistants.** The MCP server included in the app lets Claude, Codex and other assistants run sweeps, read them, tune, log, and make a calibration step by step. Settings › Integrations adds it to an assistant with one click. An assistant can't see your bench, so it asks you to connect each calibration standard and waits for your answer.
+            **AI assistants.** The MCP server included in the app lets Claude, Codex and other assistants run sweeps, read them, tune, log, make a calibration step by step, and fetch the sweeps the analyser saved on its drive. Settings › Integrations adds it to an assistant with one click. An assistant can't see your bench, so it asks you to connect each calibration standard and waits for your answer.
             """),
         ManualTopic(id: "trouble", title: "Troubleshooting", symbol: "wrench.and.screwdriver", body: """
             **"Looking for the analyser…" stays.** Check that it is switched on and that the USB cable carries data (some charging cables don't). The app keeps looking and connects as soon as it appears.

@@ -40,7 +40,8 @@ class Protocol(unittest.TestCase):
         tools = vna_mcp.handle("tools/list", {})["tools"]
         names = [t["name"] for t in tools]
         self.assertEqual(len(names), len(set(names)))
-        for wanted in ("get_status", "sweep", "get_sweep", "analyze", "measure_standard", "set_limits", "tune", "screenshot"):
+        for wanted in ("get_status", "sweep", "get_sweep", "analyze", "measure_standard", "set_limits", "tune", "screenshot",
+                       "list_analyser_files", "get_analyser_file", "delete_analyser_file"):
             self.assertIn(wanted, names)
         for t in tools:
             self.assertEqual(t["inputSchema"]["type"], "object")
@@ -264,6 +265,53 @@ class Direct(unittest.TestCase):
         self.assertFalse(err)
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
 
+    def test_the_analysers_files(self):
+        freqs = [800e6 + k * 1e6 for k in range(141)]
+        saved = vna.Sweep(freqs, [antenna(f) for f in freqs], [0j] * len(freqs)).touchstone(1).encode()
+        self.device.firmware = "open-0.5.3-i5"
+        self.device.files = {"SWEEP001.S1P": saved, "SYSTEM.CFG": b"ch> \xff"}
+        listed, err = call("list_analyser_files")
+        self.assertFalse(err, listed)
+        self.assertEqual(listed["files"], [{"name": "SWEEP001.S1P", "size": len(saved)}, {"name": "SYSTEM.CFG", "size": 5}])
+        self.assertEqual(listed["free_bytes"], 200_000)
+
+        got, err = call("get_analyser_file", name="sweep001.s1p")
+        self.assertFalse(err, got)
+        self.assertEqual(got["name"], "SWEEP001.S1P")
+        self.assertEqual(got["text"], saved.decode())
+        self.assertEqual(got["lowest_swr"]["freq_hz"], 868_000_000)
+        self.assertFalse(got["has_s21"], "an .S1P has no S21")
+        self.assertNotIn("s21_peak", got)
+
+        path = os.path.join(self.folder, "system.cfg")
+        wrote, err = call("get_analyser_file", name="SYSTEM.CFG", path=path)
+        self.assertFalse(err, wrote)
+        self.assertNotIn("text", wrote)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"ch> \xff")
+        text, err = call("get_analyser_file", name="SYSTEM.CFG", path=path)
+        self.assertTrue(err)
+        self.assertIn("overwrite", text)
+        text, err = call("get_analyser_file", name="SWEEP009.S1P")
+        self.assertTrue(err)
+        self.assertIn("no file named", text)
+
+        text, err = call("delete_analyser_file", name="SYSTEM.CFG")
+        self.assertTrue(err)
+        self.assertIn("didn't write", text)
+        gone, err = call("delete_analyser_file", name="SWEEP001.S1P")
+        self.assertFalse(err, gone)
+        self.assertEqual(gone["files"], [{"name": "SYSTEM.CFG", "size": 5}])
+        self.assertNotIn("SWEEP001.S1P", self.device.files)
+
+    def test_no_files_on_the_stock_firmware(self):
+        for tool, args in (("list_analyser_files", {}), ("get_analyser_file", {"name": "SWEEP001.S1P"}),
+                           ("delete_analyser_file", {"name": "SWEEP001.S1P"})):
+            text, err = call(tool, **args)
+            self.assertTrue(err)
+            self.assertIn("0.5.3", text)
+        self.assertFalse(any(c.startswith("file") for c in self.device.log))
+
 
 class StubApp(http.server.BaseHTTPRequestHandler):
     """Answers as VMAT VNA.app's local API does, with canned replies, and notes what was asked."""
@@ -407,6 +455,33 @@ class ThroughTheApp(unittest.TestCase):
         self.assertEqual(self.asked("POST", "/markers"), [{"lowest_swr": True}])
         self.assertEqual(call("tune")[0]["tuning"], True)
         self.assertEqual(self.asked("POST", "/tune"), [], "reading doesn't start or stop anything")
+
+    def test_the_analysers_files_through_the_app(self):
+        data = b"! VMAT VNA\n# HZ S RI R 50\n860000000 0.5 0\n868000000 0.0909 0\n876000000 0.5 0\n"
+        listing = {"files": [{"name": "SWEEP001.S1P", "size": len(data)}], "free_bytes": 200_000}
+        StubApp.replies.update({
+            ("GET", "/device/files"): (200, listing),
+            ("GET", "/device/files/SWEEP001.S1P"): (200, {"name": "SWEEP001.S1P", "size": len(data), "text": data.decode(),
+                                                         "base64": base64.b64encode(data).decode()}),
+            ("DELETE", "/device/files/SWEEP001.S1P"): (200, {"deleted": "SWEEP001.S1P", "files": [], "free_bytes": 250_000})})
+        listed, err = call("list_analyser_files")
+        self.assertFalse(err, listed)
+        self.assertEqual(listed, listing)
+        got, err = call("get_analyser_file", name="sweep001.s1p")
+        self.assertFalse(err, got)
+        self.assertEqual(got["text"], data.decode())
+        self.assertEqual(got["lowest_swr"]["freq_hz"], 868_000_000)
+        self.assertEqual(len(self.asked("GET", "/device/files/SWEEP001.S1P")), 1, "asked by the name the analyser lists")
+        StubApp.replies[("GET", "/device/files")] = (200, {"files": [], "free_bytes": 250_000})
+        gone, err = call("delete_analyser_file", name="SWEEP001.S1P")
+        self.assertFalse(err, gone)
+        self.assertEqual(len(self.asked("DELETE", "/device/files/SWEEP001.S1P")), 1)
+        self.assertEqual(gone["files"], [])
+
+        StubApp.replies[("GET", "/device/files")] = (409, {"error": "The analyser's firmware keeps no files the app can reach"})
+        text, err = call("list_analyser_files")
+        self.assertTrue(err)
+        self.assertIn("keeps no files", text)
 
     def test_command_line_goes_through_the_app(self):
         with vna.open_vna() as v:

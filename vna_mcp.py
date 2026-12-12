@@ -217,7 +217,32 @@ TOOLS = [
         "description": "Delete a kept sweep. It can't be undone: only on the person's say-so.",
         "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
     },
+    {
+        "name": "list_analyser_files",
+        "description": "The files on the analyser's own drive: the sweeps it saved itself (on the analyser: Menu, More, "
+                       "Save sweep; Touchstone files named SWEEP001.S1P, or .S2P with S21), each with its size, and the "
+                       "room left for more. Needs the open firmware from 0.5.3; others are refused. Through the app, "
+                       "continuous sweeping stops.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_analyser_file",
+        "description": "Fetch a file from the analyser's drive (list_analyser_files names them): for a saved sweep, "
+                       "its summary (lowest SWR, bandwidths, S21 peak) and its Touchstone text. With path the file is "
+                       "written there on this computer instead of its text being returned; an existing file is "
+                       "replaced only when overwrite is true. About 20 KB a second.",
+        "inputSchema": {"type": "object", "properties": {
+            "name": {"type": "string"}, "path": {"type": "string"}, "overwrite": {"type": "boolean", "default": False}},
+            "required": ["name"]},
+    },
+    {
+        "name": "delete_analyser_file",
+        "description": "Delete a file from the analyser's drive. It can't be undone: only on the person's say-so. The "
+                       "analyser deletes only files it wrote itself.",
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+    },
 ]
+ANALYSER_FILE_TOOLS = {"list_analyser_files", "get_analyser_file", "delete_analyser_file"}
 
 APP_TOOLS = [
     {
@@ -691,7 +716,48 @@ def call_tool(name, a):
         os.remove(V.kept_sweep_path(a["name"]))
         return {"deleted": a["name"]}
 
+    if name in ANALYSER_FILE_TOOLS:
+        if client:
+            need_connected(status)
+        return analyser_file_tool(client, name, a)
+
     raise ValueError(f"unknown tool {name!r}")
+
+
+def analyser_file_tool(client, name, a):
+    """The analyser's files, through the app or on its port: AppClient and NanoVNA have the same three
+    methods."""
+    path = os.path.abspath(os.path.expanduser(a["path"])) if a.get("path") else None
+    if path and os.path.exists(path) and not a.get("overwrite"):
+        raise RuntimeError(f"{path} exists; pass overwrite=true to replace it")
+    with client or V.NanoVNA() as vna:
+        if name == "list_analyser_files":
+            files, free = vna.list_files()
+            return {"files": [{"name": n, "size": s} for n, s in files], "free_bytes": free}
+        if name == "delete_analyser_file":
+            vna.delete_file(a["name"])
+            files, free = vna.list_files()
+            return {"deleted": a["name"], "files": [{"name": n, "size": s} for n, s in files], "free_bytes": free}
+        found, size = V.find_file(vna.list_files()[0], a["name"])
+        data = vna.read_file(found, size)
+    out = {"name": found, "size": len(data)}
+    if found.upper().endswith((".S1P", ".S2P")):
+        try:
+            sweep = V.read_touchstone(data.decode("utf-8"))
+            sweep.has_s21 = found.upper().endswith(".S2P")
+            out.update(V.summary(sweep))
+        except (UnicodeDecodeError, ValueError, IndexError):
+            out["note"] = "not a Touchstone file this server can read"
+    if path:
+        with open(path, "wb") as f:
+            f.write(data)
+        out["wrote"] = path
+    else:
+        try:
+            out["text"] = data.decode("utf-8")
+        except UnicodeDecodeError:
+            out["note"] = "not text: pass path to save it as a file"
+    return out
 
 
 def call_app_tool(client, status, name, a):

@@ -128,10 +128,11 @@ With the app open the server works through it, so you see every sweep it runs; w
 | `start_calibration`, `measure_standard`, `save_calibration`, `cancel_calibration` | Make a calibration, one standard at a time: kept on this Mac, or with `on_device` the analyser's own |
 | `recall_device_slot`, `save_device_slot` | The analyser's seven save slots |
 | `list_kept_sweeps`, `keep_sweep`, `get_kept_sweep`, `delete_kept_sweep` | Sweeps kept to compare against |
+| `list_analyser_files`, `get_analyser_file`, `delete_analyser_file` | The sweeps the analyser saved on its own drive (open firmware from 0.5.3): listed, fetched as Touchstone with a summary, deleted |
 | `set_sweep`, `set_markers`, `show_kept_sweep`, `get_limits`, `set_limits`, `tune`, `start_logging`, `stop_logging`, `get_log` | The app's sweep, markers, reference traces, limits, tuning and log. These need the app running |
 | `analyze_filter`, `analyze_cable`, `analyze_component` | The last sweep read as a filter, a cable or a component. These need the app running |
 
-An assistant can't see your bench. `measure_standard` refuses until it is told the standard is connected, and the server's instructions tell the assistant to ask you first and wait for your answer.
+An assistant can't see your bench. `measure_standard` refuses until it is told the standard is connected, and the server's instructions tell the assistant to ask you first and wait for your answer. Deleting a calibration, a kept sweep or a file on the analyser is described to the assistant as for your say-so only. No tool installs firmware or restarts the analyser.
 
 ## Local API
 
