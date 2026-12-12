@@ -63,7 +63,7 @@ final class NanoVNAH: VNADevice {
         guard (SweepPlan.minPoints...model.maxScanPoints).contains(s.points) else {
             throw VNAError.refused("A scan on the NanoVNA-H takes \(SweepPlan.minPoints) to \(model.maxScanPoints) points")
         }
-        guard Double(s.start) >= model.minHz, Double(s.stop) <= model.maxHz, s.start < s.stop else {
+        guard Double(s.start) >= model.minHz, Double(s.stop) <= model.maxHz, s.start <= s.stop else {
             throw VNAError.refused("The NanoVNA-H covers \(Fmt.hz(model.minHz)) to \(Fmt.hz(model.maxHz))")
         }
         if raw, correctionOn, !correctionOff {

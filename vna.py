@@ -1105,13 +1105,19 @@ def measure_calibration(vna, name, start, stop, points, through=False, prompt=in
         extra["isolation"] = vna.sweep(start, stop, points, raw=True).s21
         prompt("Connect port 1 to port 2 with the through cable, then press Return. ")
         extra["through"] = vna.sweep(start, stop, points, raw=True).s21
-    return Calibration(name, freqs, raw["open"].s11, raw["short"].s11, raw["load"].s11, kit=kit, **extra)
+    return Calibration(name, freqs, raw["open"].s11, raw["short"].s11, raw["load"].s11, kit=kit,
+                       analyser=vna.identity["model"], **extra)
 
 
 def corrected(sweep, cal):
-    """A raw sweep with a calibration applied."""
+    """A raw sweep with a calibration applied. Refused (ValueError) for a sweep from another analyser
+    than the one the calibration was measured on."""
+    made_on = MODELS.get(cal.analyser, {}).get("title", cal.analyser)
+    if made_on != sweep.analyser:
+        raise ValueError(f"calibration {cal.name!r} was made on a {made_on}: its corrections don't fit this {sweep.analyser}")
     s11, s21 = cal.apply(sweep.freqs, sweep.s11, sweep.s21)
-    return Sweep(sweep.freqs, s11, s21 if s21 is not None else [0j] * len(sweep), has_s21=s21 is not None)
+    return Sweep(sweep.freqs, s11, s21 if s21 is not None else [0j] * len(sweep), has_s21=s21 is not None,
+                 analyser=sweep.analyser)
 
 
 # Command line

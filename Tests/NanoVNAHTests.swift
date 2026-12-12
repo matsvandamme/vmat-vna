@@ -333,6 +333,22 @@ final class FakeH: Shell {
         check(Touchstone.text(one, ports: 1, analyser: .h).hasPrefix("! VMAT VNA, NanoVNA-H\n"), "the H's header")
         check(Touchstone.text(one, ports: 1, analyser: .f2).hasPrefix("! VMAT VNA, NanoVNA-F V2\n"), "the F V2's header")
 
+        // A calibration set remembers its analyser; an F V2's is written as before (no field).
+        var set = CalibrationSet(name: "h", created: "now", freqs: [1e6, 2e6], open: [.one, .one], short: [Complex(-1), Complex(-1)],
+                                 load: [.zero, .zero])
+        equal(set.analyser, .f2, "sets name an F V2 unless told otherwise")
+        check(!(String(data: try set.json(), encoding: .utf8) ?? "").contains("analyser"), "an F V2's set is written as before")
+        set.analyser = .h
+        equal(try CalibrationSet(json: try set.json()).analyser, .h)
+        let strange = (String(data: try set.json(), encoding: .utf8) ?? "").replacingOccurrences(of: "NanoVNA-H", with: "Other")
+        do {
+            _ = try CalibrationSet(json: Data(strange.utf8))
+            check(false, "an unknown analyser should be refused")
+        } catch {}
+        SweepPlan.analyser = .h
+        equal(CalibrationRun().analyser, .h, "a run is the connected analyser's")
+        SweepPlan.analyser = .f2
+
         finish("NanoVNAHTests")
     }
 }

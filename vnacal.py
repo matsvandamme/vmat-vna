@@ -127,7 +127,7 @@ class Calibration:
     """Raw readings of the standards over a frequency range, and the correction they give."""
 
     def __init__(self, name, freqs, open, short, load, through=None, isolation=None,
-                 kit=IDEAL_KIT, created=None):
+                 kit=IDEAL_KIT, created=None, analyser="NanoVNA-F_V2"):
         freqs = list(freqs)
         if len(freqs) < 2 or any(b <= a for a, b in zip(freqs, freqs[1:])):
             raise ValueError("calibration frequencies must be increasing")
@@ -142,6 +142,9 @@ class Calibration:
         self.isolation = None if isolation is None else list(isolation)
         self.kit = kit
         self.created = created or time.strftime("%Y-%m-%dT%H:%M:%S")
+        # The analyser it was measured on ("NanoVNA-F_V2" or "NanoVNA-H"): its raw readings are that
+        # analyser's alone. Sets from before the NanoVNA-H name none and were made on an F V2.
+        self.analyser = analyser
         self._terms = None
 
     @property
@@ -216,6 +219,8 @@ class Calibration:
             "freqs": self.freqs,
             "open": _pack(self.open), "short": _pack(self.short), "load": _pack(self.load),
             "through": _pack(self.through), "isolation": _pack(self.isolation),
+            # An F V2's set is written as before, so older versions still read it.
+            **({} if self.analyser == "NanoVNA-F_V2" else {"analyser": self.analyser}),
         })
 
     @classmethod
@@ -225,4 +230,4 @@ class Calibration:
             raise ValueError("not a VMAT VNA calibration file")
         return cls(d["name"], d["freqs"], _unpack(d["open"]), _unpack(d["short"]), _unpack(d["load"]),
                    _unpack(d.get("through")), _unpack(d.get("isolation")),
-                   d.get("kit", IDEAL_KIT), d.get("created"))
+                   d.get("kit", IDEAL_KIT), d.get("created"), d.get("analyser", "NanoVNA-F_V2"))

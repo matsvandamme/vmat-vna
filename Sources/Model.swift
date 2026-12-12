@@ -644,6 +644,10 @@ final class VNAModel: ObservableObject {
         if case let .set(name) = calSource {
             do {
                 let loaded = try calibration(name)
+                if let here = identity?.analyser, loaded.set.analyser != here {
+                    throw CalError.range("Calibration “\(name)” was made on a \(loaded.set.analyser.title): its corrections don't fit "
+                        + "this \(here.title). Make one on this analyser, or use the analyser's own.")
+                }
                 guard loaded.set.covers(start, stop) else {
                     throw CalError.range("Calibration “\(name)” covers \(Fmt.hz(loaded.set.start, maxDecimals: 3)) to "
                         + "\(Fmt.hz(loaded.set.stop, maxDecimals: 3)). Choose a range inside it, or another calibration.")

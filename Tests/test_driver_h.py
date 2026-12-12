@@ -162,6 +162,31 @@ class DriverH(unittest.TestCase):
                 v.save(bad)
 
 
+    def test_a_calibration_belongs_to_its_analyser(self):
+        v = self.open()
+        standards = iter([1 + 0j, -1 + 0j, 0j])
+
+        def prompt(text):
+            self.device.connect(s11=next(standards))
+
+        cal = vna.measure_calibration(v, "h-bench", 50_000, 1_500_000_000, 201, prompt=prompt)
+        self.assertEqual(cal.analyser, "NanoVNA-H")
+        back = vna.Calibration.from_json(cal.to_json())
+        self.assertEqual(back.analyser, "NanoVNA-H")
+        self.device.connect(s11=0.25 - 0.1j)
+        fixed = vna.corrected(v.sweep(800e6, 900e6, 51, raw=True), back)
+        self.assertLess(max(abs(g - (0.25 - 0.1j)) for g in fixed.s11), 2e-3)
+        # A set from the F V2 (older files name no analyser) doesn't correct the H's readings.
+        import json
+        old = json.loads(cal.to_json())
+        del old["analyser"]
+        f2 = vna.Calibration.from_json(json.dumps(old))
+        self.assertEqual(f2.analyser, "NanoVNA-F_V2")
+        with self.assertRaises(ValueError):
+            vna.corrected(v.sweep(800e6, 900e6, 51, raw=True), f2)
+        self.assertNotIn("analyser", json.loads(f2.to_json()), "an F V2's set is written as before")
+
+
 class UsbNames(unittest.TestCase):
     def test_usb_model(self):
         ids = {"idVendor": str(0x0483), "idProduct": str(0x5740)}

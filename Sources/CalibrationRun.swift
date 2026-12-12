@@ -68,6 +68,8 @@ struct CalibrationRun {
     var stop = SweepPlan.maxHz
     var points = 1001
     var withThrough = false
+    /// The analyser the standards are measured on (the connected one when the run begins).
+    var analyser = SweepPlan.analyser
     /// Made in the analyser, as its own calibration, rather than kept on this Mac. The
     /// analyser has no isolation step.
     var onDevice = false
@@ -136,6 +138,7 @@ struct CalibrationRun {
         }
         var set = CalibrationSet(name: name.trimmingCharacters(in: .whitespaces), created: created, freqs: open.freqs,
                                  open: open.s11, short: short.s11, load: load.s11)
+        set.analyser = analyser
         if withThrough {
             guard let through = measurements[.through]?.sweep, through.freqs == open.freqs else {
                 throw CalError.file("The through has to be measured over the same points")

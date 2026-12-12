@@ -142,6 +142,9 @@ struct CalibrationSet: Equatable {
     var load: [Complex]
     var through: [Complex]?
     var isolation: [Complex]?
+    /// The analyser it was measured on: its raw readings are that analyser's alone. Sets from
+    /// before the NanoVNA-H was driven name none and were made on an F V2.
+    var analyser = AnalyserModel.f2
 
     var start: Double { freqs.first ?? 0 }
     var stop: Double { freqs.last ?? 0 }
@@ -219,6 +222,7 @@ struct CalibrationSet: Equatable {
         var load: [[Double]]
         var through: [[Double]]?
         var isolation: [[Double]]?
+        var analyser: String?
     }
 
     private static func unpack(_ pairs: [[Double]]) -> [Complex] {
@@ -253,12 +257,20 @@ struct CalibrationSet: Equatable {
         self.init(name: f.name, created: f.created, kit: f.kit ?? .ideal, freqs: f.freqs, open: Self.unpack(f.open),
                   short: Self.unpack(f.short), load: Self.unpack(f.load), through: f.through.map(Self.unpack),
                   isolation: f.isolation.map(Self.unpack))
+        if let named = f.analyser {
+            guard let model = AnalyserModel(rawValue: named) else {
+                throw CalError.file("The calibration “\(f.name)” was made on an analyser this app doesn't know (\(named))")
+            }
+            analyser = model
+        }
     }
 
     func json() throws -> Data {
         try JSONEncoder().encode(File(format: "vmat-vna-calibration", version: 1, name: name, created: created, kit: kit,
                                       freqs: freqs, open: Self.pack(open), short: Self.pack(short), load: Self.pack(load),
-                                      through: through.map(Self.pack), isolation: isolation.map(Self.pack)))
+                                      through: through.map(Self.pack), isolation: isolation.map(Self.pack),
+                                      // An F V2's set is written as before, so older versions still read it.
+                                      analyser: analyser == .f2 ? nil : analyser.rawValue))
     }
 }
 
