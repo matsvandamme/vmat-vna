@@ -32,6 +32,8 @@ final class FirmwareUpdater: ObservableObject {
     @Published private(set) var drive: String?
     /// The firmware the analyser had when the sheet opened.
     @Published private(set) var before: String?
+    /// What the drive route is doing: copying, then ejecting (which macOS can hold up a while).
+    @Published private(set) var driveStep = ""
 
     private var data: [UInt8] = []
     private let m: VNAModel
@@ -124,7 +126,8 @@ final class FirmwareUpdater: ObservableObject {
     static let driveBytes = 32_767 * 512
 
     private func findDrive() {
-        guard !lookingForDrive else { return }
+        // Not while the file is copied and the drive ejected: a `diskutil info` then holds the eject up.
+        guard !lookingForDrive, !busy else { return }
         lookingForDrive = true
         DispatchQueue.global().async {
             let found = Self.analyserDrive()
@@ -155,16 +158,28 @@ final class FirmwareUpdater: ObservableObject {
         phase = .sending
         progress = 0
         problem = nil
+        driveStep = "Copying to the analyser’s drive…"
         let data = Data(self.data)
         DispatchQueue.global().async {
             var why: String?
             let target = URL(fileURLWithPath: mount).appendingPathComponent("update.bin")
             do {
-                try data.write(to: target)
+                FileManager.default.createFile(atPath: target.path, contents: nil)
+                let handle = try FileHandle(forWritingTo: target)
+                try handle.truncate(atOffset: 0)
+                try handle.write(contentsOf: data)
+                try handle.synchronize()  // on the drive, not only in the Mac's cache
+                try handle.close()
                 guard (try? Data(contentsOf: target)) == data else { throw VNAError.io("update.bin didn't read back from the drive as written") }
-                if Self.run("/usr/sbin/diskutil", ["eject", mount]) == nil {
-                    why = "Copied and checked, but the drive didn't eject: eject “NO NAME” in the Finder"
+                DispatchQueue.main.async { self.driveStep = "Ejecting the drive (macOS can take a little while)…" }
+                // macOS can refuse at first while it looks at the new file: a few tries.
+                var ejected = false
+                for attempt in 0..<5 where !ejected {
+                    if attempt > 0 { Thread.sleep(forTimeInterval: 2) }
+                    ejected = Self.run("/usr/sbin/diskutil", ["eject", mount], seconds: 15) != nil
+                        || !FileManager.default.fileExists(atPath: mount)
                 }
+                if !ejected { why = "Copied and checked, but the drive didn't eject: eject “NO NAME” in the Finder" }
             } catch {
                 why = error.localizedDescription
             }
@@ -181,17 +196,29 @@ final class FirmwareUpdater: ObservableObject {
         }
     }
 
-    /// A command's output, or nil when it fails.
-    private static func run(_ tool: String, _ args: [String]) -> Data? {
+    /// A command's output, or nil when it fails or takes longer than `seconds` (it is stopped then).
+    private static func run(_ tool: String, _ args: [String], seconds: Double = 10) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in finished.signal() }
         guard (try? p.run()) != nil else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        var data = Data()
+        let reading = DispatchQueue.global()
+        let read = DispatchSemaphore(value: 0)
+        reading.async {
+            data = out.fileHandleForReading.readDataToEndOfFile()
+            read.signal()
+        }
+        if finished.wait(timeout: .now() + seconds) == .timedOut {
+            p.terminate()
+            return nil
+        }
+        read.wait()
         return p.terminationStatus == 0 ? data : nil
     }
 }
@@ -302,9 +329,15 @@ struct FirmwareUpdateView: View {
 
     private var sending: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(u.overUSB || m.updatingFirmware ? "Sending the firmware to the analyser. Don’t switch it off." : "Copying to the analyser’s drive…")
-                .font(.callout)
-            ProgressView(value: u.progress)
+            if m.updatingFirmware {
+                Text("Sending the firmware to the analyser. Don’t switch it off.").font(.callout)
+                ProgressView(value: u.progress)
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(u.driveStep).font(.callout)
+                }
+            }
         }
     }
 
