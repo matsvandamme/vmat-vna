@@ -345,7 +345,7 @@ extension CalibrationTool {
         let loaded = m.deviceCal.isEmpty ? "The analyser has no calibration of its own loaded."
                                          : "Loaded: \(m.deviceCal.joined(separator: ", "))."
         if m.identity?.analyser == .h {
-            return loaded + " The NanoVNA-H works its calibration out from the slot saved or recalled last whenever the range changes, so the one in use is that slot's; it starts with slot 0."
+            return loaded + " The NanoVNA-H works its calibration out from the slot saved or recalled last whenever the range changes, so the one in use is that slot's; it starts with its default slot, usually 0."
         }
         guard let kind, kind.isOpen else {
             return loaded + (m.deviceCal.isEmpty ? "" : " Slots keep it when the analyser is switched off; it starts with the slot it recalled last.")
