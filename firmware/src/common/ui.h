@@ -35,6 +35,11 @@ int ui_brightness(void);
 void ui_set_beep(bool on);
 bool ui_beep(void);
 
+/* `update`'s screen: done of size bytes written (0 puts the page up: don't switch off), and its end,
+ * NULL or why not (a note with OK). Nothing else is drawn meanwhile: the main loop waits for it. */
+void ui_updating(uint32_t done, uint32_t size);
+void ui_update_ended(const char *why);
+
 /* The touch calibration: start it; whether there is one, and its coefficients. */
 void ui_start_touch_calibration(void);
 bool ui_touch_calibrated(int32_t a[6]);

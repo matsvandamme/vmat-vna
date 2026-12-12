@@ -188,9 +188,12 @@ const char *drive_create_begin(const char *name, uint32_t size)
 
     /* A run of free clusters whose data and FAT entries are all inside the window: the FAT sectors
      * in block 0 (clusters 0 to 256 x (8 - reserved) - 1) and the sectors past the chip are left
-     * alone, whatever the volume says. */
-    uint32_t per_cluster_bytes = 512u * c.d.per_cluster;
-    uint32_t need = (size + per_cluster_bytes - 1) / per_cluster_bytes;
+     * alone, whatever the volume says. And whole free blocks of them, from a block's start to a
+     * block's end, so the erases before the data never touch another file's sectors. */
+    if (c.d.per_cluster > DRIVE_BLOCK_SECTORS || DRIVE_BLOCK_SECTORS % c.d.per_cluster) return "clusters this writer doesn't fit in blocks";
+    uint32_t per_cluster_bytes = 512u * c.d.per_cluster, per_block = DRIVE_BLOCK_SECTORS / c.d.per_cluster;
+    uint32_t file = (size + per_cluster_bytes - 1) / per_cluster_bytes;
+    uint32_t need = (file + per_block - 1) / per_block * per_block;
     uint32_t lowest = DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS > c.d.reserved
                           ? (DRIVE_FIRST_BLOCK * DRIVE_BLOCK_SECTORS - c.d.reserved) * 256u : 2;
     if (lowest < 2) lowest = 2;
@@ -201,14 +204,17 @@ const char *drive_create_begin(const char *name, uint32_t size)
     for (uint32_t k = lowest; k < past && run < need; k++) {
         uint16_t v;
         if (!fat_entry((uint16_t)k, &v)) return "the flash didn't answer";
-        if (v == 0) {
-            if (run++ == 0) c.first = (uint16_t)k;
-        } else {
+        if (v != 0) {
             run = 0;
+        } else if (run > 0) {
+            run++;
+        } else if (cluster_sector((uint16_t)k) % DRIVE_BLOCK_SECTORS == 0) {
+            run = 1;  /* a run starts at a block's start only */
+            c.first = (uint16_t)k;
         }
     }
     if (run < need) return "no room on the drive";
-    c.clusters = (uint16_t)need;
+    c.clusters = (uint16_t)file;  /* the chain; the rest of its last block stays free */
     if (c.d.fats > 1) {
         /* The other copies' sectors must be in the window too. */
         uint32_t last = c.d.reserved + (uint32_t)(c.d.fats - 1) * c.d.fat_sectors + (c.first + need - 1) / 256u;

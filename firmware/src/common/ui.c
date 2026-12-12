@@ -846,6 +846,33 @@ static void note(const char *title, const char *line1, const char *line2, enum s
     hit_button(290, 300, 220, 70, "OK", 0, true, HIT_OK, 0);
 }
 
+void ui_updating(uint32_t done, uint32_t size)
+{
+    static uint32_t shown;
+    if (done == 0) {
+        if (screen_now == SCREEN_NONE) plot_hold(true);
+        screen_now = SCREEN_NOTE;
+        note_back = SCREEN_NONE;
+        whole_screen("Updating the firmware");
+        text_center(120, "Don't switch the analyser off", WHITE, 2);
+        text_center(150, "until this says it is written", DIM, 2);
+        engine_screen_fill(100, 220, 600, 28, EDGE);
+        engine_screen_fill(102, 222, 596, 24, FACE);
+        shown = 0;
+    }
+    uint32_t w = size ? (uint32_t)(596ull * done / size) : 0;
+    if (w > shown) {
+        engine_screen_fill((uint16_t)(102 + shown), 222, (uint16_t)(w - shown), 24, CHOSEN);
+        shown = w;
+    }
+}
+
+void ui_update_ended(const char *why)
+{
+    if (why) note("Update not written", why, "the firmware stays as it is", SCREEN_NONE);
+    else note("Update written", "it installs when the analyser restarts", "(restart, or switch off and on)", SCREEN_NONE);
+}
+
 /* A message from the calibration ("cal done: needs ...") without its command's name. */
 static const char *bare(const char *why)
 {

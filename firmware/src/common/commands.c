@@ -942,6 +942,7 @@ static void cmd_update(int argc, char **argv)
         return;
     }
     out_line("ready");
+    ui_updating(0, size);
     static uint8_t piece[UPDATE_PIECE];
     for (uint32_t done = 0; done < size && !why; done += UPDATE_PIECE) {
         uint32_t n = size - done < UPDATE_PIECE ? size - done : UPDATE_PIECE;
@@ -953,9 +954,13 @@ static void cmd_update(int argc, char **argv)
             else if (!(pc & 1) || pc < 0x08010000u || pc >= 0x08010000u + size) why = "not a firmware for this analyser (its start isn't inside it)";
         }
         if (!why) why = drive_create_write(piece, n);
-        if (!why) out_line("ok");
+        if (!why) {
+            out_line("ok");
+            ui_updating(done + n, size);
+        }
     }
     if (!why) why = drive_create_finish(crc);
+    ui_update_ended(why);
     if (why) {
         drive_create_abandon();
         out_str("update: ");

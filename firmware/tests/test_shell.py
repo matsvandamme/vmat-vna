@@ -1115,14 +1115,14 @@ class Image5(Image4):
             for c in range(first, first + n):
                 struct.pack_into("<H", fat, c * 2, c + 1 if c < first + n - 1 else 0xFFFF)
         struct.pack_into("<HH", fat, 0, 0xFFF8, 0xFFFF)
-        for first, n in [(2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 8), (192, 1)]:
+        for first, n in [(2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 8), (192, 1), (1795, 1)]:
             chain(first, n)
         img[512:136 * 512] = fat
         def ent(name, attr, cluster, size):
             return struct.pack("<11sB10xHHHI", name, attr, 0x21, 0, cluster, size)
         lfn = b"\x41" + b"x\x00" * 5 + b"\x0f\x00\x00" + b"x\x00" * 6 + b"\x00\x00" + b"x\x00" * 2
         root = lfn + ent(b"SYSTEM~1   ", 0x16, 2, 0) + lfn + ent(b"FSEVEN~3   ", 0x12, 5, 0) + b"\xe5" + bytes(31) \
-            + lfn + ent(b"_UPDAT~6BIN", 0x22, 7, 4096)
+            + lfn + ent(b"_UPDAT~6BIN", 0x22, 7, 4096) + ent(b"NEAR    DAT", 0x20, 1795, 100)
         img[136 * 512:168 * 512] = bytes(32 * 512)  # formatted: zeros, so the first zero entry ends it
         img[136 * 512:136 * 512 + len(root)] = root
         img[168 * 512:4096 * 512] = bytes(3928 * 512)
@@ -1131,7 +1131,7 @@ class Image5(Image4):
             + ent(b"WPSETT~1DAT", 0x20, 3, 12) + ent(b"INDEXE~1   ", 0x20, 4, 76)
         img[sec(5) * 512:sec(5) * 512 + 128] = ent(b".          ", 0x10, 5, 0) + ent(b"..         ", 0x10, 0, 0) \
             + ent(b"FSEVEN~2   ", 0x20, 6, 36) + ent(b"FAR     DAT", 0x20, 192, 300)
-        for c, text in [(3, b"x" * 12), (4, b"i" * 76), (6, b"f" * 36), (192, b"far" * 100)]:
+        for c, text in [(3, b"x" * 12), (4, b"i" * 76), (6, b"f" * 36), (192, b"far" * 100), (1795, b"n" * 100)]:
             img[sec(c) * 512:sec(c) * 512 + len(text)] = text
         img[sec(7) * 512:sec(15) * 512] = bytes(range(256)) * 16
         return img
@@ -1229,6 +1229,13 @@ class Image5(Image4):
                 self.assertEqual(files, before_files, "every other file as it was")
                 writes = self.drive_writes()
                 self.assertNotIn(0, writes, "block 0 (the boot sector) never written")
+                import struct
+                root = after[136 * 512:168 * 512]
+                entry = next(root[i:i + 32] for i in range(0, len(root), 32) if root[i:i + 11] == b"UPDATE  BIN")
+                first = struct.unpack_from("<H", entry, 26)[0]
+                self.assertEqual((166 + first) % 8, 0, "the file starts on a block")
+                if label == "the analyser's layout":
+                    self.assertEqual(first, 1802, "past the block NEAR.DAT is in")
                 self.assertTrue(all(b < 512 and n == 1 for b, n in writes.items()), writes)
                 listing, got = self.mtools_read(after, "UPDATE.BIN")
                 self.assertIn("UPDATE.BIN", listing.upper())
@@ -1338,6 +1345,8 @@ class Image5(Image4):
         self.assertEqual((problems, lost), ([], set()))
         self.assertEqual(files["/UPDATE.BIN"], image)
         self.assertIn(f"UPDATE.BIN {len(image)}", self.vna.command("drive"))
+        if SCREENSHOT:
+            self.save(self.screen(), SCREENSHOT.replace(".png", "-updated.png"))
         self.assertIn("already there", self.send_update(image)[0])
         self.assertEqual(self._rx, b"")
         self.assertEqual(self.vna.command("restart"), ["restarting"])
