@@ -96,7 +96,9 @@ TOOLS = [
         "name": "analyze_cable",
         "description": "Read the last sweep as a cable on port 1, open or shorted at its far end: its length from the "
                        "phase for a velocity factor (0.66 solid PE, 0.695 PTFE, 0.85 foam, 1 air), its one-way loss, and "
-                       "the reflections along it in the time domain (distance and level; how far the sweep can see). "
+                       "the reflections along it in the time domain (distance and level; how far the sweep can see), and, "
+                       "for a sweep that starts at 50 kHz, the impedance along it in ohms (a step is a piece of another "
+                       "impedance, a bump up an inductive spot, a dip a capacitive one). "
                        "known_length_m gives the velocity factor instead. Wide sweeps resolve finely; more points see "
                        "further." + APP_NOTE,
         "inputSchema": {"type": "object", "properties": {

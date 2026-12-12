@@ -154,7 +154,7 @@ curl -X POST -H 'Content-Type: application/json' -d '{"start_hz": 800e6, "stop_h
 | `POST /calibration/start` | `name`, and optionally `start_hz`, `stop_hz`, `points`, `through`, `replace`; or `on_device: true` and `save_slot` for the analyser's own |
 | `POST /calibration/measure` | `standard`: measures what is on the port now |
 | `POST /calibration/save`, `/calibration/cancel`, `/calibration/delete` | `name` for delete |
-| `GET /filter`, `/cable`, `/component` | The sweep read as a filter (`?at=f1,f2` for rejection), a cable (`?vf=0.66&length_m=`) or a component (`?at=`) |
+| `GET /filter`, `/cable`, `/component` | The sweep read as a filter (`?at=f1,f2` for rejection), a cable (`?vf=0.66&length_m=`; with `impedance_profile`, ohms against distance, from a sweep from 50 kHz) or a component (`?at=`) |
 | `GET /log`, `GET /log/data` | The log and its statistics; its readings, `?rows=500` at most, thinned evenly |
 | `POST /log/start`, `/log/stop` | `freq_hz` (none: the dip), `interval_s` (0: every sweep), `narrow` |
 | `POST /device/recall`, `/device/save` | `slot`: 0 to 6 |

@@ -170,7 +170,7 @@ final class APIServer {
         ("POST", "/calibration/delete", "delete a set: name"),
         ("GET", "/filter", "the sweep read as a filter from S21: kind, loss, bandwidths, Q, shape, ripple, delay; at=f1,f2 for rejection"),
         ("POST", "/port_extension/measure", "set the port extension from the sweep on the charts, taken with an open or short at the cable's end"),
-        ("GET", "/cable", "the sweep read as a cable on port 1: length, loss, reflections along it; vf=0.66, length_m"),
+        ("GET", "/cable", "the sweep read as a cable on port 1: length, loss, reflections along it, and its impedance along it from a sweep from 50 kHz; vf=0.66, length_m"),
         ("GET", "/component", "a component on port 1: series and parallel equivalents, Q, resonances; at=freq_hz"),
         ("GET", "/log", "the log: what it follows, how many readings, and their lowest, highest, mean and last"),
         ("GET", "/log/data", "the log's readings: rows=500 at most, thinned evenly, by=swr keeps each stretch's extremes"),

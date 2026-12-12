@@ -295,6 +295,16 @@ extension VNAModel {
             d["time_domain"] = ["range_m": JSONValue.number(td.range, digits: 3), "resolution_m": JSONValue.number(td.resolution, digits: 4),
                                 "reflections": td.peaks.map { ["distance_m": JSONValue.number($0.distance, digits: 4), "level_db": JSONValue.number($0.level, digits: 2)] }]
         }
+        // The impedance along it: about 120 samples out to where it sees, or why it can't.
+        if let p = ImpedanceProfile.from(sweep, velocityFactor: vf) {
+            let every = max(1, p.distances.count / 120)
+            d["impedance_profile"] = ["range_m": JSONValue.number(p.range, digits: 3), "resolution_m": JSONValue.number(p.resolution, digits: 4),
+                                      "points": stride(from: 0, to: p.distances.count, by: every).map {
+                                          ["distance_m": JSONValue.number(p.distances[$0], digits: 4), "ohms": JSONValue.number(p.ohms[$0], digits: 1)]
+                                      }]
+        } else {
+            d["impedance_profile"] = ["problem": ImpedanceProfile.problem(sweep) ?? "not available"]
+        }
         return d
     }
 
