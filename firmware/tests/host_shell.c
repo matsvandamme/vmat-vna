@@ -16,6 +16,7 @@
 #include "../src/common/shell.h"
 #include "stub_engine.h"
 #if IMAGE >= 5
+#include "../src/common/plot.h"
 #include "../src/common/ui.h"
 #endif
 
@@ -148,5 +149,8 @@ int main(void)
 #endif
             shell_input(pending[head++]);
         }
+#if IMAGE >= 5
+        plot_flush();  /* as the analyser's main loop would draw before the next command */
+#endif
     }
 }

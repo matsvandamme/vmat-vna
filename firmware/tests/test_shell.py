@@ -629,6 +629,12 @@ class Image5(Image4):
         self.calibrate_touch()
         self.vna.command("sweep 800000000 940000000 101")
         self.vna.command("dut idle 110")  # a sweep by itself, on the screen
+        # Open and closed again, the screen is as it was: only the panel's place cleared and drawn back.
+        before = self.screen()
+        self.press(300, 200)
+        self.press(300, 200)
+        after = self.screen()
+        self.assertTrue(all(before(x, y) == after(x, y) for y in range(480) for x in range(800)), "nothing left of the panel")
         self.press(300, 200)  # opens the menu
         px = self.screen()
         self.assertEqual(px(600, 10), self.rgb565(100, 100, 100), "the first button's edge")

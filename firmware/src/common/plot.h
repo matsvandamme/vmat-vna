@@ -45,9 +45,15 @@ void plot_sweep(bool raw);
 /* The view, and changing it: the sweep is drawn again in the new one when there is one. */
 enum plot_view plot_view(void);
 void plot_set_view(enum plot_view v);
-/* While held (the touch calibration has the screen), sweeps are kept but not drawn; let go, the
- * screen is drawn again whole. */
+/* Drawing happens a step at a time: plot_poll draws for up to 10 ms (from the main loop, between
+ * commands), plot_flush draws whatever is left (before a screenshot). */
+void plot_poll(void);
+void plot_flush(void);
+/* While held (a menu or the touch calibration has the screen), sweeps are kept but not drawn; let
+ * go, the screen is drawn again whole, or with plot_release_panel only from x rightwards cleared
+ * (where a menu's panel was) and the rest drawn over without a flash. */
 void plot_hold(bool on);
+void plot_release_panel(uint16_t x);
 /* The impedance a reflection G means, on 50 ohm: R and X. */
 void plot_impedance(struct cplx g, double *r, double *x);
 /* Whether the sweep screen is up, and how long its last drawing took. */

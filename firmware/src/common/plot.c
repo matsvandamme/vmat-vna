@@ -169,19 +169,18 @@ static void trace_rows(const int16_t *y, uint16_t c, int height, int *lo, int *h
     }
 }
 
-static void draw_plot(uint16_t top, int height, int division, const int16_t *y, uint16_t color, int marker)
+/* Column c of a plot: grid, the marker's dotted line, the trace. */
+static void sweep_column(uint16_t top, int height, int division, const int16_t *y, uint16_t color, int marker, uint16_t c)
 {
     uint16_t column[PLOT_S11_HEIGHT > PLOT_SWR_HEIGHT ? PLOT_S11_HEIGHT : PLOT_SWR_HEIGHT];
-    for (uint16_t c = 0; c < PLOT_WIDTH; c++) {
-        bool line = c % X_DIVISION == 0;
-        for (int r = 0; r < height; r++) column[r] = line || r % division == 0 ? PLOT_GRID : PLOT_BG;
-        if (c == marker)
-            for (int r = 1; r < height; r += 3) column[r] = PLOT_MARKER;
-        int lo, hi;
-        trace_rows(y, c, height, &lo, &hi);
-        for (int r = lo; r <= hi; r++) column[r] = color;
-        engine_screen_blit((uint16_t)(PLOT_LEFT + c), top, 1, (uint16_t)height, column);
-    }
+    bool line = c % X_DIVISION == 0;
+    for (int r = 0; r < height; r++) column[r] = line || r % division == 0 ? PLOT_GRID : PLOT_BG;
+    if (c == marker)
+        for (int r = 1; r < height; r += 3) column[r] = PLOT_MARKER;
+    int lo, hi;
+    trace_rows(y, c, height, &lo, &hi);
+    for (int r = lo; r <= hi; r++) column[r] = color;
+    engine_screen_blit((uint16_t)(PLOT_LEFT + c), top, 1, (uint16_t)height, column);
 }
 
 static void sweep_scales(void)
@@ -195,17 +194,8 @@ static void sweep_scales(void)
     for (int k = 0; k < 5; k++) text_right(PLOT_LEFT - 6, (uint16_t)(PLOT_SWR_TOP + k * 2 * SWR_DIVISION - 8), swr[k], DIM_COLOR);
 }
 
-static void draw_sweep_view(void)
+static void sweep_text(void)
 {
-    for (uint16_t i = 0; i < count; i++) {
-        double g = magnitude(i);
-        at_a[i] = row_s11(g);
-        at_b[i] = row_swr(g);
-    }
-    int marker = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(count - 1));
-    draw_plot(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, PLOT_S11_COLOR, marker);
-    draw_plot(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, PLOT_SWR_COLOR, marker);
-
     /* The frequency axis: start, centre and stop. */
     char b[64];
     engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
@@ -325,54 +315,55 @@ static void ring_column(uint16_t *column, int c, const struct ring *g)
     mark(column, c, g->y + lo, g->y + hi, g->color, g->clip, 0);
 }
 
-static void draw_smith_chart(void)
+static struct ring ring[RINGS];
+static int nrings;
+static int marker_x, marker_y;  /* sweep view: the marker's column; Smith: its pixel */
+
+/* Point i's place on the chart, in sixteenths; one outside the chart (a raw reading can be) is
+ * drawn on its edge. */
+static void smith_point(uint16_t i)
 {
-    struct ring ring[RINGS];
-    int n = rings(ring);
-    /* Each point's place on the chart, in sixteenths; one outside the chart (a raw reading can
-     * be) is drawn on its edge. */
-    for (uint16_t i = 0; i < count; i++) {
-        int32_t re = gamma_re[i], im = gamma_im[i];
-        uint32_t m = isqrt((uint32_t)(re * re) + (uint32_t)(im * im));
-        if (m > GAMMA_ONE) {
-            re = re * GAMMA_ONE / (int32_t)m;
-            im = im * GAMMA_ONE / (int32_t)m;
-        }
-        at_a[i] = (int16_t)(PLOT_SMITH_X * Q + re * (PLOT_SMITH_R * Q) / GAMMA_ONE);
-        at_b[i] = (int16_t)(PLOT_SMITH_Y * Q - im * (PLOT_SMITH_R * Q) / GAMMA_ONE);
+    int32_t re = gamma_re[i], im = gamma_im[i];
+    uint32_t m = isqrt((uint32_t)(re * re) + (uint32_t)(im * im));
+    if (m > GAMMA_ONE) {
+        re = re * GAMMA_ONE / (int32_t)m;
+        im = im * GAMMA_ONE / (int32_t)m;
     }
-    int mx = (at_a[best] + Q / 2) >> 4, my = (at_b[best] + Q / 2) >> 4;
+    at_a[i] = (int16_t)(PLOT_SMITH_X * Q + re * (PLOT_SMITH_R * Q) / GAMMA_ONE);
+    at_b[i] = (int16_t)(PLOT_SMITH_Y * Q - im * (PLOT_SMITH_R * Q) / GAMMA_ONE);
+}
+
+static void smith_column(int c)
+{
     uint16_t column[2 * PLOT_SMITH_R + 1];
-    for (int c = PLOT_SMITH_X - PLOT_SMITH_R; c <= PLOT_SMITH_X + PLOT_SMITH_R; c++) {
-        for (int i = 0; i <= 2 * PLOT_SMITH_R; i++) column[i] = PLOT_BG;
-        mark(column, c, PLOT_SMITH_Y * Q, PLOT_SMITH_Y * Q, PLOT_GRID, true, 0);  /* the real axis */
-        for (int k = n - 1; k >= 0; k--) ring_column(column, c, &ring[k]);       /* the outer circle last */
-        /* The trace: each stretch between two points, where it crosses this column. */
-        int32_t xl = c * Q - Q / 2, xr = c * Q + Q / 2;
-        for (uint16_t i = 0; i + 1 < count; i++) {
-            int32_t x0 = at_a[i], x1 = at_a[i + 1], y0 = at_b[i], y1 = at_b[i + 1];
-            if ((x0 < xl && x1 < xl) || (x0 > xr && x1 > xr)) continue;
-            if (x0 == x1) {
-                mark(column, c, y0, y1, PLOT_S11_COLOR, false, 1);
-                continue;
-            }
-            int32_t a = x0 < x1 ? x0 : x1, b = x0 < x1 ? x1 : x0;
-            int32_t from = a > xl ? a : xl, to = b < xr ? b : xr;
-            int32_t ya = y0 + (y1 - y0) * (from - x0) / (x1 - x0), yb = y0 + (y1 - y0) * (to - x0) / (x1 - x0);
-            mark(column, c, ya, yb, PLOT_S11_COLOR, false, 1);
+    for (int i = 0; i <= 2 * PLOT_SMITH_R; i++) column[i] = PLOT_BG;
+    mark(column, c, PLOT_SMITH_Y * Q, PLOT_SMITH_Y * Q, PLOT_GRID, true, 0);  /* the real axis */
+    for (int k = nrings - 1; k >= 0; k--) ring_column(column, c, &ring[k]);  /* the outer circle last */
+    /* The trace: each stretch between two points, where it crosses this column. */
+    int32_t xl = c * Q - Q / 2, xr = c * Q + Q / 2;
+    for (uint16_t i = 0; i + 1 < count; i++) {
+        int32_t x0 = at_a[i], x1 = at_a[i + 1], y0 = at_b[i], y1 = at_b[i + 1];
+        if ((x0 < xl && x1 < xl) || (x0 > xr && x1 > xr)) continue;
+        if (x0 == x1) {
+            mark(column, c, y0, y1, PLOT_S11_COLOR, false, 1);
+            continue;
         }
-        /* The marker: a small square round the point of lowest SWR. */
-        int d = c - mx;
-        if (d >= -5 && d <= 5) {
-            if (d == -5 || d == 5) {
-                mark(column, c, (my - 5) * Q, (my + 5) * Q, PLOT_MARKER, false, 0);
-            } else {
-                mark(column, c, (my - 5) * Q, (my - 5) * Q, PLOT_MARKER, false, 0);
-                mark(column, c, (my + 5) * Q, (my + 5) * Q, PLOT_MARKER, false, 0);
-            }
-        }
-        engine_screen_blit((uint16_t)c, PLOT_SMITH_Y - PLOT_SMITH_R, 1, 2 * PLOT_SMITH_R + 1, column);
+        int32_t a = x0 < x1 ? x0 : x1, b = x0 < x1 ? x1 : x0;
+        int32_t from = a > xl ? a : xl, to = b < xr ? b : xr;
+        int32_t ya = y0 + (y1 - y0) * (from - x0) / (x1 - x0), yb = y0 + (y1 - y0) * (to - x0) / (x1 - x0);
+        mark(column, c, ya, yb, PLOT_S11_COLOR, false, 1);
     }
+    /* The marker: a small square round the point of lowest SWR. */
+    int d = c - marker_x;
+    if (d >= -5 && d <= 5) {
+        if (d == -5 || d == 5) {
+            mark(column, c, (marker_y - 5) * Q, (marker_y + 5) * Q, PLOT_MARKER, false, 0);
+        } else {
+            mark(column, c, (marker_y - 5) * Q, (marker_y - 5) * Q, PLOT_MARKER, false, 0);
+            mark(column, c, (marker_y + 5) * Q, (marker_y + 5) * Q, PLOT_MARKER, false, 0);
+        }
+    }
+    engine_screen_blit((uint16_t)c, PLOT_SMITH_Y - PLOT_SMITH_R, 1, 2 * PLOT_SMITH_R + 1, column);
 }
 
 static void smith_scales(void)
@@ -390,9 +381,8 @@ static void panel_line(int line, const char *label, const char *value)
     if (x < SCREEN_WIDTH) engine_screen_fill(x, y, (uint16_t)(SCREEN_WIDTH - x), 16, PLOT_BG);
 }
 
-static void draw_smith_view(void)
+static void smith_text(void)
 {
-    draw_smith_chart();
     /* The point of lowest SWR: frequency, SWR, return loss, impedance, and what it is like. */
     double r, x;
     plot_impedance(best_gamma, &r, &x);
@@ -456,18 +446,31 @@ static void take(bool raw)
     last_hz = sweep_now.stop;
 }
 
-static void draw(void)
-{
-    uint32_t began = engine_millis();
-    if (scales_for != (int)view) {
-        engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_FOOTER_TOP, PLOT_BG);
-        if (view == PLOT_VIEW_SMITH) smith_scales();
-        else sweep_scales();
-        scales_for = (int)view;
-    }
-    shown = true;
+/* ---- drawing, a step at a time ----
+ *
+ * A sweep is drawn in steps (the rows or the chart's places, 64 points at a time; the fixed parts;
+ * the header; a column; the text), so the main loop can draw between commands without holding the
+ * shell up for long: plot_poll runs steps for up to 10 ms, plot_flush runs them all. A new sweep,
+ * view or screen starts the drawing again. */
 
-    /* The header: the range, the points, and whether the readings are corrected. */
+enum stage { ST_IDLE, ST_PREP, ST_SCALES, ST_HEADER, ST_COLS_A, ST_COLS_B, ST_TEXT };
+enum clear { CLEAR_NONE, CLEAR_PANEL, CLEAR_ALL };
+static enum stage stage = ST_IDLE;
+static uint16_t progress;
+static uint32_t busy_ms;
+static enum clear clear_mode = CLEAR_NONE;
+static uint16_t clear_from;
+
+static void start(void)
+{
+    if (count < 2) return;
+    stage = ST_PREP;
+    progress = 0;
+    busy_ms = 0;
+}
+
+static void header(void)
+{
     char b[64];
     size_t k = fmt_mhz(b, first_hz);
     k = put(b, k, " - ");
@@ -479,38 +482,138 @@ static void draw(void)
     plot_text(8, HEADER_Y, b, TEXT_COLOR, PLOT_BG, 2);
     const char *state = shown_raw ? "RAW" : "CORRECTED";
     text_right(SCREEN_WIDTH - 8, HEADER_Y, state, shown_raw ? RAW_COLOR : CORRECTED_COLOR);
-
-    if (view == PLOT_VIEW_SMITH) draw_smith_view();
-    else draw_sweep_view();
-    draw_ms = engine_millis() - began;
 }
+
+static void step(void)
+{
+    bool smith = view == PLOT_VIEW_SMITH;
+    switch (stage) {
+    case ST_IDLE:
+        return;
+    case ST_PREP: {
+        uint16_t end = (uint16_t)(progress + 64 < count ? progress + 64 : count);
+        for (uint16_t i = progress; i < end; i++) {
+            if (smith) {
+                smith_point(i);
+            } else {
+                double g = magnitude(i);
+                at_a[i] = row_s11(g);
+                at_b[i] = row_swr(g);
+            }
+        }
+        progress = end;
+        if (progress < count) return;
+        if (smith) {
+            nrings = rings(ring);
+            marker_x = (at_a[best] + Q / 2) >> 4;
+            marker_y = (at_b[best] + Q / 2) >> 4;
+        } else {
+            marker_x = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(count - 1));
+        }
+        stage = ST_SCALES;
+        return;
+    }
+    case ST_SCALES:
+        if (scales_for != (int)view || clear_mode == CLEAR_ALL) {
+            engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_FOOTER_TOP, PLOT_BG);
+        } else if (clear_mode == CLEAR_PANEL) {
+            /* Only where a menu's panel was: the rest is drawn over without a flash. */
+            engine_screen_fill(clear_from, 0, (uint16_t)(SCREEN_WIDTH - clear_from), PLOT_FOOTER_TOP, PLOT_BG);
+        }
+        if (scales_for != (int)view || clear_mode != CLEAR_NONE) {
+            if (smith) smith_scales();
+            else sweep_scales();
+        }
+        scales_for = (int)view;
+        clear_mode = CLEAR_NONE;
+        shown = true;
+        stage = ST_HEADER;
+        return;
+    case ST_HEADER:
+        header();
+        stage = ST_COLS_A;
+        progress = 0;
+        return;
+    case ST_COLS_A:
+        if (smith) {
+            smith_column(PLOT_SMITH_X - PLOT_SMITH_R + progress);
+            if (++progress > 2 * PLOT_SMITH_R) stage = ST_TEXT;
+        } else {
+            sweep_column(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, PLOT_S11_COLOR, marker_x, progress);
+            if (++progress == PLOT_WIDTH) {
+                stage = ST_COLS_B;
+                progress = 0;
+            }
+        }
+        return;
+    case ST_COLS_B:
+        sweep_column(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, PLOT_SWR_COLOR, marker_x, progress);
+        if (++progress == PLOT_WIDTH) stage = ST_TEXT;
+        return;
+    case ST_TEXT:
+        if (smith) smith_text();
+        else sweep_text();
+        stage = ST_IDLE;
+        return;
+    }
+}
+
+static void run(uint32_t budget_ms)
+{
+    if (held || stage == ST_IDLE) return;
+    uint32_t began = engine_millis();
+    while (stage != ST_IDLE) {
+        step();
+        if (budget_ms && engine_millis() - began >= budget_ms) break;
+    }
+    busy_ms += engine_millis() - began;
+    if (stage == ST_IDLE) draw_ms = busy_ms;
+}
+
+void plot_poll(void) { run(10); }
+void plot_flush(void) { run(0); }
 
 void plot_sweep(bool raw)
 {
     struct cplx v;
     if (sweep_data(0, 0, &v) < 2) return;
     take(raw);
-    if (!held) draw();
+    start();
 }
 
 void plot_set_view(enum plot_view v)
 {
     if (v >= PLOT_VIEWS || v == view) return;
     view = v;
-    if (count >= 2 && !held) draw();
+    start();
 }
 
 void plot_hold(bool on)
 {
     held = on;
     if (on) return;
-    scales_for = -1;
     if (count >= 2) {
-        draw();
+        clear_mode = CLEAR_ALL;
+        start();
     } else {
         engine_screen_fill(0, 0, SCREEN_WIDTH, 480, PLOT_BG);
         shown = false;  /* the firmware's status screen comes back */
     }
+}
+
+void plot_release_panel(uint16_t x)
+{
+    held = false;
+    if (count < 2) {
+        engine_screen_fill(0, 0, SCREEN_WIDTH, 480, PLOT_BG);
+        shown = false;
+        return;
+    }
+    if (clear_mode != CLEAR_ALL) {
+        clear_mode = CLEAR_PANEL;
+        clear_from = x;
+    }
+    start();
 }
 
 #endif

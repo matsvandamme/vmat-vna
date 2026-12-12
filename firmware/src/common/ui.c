@@ -374,8 +374,9 @@ static void draw_menu(void)
 static void open_menu(enum screen s)
 {
     if (screen_now >= SCREEN_KEYPAD) {
-        /* From a whole-screen one: the plot again, then the panel over its right side. */
+        /* From a whole-screen one: the plot again, all of it, then the panel over its right side. */
         plot_hold(false);
+        plot_flush();
         plot_hold(true);
     } else if (screen_now == SCREEN_NONE) {
         plot_hold(true);  /* the plot stays as it is beside the panel */
@@ -387,8 +388,11 @@ static void open_menu(enum screen s)
 
 static void close_menu(void)
 {
+    /* From the panel only its place is cleared, the plot drawn back into it; from a whole-screen
+     * page, everything. */
+    if (screen_now >= SCREEN_KEYPAD) plot_hold(false);
+    else plot_release_panel(PANEL_X - 4);
     screen_now = SCREEN_NONE;
-    plot_hold(false);
 }
 
 /* ---- the keypad ---- */

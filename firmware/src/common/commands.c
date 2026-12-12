@@ -557,6 +557,7 @@ static void cmd_capture(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
+    plot_flush();  /* the latest sweep, drawn whole */
     engine_screen_capture();
 }
 #endif

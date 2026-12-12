@@ -206,6 +206,7 @@ int main(void)
         }
 #if IMAGE >= 5
         buttons();
+        plot_poll();
         ui_poll(millis());
 #endif
         if (millis() >= next) {
