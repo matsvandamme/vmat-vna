@@ -14,9 +14,9 @@ bool board_has_crystal(void);
 
 /* The three buttons, PC7, PC8 (the middle one) and PC9: bits 0 to 2, set while pressed. */
 #define BUTTON_MIDDLE 2
-/* The side buttons (PC7 and PC9): which is left and which right, from the bench. */
-#define BUTTON_LEFT 1
-#define BUTTON_RIGHT 4
+/* The side buttons: PC9 is the left one, PC7 the right (found on the bench, 2026-12-12). */
+#define BUTTON_LEFT 4
+#define BUTTON_RIGHT 1
 uint8_t board_buttons(void);
 
 uint32_t millis(void);
