@@ -51,6 +51,23 @@ void plot_set_format(int slot, enum plot_format f);
 /* Whether a plot shows S21 (then the analyser's own sweep measures it too). */
 bool plot_needs_s21(void);
 
+/* Four markers. Each stays at a frequency or follows the lowest SWR, the highest or the lowest
+ * |S21|; one is active (a tap places it, the readout describes it). */
+#define PLOT_MARKERS 4
+enum plot_marker_mode { PLOT_MARK_FIXED, PLOT_MARK_LOWEST_SWR, PLOT_MARK_PEAK_S21, PLOT_MARK_DIP_S21 };
+/* Marker n: on, how it moves, its frequency, and its point on the sweep shown (-1: none). */
+void plot_marker(int n, bool *on, enum plot_marker_mode *mode, uint32_t *hz, int *index);
+int plot_marker_active(void);
+/* Sets marker n; when the active one is switched off, the first still on becomes active. */
+void plot_marker_set(int n, bool on, enum plot_marker_mode mode, uint32_t hz);
+/* Makes marker n active, and on (in the middle of the sweep) if it was off. */
+void plot_marker_select(int n);
+/* The active marker a point to the left (-1) or right (+1); it stays there after. */
+void plot_marker_step(int by);
+/* A tap at x, y: on a plot or the Smith chart, the active marker goes to the point there (true);
+ * anywhere else, false. */
+bool plot_place_marker(int x, int y);
+
 /* Draws the last scan: data array 0 over sweep_now. A scan that starts one step after the last
  * one ended, with the same step, is the next part of the same sweep, and the screen shows the
  * parts together. raw: the readings are uncorrected. */

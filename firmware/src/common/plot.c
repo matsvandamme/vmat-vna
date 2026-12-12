@@ -119,6 +119,72 @@ static double magnitude(uint16_t i) { return hypot(gamma_re[i], gamma_im[i]) / G
 
 static uint32_t frequency_of(uint16_t i) { return (uint32_t)lround(first_hz + step_hz * i); }
 
+/* ---- markers ----
+ *
+ * Four markers: each stays at a frequency, or follows the lowest SWR, the highest or the lowest
+ * |S21| from sweep to sweep. Marker 1 follows the lowest SWR to begin with. One is active: the one a
+ * tap places and the readout describes. */
+
+struct marker {
+    bool on;
+    enum plot_marker_mode mode;
+    uint32_t hz;
+};
+static struct marker markers[PLOT_MARKERS] = {{true, PLOT_MARK_LOWEST_SWR, 0}};
+static int active;
+static int mark_index[PLOT_MARKERS] = {-1, -1, -1, -1};  /* the point each is on in the sweep shown, or -1 */
+static int mark_x[PLOT_MARKERS], mark_y[PLOT_MARKERS];    /* sweep view: its column; Smith: its pixel */
+
+static int index_of_hz(uint32_t hz)
+{
+    if (count < 2) return -1;
+    double t = ((double)hz - first_hz) / step_hz;
+    if (t < -0.5 || t > count - 0.5) return -1;
+    long i = lround(t);
+    return (int)(i < 0 ? 0 : i >= count ? count - 1 : i);
+}
+
+static struct cplx gamma_at(uint16_t i)
+{
+    if (i == best) return best_gamma;
+    return (struct cplx){(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE};
+}
+
+static int16_t s21_db[PLOT_MAX_POINTS];
+#define S21_NONE (-32000)
+
+/* Where marker n is on the sweep shown (-1: nowhere); one that follows something takes its
+ * frequency. */
+static int resolve_marker(int n)
+{
+    struct marker *m = &markers[n];
+    if (!m->on || count < 2) return -1;
+    int i = -1;
+    switch (m->mode) {
+    case PLOT_MARK_FIXED:
+        return index_of_hz(m->hz);
+    case PLOT_MARK_LOWEST_SWR:
+        i = best;
+        break;
+    case PLOT_MARK_PEAK_S21:
+    case PLOT_MARK_DIP_S21:
+        for (uint16_t k = 0; k < count; k++) {
+            if (s21_db[k] == S21_NONE) continue;
+            if (i < 0 || (m->mode == PLOT_MARK_PEAK_S21 ? s21_db[k] > s21_db[i] : s21_db[k] < s21_db[i])) i = k;
+        }
+        break;
+    }
+    if (i >= 0) m->hz = frequency_of((uint16_t)i);
+    return i;
+}
+
+static void resolve_markers(void)
+{
+    for (int n = 0; n < PLOT_MARKERS; n++) mark_index[n] = resolve_marker(n);
+}
+
+static uint16_t marker_color(int n) { return n == active ? PLOT_MARKER : PLOT_RGB(130, 130, 130); }
+
 /* ---- the sweep view: two plots, each in one of the formats ---- */
 
 const char *const plot_format_names[PLOT_FORMATS] = {"s11db", "swr", "s11phase", "r", "x", "s21db", "s21phase"};
@@ -134,9 +200,9 @@ static enum plot_format slot_format[2] = {PLOT_FORMAT_S11DB, PLOT_FORMAT_SWR};
 static double scale_top[2], scale_bottom[2];   /* each plot's scale, top and bottom */
 static double seen_lo[2], seen_hi[2];          /* what the sweep spans, for a plot that scales itself */
 
-/* S21 as kept: hundredths of a dB and of a degree; S21_NONE where it wasn't measured. */
-#define S21_NONE (-32000)
-static int16_t s21_db[PLOT_MAX_POINTS], s21_deg[PLOT_MAX_POINTS];
+/* S21 as kept: hundredths of a dB (s21_db, with the markers) and of a degree; S21_NONE where it
+ * wasn't measured. */
+static int16_t s21_deg[PLOT_MAX_POINTS];
 
 enum plot_format plot_format(int slot) { return slot_format[slot ? 1 : 0]; }
 bool plot_needs_s21(void) { return slot_format[0] >= PLOT_FORMAT_S21DB || slot_format[1] >= PLOT_FORMAT_S21DB; }
@@ -258,12 +324,15 @@ static void trace_rows(const int16_t *y, uint16_t c, int height, int *lo, int *h
 }
 
 /* Column c of a plot: grid, the marker's dotted line, the trace. */
-static void sweep_column(uint16_t top, int height, int division, const int16_t *y, uint16_t color, int marker, uint16_t c)
+static void sweep_column(uint16_t top, int height, int division, const int16_t *y, uint16_t color, uint16_t c)
 {
     uint16_t column[PLOT_S11_HEIGHT > PLOT_SWR_HEIGHT ? PLOT_S11_HEIGHT : PLOT_SWR_HEIGHT];
     bool line = c % X_DIVISION == 0;
     for (int r = 0; r < height; r++) column[r] = line || r % division == 0 ? PLOT_GRID : PLOT_BG;
-    if (c == marker)
+    for (int n = PLOT_MARKERS - 1; n >= 0; n--)  /* the active one last, over the others */
+        if (n != active && mark_index[n] >= 0 && mark_x[n] == c)
+            for (int r = 1; r < height; r += 3) column[r] = marker_color(n);
+    if (mark_index[active] >= 0 && mark_x[active] == c)
         for (int r = 1; r < height; r += 3) column[r] = PLOT_MARKER;
     int lo, hi;
     trace_rows(y, c, height, &lo, &hi);
@@ -273,7 +342,8 @@ static void sweep_column(uint16_t top, int height, int division, const int16_t *
 
 static void sweep_scales(void)
 {
-    text_right(PLOT_LEFT + PLOT_WIDTH, PLOT_S11_TOP - TITLE_ABOVE, "Middle button: Smith", DIM_COLOR);
+    static const char hint[] = "tap a plot: marker, elsewhere: menu";
+    plot_text((uint16_t)(PLOT_LEFT + PLOT_WIDTH - 8 * (sizeof hint - 1)), PLOT_S11_TOP - TITLE_ABOVE + 4, hint, DIM_COLOR, PLOT_BG, 1);
 }
 
 /* Each plot's title in its trace's colour, and the five labels of its scale. */
@@ -313,19 +383,41 @@ static void sweep_text(void)
         plot_text(x, XLABEL_Y, b, DIM_COLOR, PLOT_BG, 2);
     }
 
-    /* The lowest SWR, where it is and the impedance there. */
-    double r, x;
-    plot_impedance(best_gamma, &r, &x);
-    double swr = best_g < 0.999 ? (1 + best_g) / (1 - best_g) : 999;
-    size_t k = put(b, 0, "Lowest SWR ");
-    k += fmt_fixed(b + k, swr, 2);
-    k = put(b, k, " at ");
-    k += fmt_mhz(b + k, frequency_of(best));
-    k = put(b, k, " MHz, ");
-    k += fmt_fixed(b + k, r, 1);
-    k = put(b, k, x < -0.05 ? " - j" : " + j");
-    k += fmt_fixed(b + k, fabs(x), 1);
-    put(b, k, " ohm");
+    /* The markers' numbers at the top of their lines. */
+    for (int n = 0; n < PLOT_MARKERS; n++) {
+        if (mark_index[n] < 0 || mark_x[n] + 12 >= PLOT_WIDTH) continue;
+        char t[2] = {(char)('1' + n), 0};
+        plot_text((uint16_t)(PLOT_LEFT + mark_x[n] + 3), PLOT_S11_TOP + 2, t, marker_color(n), PLOT_BG, 1);
+    }
+    /* The active marker: where, the SWR, the impedance, and |S21| when a plot shows it. */
+    size_t k;
+    int i = mark_index[active];
+    if (i < 0) {
+        k = put(b, 0, "Marker ");
+        b[k++] = (char)('1' + active);
+        put(b, k, markers[active].on ? " is outside the sweep" : " is off");
+    } else {
+        struct cplx g = gamma_at((uint16_t)i);
+        double r, x, m = hypot(g.re, g.im);
+        plot_impedance(g, &r, &x);
+        b[0] = 'M';
+        b[1] = (char)('1' + active);
+        b[2] = ' ';
+        k = 3 + fmt_mhz(b + 3, frequency_of((uint16_t)i));
+        k = put(b, k, " MHz SWR ");
+        k += fmt_fixed(b + k, m < 0.999 ? (1 + m) / (1 - m) : 999, 2);
+        k = put(b, k, " ");
+        k += fmt_fixed(b + k, r, 1);
+        k = put(b, k, x < -0.05 ? "-j" : "+j");
+        k += fmt_fixed(b + k, fabs(x), 1);
+        if (plot_needs_s21() && s21_db[i] != S21_NONE) {
+            k = put(b, k, " S21 ");
+            k += fmt_fixed(b + k, s21_db[i] / 100.0, 1);
+            put(b, k, "dB");
+        } else {
+            put(b, k, " ohm");
+        }
+    }
     engine_screen_fill(0, READOUT_Y, SCREEN_WIDTH, 16, PLOT_BG);
     plot_text(8, READOUT_Y, b, TEXT_COLOR, PLOT_BG, 2);
 }
@@ -422,7 +514,6 @@ static void ring_column(uint16_t *column, int c, const struct ring *g)
 
 static struct ring ring[RINGS];
 static int nrings;
-static int marker_x, marker_y;  /* sweep view: the marker's column; Smith: its pixel */
 
 /* Point i's place on the chart, in sixteenths; one outside the chart (a raw reading can be) is
  * drawn on its edge. */
@@ -458,14 +549,18 @@ static void smith_column(int c)
         int32_t ya = y0 + (y1 - y0) * (from - x0) / (x1 - x0), yb = y0 + (y1 - y0) * (to - x0) / (x1 - x0);
         mark(column, c, ya, yb, PLOT_S11_COLOR, false, 1);
     }
-    /* The marker: a small square round the point of lowest SWR. */
-    int d = c - marker_x;
-    if (d >= -5 && d <= 5) {
+    /* The markers: a small square round each, the active one last. */
+    for (int k = 0; k <= PLOT_MARKERS; k++) {
+        int n = k < PLOT_MARKERS ? k : active;
+        if ((k < PLOT_MARKERS && n == active) || mark_index[n] < 0) continue;
+        int d = c - mark_x[n], my = mark_y[n];
+        if (d < -5 || d > 5) continue;
+        uint16_t color = marker_color(n);
         if (d == -5 || d == 5) {
-            mark(column, c, (marker_y - 5) * Q, (marker_y + 5) * Q, PLOT_MARKER, false, 0);
+            mark(column, c, (my - 5) * Q, (my + 5) * Q, color, false, 0);
         } else {
-            mark(column, c, (marker_y - 5) * Q, (marker_y - 5) * Q, PLOT_MARKER, false, 0);
-            mark(column, c, (marker_y + 5) * Q, (marker_y + 5) * Q, PLOT_MARKER, false, 0);
+            mark(column, c, (my - 5) * Q, (my - 5) * Q, color, false, 0);
+            mark(column, c, (my + 5) * Q, (my + 5) * Q, color, false, 0);
         }
     }
     engine_screen_blit((uint16_t)c, PLOT_SMITH_Y - PLOT_SMITH_R, 1, 2 * PLOT_SMITH_R + 1, column);
@@ -473,8 +568,9 @@ static void smith_column(int c)
 
 static void smith_scales(void)
 {
-    plot_text(PANEL_X, 400, "Middle button:", DIM_COLOR, PLOT_BG, 2);
-    plot_text(PANEL_X, 424, "sweep view", DIM_COLOR, PLOT_BG, 2);
+    plot_text(PANEL_X, 376, "Tap the chart: marker", DIM_COLOR, PLOT_BG, 1);
+    plot_text(PANEL_X, 392, "Tap here: menu", DIM_COLOR, PLOT_BG, 1);
+    plot_text(PANEL_X, 408, "Middle button: sweep view", DIM_COLOR, PLOT_BG, 1);
     plot_text(PANEL_X, 40, "Smith chart, 50 ohm", PLOT_S11_COLOR, PLOT_BG, 2);
 }
 
@@ -488,18 +584,35 @@ static void panel_line(int line, const char *label, const char *value)
 
 static void smith_text(void)
 {
-    /* The point of lowest SWR: frequency, SWR, return loss, impedance, and what it is like. */
-    double r, x;
-    plot_impedance(best_gamma, &r, &x);
-    double swr = best_g < 0.999 ? (1 + best_g) / (1 - best_g) : 999;
-    double f = frequency_of(best);
+    /* The markers' numbers beside their squares. */
+    for (int n = 0; n < PLOT_MARKERS; n++) {
+        if (mark_index[n] < 0) continue;
+        char t[2] = {(char)('1' + n), 0};
+        plot_text((uint16_t)(mark_x[n] + 8), (uint16_t)(mark_y[n] - 14), t, marker_color(n), PLOT_BG, 1);
+    }
+    /* The active marker: frequency, SWR, return loss, impedance, and what it is like. */
+    static const char *const modes[] = {"", ": lowest SWR", ": highest S21", ": lowest S21"};
     char b[32];
-    plot_text(PANEL_X, 72, "Lowest SWR", DIM_COLOR, PLOT_BG, 2);
+    memcpy(b, "Marker 1", 9);
+    b[7] = (char)('1' + active);
+    put(b, 8, modes[markers[active].mode]);
+    engine_screen_fill(PANEL_X, 72, SCREEN_WIDTH - PANEL_X, 16, PLOT_BG);
+    plot_text(PANEL_X, 72, b, DIM_COLOR, PLOT_BG, 2);
+    int i = mark_index[active];
+    if (i < 0) {
+        for (int line = 0; line < 6; line++) panel_line(line, "", line ? "" : markers[active].on ? "outside the sweep" : "off");
+        return;
+    }
+    struct cplx g = gamma_at((uint16_t)i);
+    double r, x, m = hypot(g.re, g.im);
+    plot_impedance(g, &r, &x);
+    double swr = m < 0.999 ? (1 + m) / (1 - m) : 999;
+    double f = frequency_of((uint16_t)i);
     put(b, fmt_mhz(b, (uint32_t)f), " MHz");
     panel_line(0, "", b);
     b[fmt_fixed(b, swr, 2)] = 0;
     panel_line(1, "SWR  ", b);
-    put(b, fmt_fixed(b, best_g > 1e-5 ? -20 * log10(best_g) : 100, 1), " dB");
+    put(b, fmt_fixed(b, m > 1e-5 ? -20 * log10(m) : 100, 1), " dB");
     panel_line(2, "RL   ", b);
     put(b, fmt_fixed(b, r, 1), " ohm");
     panel_line(3, "R    ", b);
@@ -653,13 +766,18 @@ static void step(void)
             progress = 0;
             return;
         }
-        if (smith) {
-            nrings = rings(ring);
-            marker_x = (at_a[best] + Q / 2) >> 4;
-            marker_y = (at_b[best] + Q / 2) >> 4;
-        } else {
-            marker_x = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(count - 1));
+        resolve_markers();
+        for (int n = 0; n < PLOT_MARKERS; n++) {
+            int i = mark_index[n];
+            if (i < 0) continue;
+            if (smith) {
+                mark_x[n] = (at_a[i] + Q / 2) >> 4;
+                mark_y[n] = (at_b[i] + Q / 2) >> 4;
+            } else {
+                mark_x[n] = (int)lroundf((float)i * (PLOT_WIDTH - 1) / (float)(count - 1));
+            }
         }
+        if (smith) nrings = rings(ring);
         stage = ST_SCALES;
         return;
     }
@@ -690,7 +808,7 @@ static void step(void)
             smith_column(PLOT_SMITH_X - PLOT_SMITH_R + progress);
             if (++progress > 2 * PLOT_SMITH_R) stage = ST_TEXT;
         } else {
-            sweep_column(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, format_colors[slot_format[0]], marker_x, progress);
+            sweep_column(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, format_colors[slot_format[0]], progress);
             if (++progress == PLOT_WIDTH) {
                 stage = ST_COLS_B;
                 progress = 0;
@@ -698,7 +816,7 @@ static void step(void)
         }
         return;
     case ST_COLS_B:
-        sweep_column(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, format_colors[slot_format[1]], marker_x, progress);
+        sweep_column(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, format_colors[slot_format[1]], progress);
         if (++progress == PLOT_WIDTH) stage = ST_TEXT;
         return;
     case ST_TEXT:
@@ -730,6 +848,75 @@ void plot_sweep(bool raw)
     if (sweep_data(0, 0, &v) < 2) return;
     take(raw);
     start();
+}
+
+void plot_marker(int n, bool *on, enum plot_marker_mode *mode, uint32_t *hz, int *index)
+{
+    *index = resolve_marker(n);  /* now, whether or not the screen has been drawn since */
+    *on = markers[n].on;
+    *mode = markers[n].mode;
+    *hz = markers[n].hz;
+}
+
+int plot_marker_active(void) { return active; }
+
+void plot_marker_set(int n, bool on, enum plot_marker_mode mode, uint32_t hz)
+{
+    if (n < 0 || n >= PLOT_MARKERS) return;
+    markers[n] = (struct marker){on, mode, hz};
+    /* The active one switched off: the first that is still on takes over. */
+    for (int k = 0; !markers[active].on && k < PLOT_MARKERS; k++)
+        if (markers[k].on) active = k;
+    start();
+}
+
+void plot_marker_select(int n)
+{
+    if (n < 0 || n >= PLOT_MARKERS) return;
+    active = n;
+    if (!markers[n].on) markers[n] = (struct marker){true, PLOT_MARK_FIXED, (uint32_t)(first_hz + (last_hz - first_hz) / 2)};
+    start();
+}
+
+void plot_marker_step(int by)
+{
+    int i = index_of_hz(markers[active].hz) + by;
+    if (count < 2 || !markers[active].on) return;
+    if (i < 0) i = 0;
+    if (i >= count) i = count - 1;
+    markers[active] = (struct marker){true, PLOT_MARK_FIXED, frequency_of((uint16_t)i)};
+    start();
+}
+
+bool plot_place_marker(int x, int y)
+{
+    if (count < 2) return false;
+    int best_i = -1;
+    if (view == PLOT_VIEW_SMITH) {
+        int dx = x - PLOT_SMITH_X, dy = y - PLOT_SMITH_Y;
+        /* A little outside the circle still counts: opens, shorts and resonators sit on its edge. */
+        if (dx * dx + dy * dy > (PLOT_SMITH_R + 10) * (PLOT_SMITH_R + 10)) return false;
+        /* The point drawn nearest the tap. */
+        int32_t tx = x * Q, ty = y * Q;
+        uint32_t near = 0xFFFFFFFFu;
+        for (uint16_t i = 0; i < count; i++) {
+            smith_point(i);
+            int32_t ex = (at_a[i] - tx) / 4, ey = (at_b[i] - ty) / 4;
+            uint32_t d = (uint32_t)(ex * ex) + (uint32_t)(ey * ey);
+            if (d < near) {
+                near = d;
+                best_i = i;
+            }
+        }
+    } else {
+        bool in_plot = x >= PLOT_LEFT && x < PLOT_LEFT + PLOT_WIDTH &&
+                       ((y >= PLOT_S11_TOP && y < PLOT_S11_TOP + PLOT_S11_HEIGHT) || (y >= PLOT_SWR_TOP && y < PLOT_SWR_TOP + PLOT_SWR_HEIGHT));
+        if (!in_plot) return false;
+        best_i = (int)lroundf((float)(x - PLOT_LEFT) * (count - 1) / (PLOT_WIDTH - 1));
+    }
+    markers[active] = (struct marker){true, PLOT_MARK_FIXED, frequency_of((uint16_t)best_i)};
+    start();
+    return true;
 }
 
 void plot_set_format(int slot, enum plot_format f)

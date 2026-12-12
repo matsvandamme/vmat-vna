@@ -227,12 +227,13 @@ static void finish_calibration(uint32_t now)
 
 /* The panel's menus, then the screens that take the whole screen. */
 enum screen {
-    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
+    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_MARKERS, SCREEN_SEARCH,
+    SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
     SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
 };
 enum action {
     DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
-    DO_SLOT_FORMAT, DO_FORMAT,
+    DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP,
 };
 static int format_slot;  /* the plot whose format is being chosen */
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN };
@@ -289,13 +290,44 @@ static void build(enum screen s)
         value_u32(&button[buttons - 1], sweep_now.points);
         add("Display", DO_OPEN, SCREEN_VIEW, false);
         value_text(&button[buttons - 1], plot_view() == PLOT_VIEW_SMITH ? "Smith chart" : plot_format_labels[plot_format(0)]);
-        add("Average", DO_OPEN, SCREEN_AVG, false);
-        value_u32(&button[buttons - 1], sweep_averaging());
+        add("Markers", DO_OPEN, SCREEN_MARKERS, false);
         add("Calibrate", DO_OPEN, SCREEN_CAL, false);
         value_text(&button[buttons - 1], cal_is_on() ? "on" : cal_is_done() ? "off" : "none");
-        add(running ? "Pause" : "Run", DO_RUN, 0, !running);
-        add("Close", DO_CLOSE, 0, false);
+        add("Average", DO_OPEN, SCREEN_AVG, false);
+        value_u32(&button[buttons - 1], sweep_averaging());
+        add(running ? "Pause" : "Run", DO_RUN, 0, !running);  /* a tap beside the panel closes it */
         break;
+    case SCREEN_MARKERS: {
+        static const char *const names[] = {"Marker 1", "Marker 2", "Marker 3", "Marker 4"};
+        for (int n = 0; n < PLOT_MARKERS; n++) {
+            bool on;
+            enum plot_marker_mode mode;
+            uint32_t hz;
+            int index;
+            plot_marker(n, &on, &mode, &hz, &index);
+            add(names[n], DO_MARKER, (uint32_t)n, n == plot_marker_active());
+            if (on) value_mhz(&button[buttons - 1], hz);
+            else value_text(&button[buttons - 1], "off");
+        }
+        add("Search", DO_OPEN, SCREEN_SEARCH, false);
+        add("Off", DO_MARKER_OFF, 0, false);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    }
+    case SCREEN_SEARCH: {
+        bool on;
+        enum plot_marker_mode mode;
+        uint32_t hz;
+        int index;
+        plot_marker(plot_marker_active(), &on, &mode, &hz, &index);
+        add("Lowest SWR", DO_MARKER_MODE, PLOT_MARK_LOWEST_SWR, on && mode == PLOT_MARK_LOWEST_SWR);
+        add("Highest |S21|", DO_MARKER_MODE, PLOT_MARK_PEAK_S21, on && mode == PLOT_MARK_PEAK_S21);
+        add("Lowest |S21|", DO_MARKER_MODE, PLOT_MARK_DIP_S21, on && mode == PLOT_MARK_DIP_S21);
+        add("<- a point", DO_MARKER_STEP, 0, false);
+        add("a point ->", DO_MARKER_STEP, 1, false);
+        add("Back", DO_OPEN, SCREEN_MARKERS, false);
+        break;
+    }
     case SCREEN_CAL: {
         /* The standards, chosen once taken over this sweep; Done chosen once worked out. */
         struct sweep_settings r = cal_range();
@@ -779,7 +811,7 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
 {
     menu_touched = now;
     if (screen_now == SCREEN_NONE) {
-        open_menu(SCREEN_MAIN);
+        if (!plot_place_marker(x, y)) open_menu(SCREEN_MAIN);
         return;
     }
     if (screen_now == SCREEN_KEYPAD) {
@@ -837,6 +869,30 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
         case DO_SLOTS:
             open_slots(b->arg != 0);
             return;
+        case DO_MARKER:
+            plot_marker_select((int)b->arg);
+            break;
+        case DO_MARKER_OFF: {
+            bool on;
+            enum plot_marker_mode mode;
+            uint32_t hz;
+            int index;
+            plot_marker(plot_marker_active(), &on, &mode, &hz, &index);
+            plot_marker_set(plot_marker_active(), false, mode, hz);
+            break;
+        }
+        case DO_MARKER_MODE: {
+            bool on;
+            enum plot_marker_mode mode;
+            uint32_t hz;
+            int index;
+            plot_marker(plot_marker_active(), &on, &mode, &hz, &index);
+            plot_marker_set(plot_marker_active(), true, (enum plot_marker_mode)b->arg, hz);
+            break;
+        }
+        case DO_MARKER_STEP:
+            plot_marker_step(b->arg ? 1 : -1);
+            break;
         case DO_SLOT_FORMAT:
             format_slot = (int)b->arg;
             open_menu(SCREEN_FORMAT);

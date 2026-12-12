@@ -607,8 +607,8 @@ class Image5(Image4):
         self.vna.command("dut touch up")
         self.vna.command("dut idle 70")  # the message goes, the screen comes back
         self.assertEqual(self.vna.command("view"), ["sweep"])
-        self.press(200, 150)
-        self.assertEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "a tap now opens the menu")
+        self.press(*self.MENU_TAP)
+        self.assertEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "a tap off the plots opens the menu")
 
     def calibrate_touch(self):
         self.vna.command("touch cal")
@@ -631,11 +631,11 @@ class Image5(Image4):
         self.vna.command("dut idle 110")  # a sweep by itself, on the screen
         # Open and closed again, the screen is as it was: only the panel's place cleared and drawn back.
         before = self.screen()
-        self.press(300, 200)
-        self.press(300, 200)
+        self.press(*self.MENU_TAP)
+        self.press(*self.MENU_TAP)
         after = self.screen()
         self.assertTrue(all(before(x, y) == after(x, y) for y in range(480) for x in range(800)), "nothing left of the panel")
-        self.press(300, 200)  # opens the menu
+        self.press(*self.MENU_TAP)  # opens the menu
         px = self.screen()
         self.assertEqual(px(600, 10), self.rgb565(100, 100, 100), "the first button's edge")
         if SCREENSHOT:
@@ -647,7 +647,7 @@ class Image5(Image4):
         self.assertEqual(self.screen()(620, self.button(2)[1]), self.rgb565(40, 70, 130), "201 chosen")
         self.press(*self.button(4))  # back
         # Average: 4. View: Smith.
-        self.press(*self.button(3))
+        self.press(*self.button(5))
         self.press(*self.button(2))
         self.assertEqual(self.vna.command("avg"), ["4"])
         self.press(*self.button(5))
@@ -681,21 +681,22 @@ class Image5(Image4):
         self.assertEqual(self.vna.command("sweep"), ["885000000 905000000 201"])
         self.assertIn(self.rgb565(255, 120, 90), self.colours(self.screen(), 100, 90, 700, 106), "the reason, in red")
         self.press(*self.key(4, 0))  # cancel
-        # Pause from the menu (after Calibrate); a tap beside the panel closes it.
+        # Pause from the menu (its last button); a tap beside the panel closes it.
         self.press(*self.button(4))
-        self.press(*self.button(5))
-        self.press(300, 200)
+        self.press(*self.button(6))
+        self.press(*self.MENU_TAP)
         self.vna.command("dut idle 30")
         before = self.screen()
         self.vna.command("dut idle 250")
         after = self.screen()
         self.assertTrue(all(before(x, y) == after(x, y) for y in range(0, 480, 5) for x in range(0, 800, 5)), "paused from the menu")
         # Untouched for 30 s, a menu closes by itself.
-        self.press(300, 200)
+        self.press(*self.MENU_TAP)
         self.vna.command("dut idle 1250")
         self.assertNotEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "closed")
 
     MEASURE, OK, STOP_BUTTON = (270, 335), (400, 335), (400, 335)  # ui.c: the whole-screen pages' buttons
+    MENU_TAP = (400, 444)  # the readout line: off the plots, so a tap there opens the menu
 
     @staticmethod
     def slot(n):
@@ -704,7 +705,7 @@ class Image5(Image4):
     def test_calibrating_from_the_screen(self):
         self.calibrate_touch()
         self.vna.command(f"sweep {self.START} {self.STOP} {self.POINTS}")
-        self.press(300, 200)  # the menu
+        self.press(*self.MENU_TAP)  # the menu
         self.press(*self.button(4))  # Calibrate
         # Stopped part-way, a standard isn't taken.
         self.vna.command("dut open")
@@ -749,7 +750,7 @@ class Image5(Image4):
         self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
         self.assertEqual(self.vna.command("sweep"), [f"{self.START} {self.STOP} {self.POINTS}"])
         # An empty slot says so.
-        self.press(300, 200)
+        self.press(*self.MENU_TAP)
         self.press(*self.button(4))
         self.press(*self.button(5))
         self.press(*self.button(2))
@@ -773,17 +774,60 @@ class Image5(Image4):
             self.save(px, SCREENSHOT.replace(".png", "-formats.png"))
         # Through the menu: Display, Top plot, R; the analyser's own sweep then draws R.
         self.calibrate_touch()
-        self.press(300, 200)
+        self.press(*self.MENU_TAP)
         self.press(*self.button(2))
         self.press(*self.button(2))
         self.press(*self.button(3))  # R
         self.assertEqual(self.vna.command("traces"), ["r s11phase"])
-        self.press(300, 200)  # close
+        self.press(*self.MENU_TAP)  # close
         self.vna.command("traces r s21db")
         self.vna.command("sweep 800000000 940000000 101")
         self.vna.command("dut idle 110")  # its own sweep, with S21 since a plot shows it
         px = self.screen()
         self.assertIn(s21, self.colours(px, self.LEFT, self.SWR_TOP, self.LEFT + 721, self.SWR_TOP + self.SWR_H), "S21 measured by itself")
+
+    def markers(self):
+        return {int(n): (int(i), int(f)) for n, i, f in (line.split() for line in self.vna.command("marker"))}
+
+    def test_markers(self):
+        self.vna.command("dut errors off")
+        self.vna.command(f"scan {self.START} {self.STOP} {self.POINTS} 7")  # the antenna: lowest SWR at 868 MHz, point 68
+        self.assertEqual(self.markers(), {1: (68, 868000000)}, "marker 1 follows the lowest SWR")
+        # From the shell: marker 2 on point 10; it is grey, marker 1 (active) white.
+        self.vna.command("marker 2 10")
+        self.assertEqual(self.markers()[2], (10, 810000000))
+        px = self.screen()
+        col = lambda i: self.LEFT + round(i * 720 / (self.POINTS - 1))
+        white, grey = self.rgb565(240, 240, 240), self.rgb565(130, 130, 130)
+        self.assertIn(white, self.colours(px, col(68), self.SWR_TOP, col(68) + 1, self.SWR_TOP + 40))
+        self.assertIn(grey, self.colours(px, col(10), self.SWR_TOP, col(10) + 1, self.SWR_TOP + 40))
+        self.assertIn("usage: marker", " ".join(self.vna.command("marker 5")))
+        # A tap on a plot puts the active marker (1) there, on a fixed frequency.
+        self.calibrate_touch()
+        self.press(col(100), self.S11_TOP + 100)
+        self.assertEqual(self.markers()[1], (100, 900000000))
+        # The menu: marker 3 on (in the middle), then made to follow the lowest SWR, then a point on.
+        self.press(*self.MENU_TAP)
+        self.press(*self.button(3))  # Markers
+        self.press(*self.button(2))  # marker 3
+        self.assertEqual(self.markers()[3], (70, 870000000))
+        self.press(*self.button(4))  # Search
+        self.press(*self.button(0))  # lowest SWR
+        self.assertEqual(self.markers()[3], (68, 868000000))
+        self.press(*self.button(4))  # a point ->
+        self.assertEqual(self.markers()[3], (69, 869000000))
+        self.press(*self.button(5))  # back
+        self.press(*self.button(5))  # off
+        self.assertNotIn(3, self.markers())
+        self.press(*self.MENU_TAP)  # closes
+        # On the Smith chart a tap takes the point drawn nearest it.
+        self.vna.command("view smith")
+        self.vna.command(f"scan {self.START} {self.STOP} {self.POINTS} 7")
+        g = self.vna.sweep(self.START, self.STOP, self.POINTS).s11[30]
+        self.press(round(232 + g.real * 208), round(244 - g.imag * 208))
+        self.assertEqual(self.markers()[1][0], 30)
+        if SCREENSHOT:
+            self.save(self.screen(), SCREENSHOT.replace(".png", "-markers.png"))
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

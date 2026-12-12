@@ -576,6 +576,56 @@ static void cmd_traces(int argc, char **argv)
     }
 }
 
+/* `marker`: each marker that is on, as "n index frequency" (the point on the sweep shown, -1 when
+ * outside it). `marker n` makes it the active one; `marker n on|off`, `marker n {index}` puts it on
+ * that point, `marker n swr|peak|dip` makes it follow the lowest SWR, the highest or the lowest
+ * |S21|. */
+static void cmd_marker(int argc, char **argv)
+{
+    uint32_t n, index;
+    bool on;
+    enum plot_marker_mode mode;
+    uint32_t hz;
+    int at;
+    if (argc == 0) {
+        for (int k = 0; k < PLOT_MARKERS; k++) {
+            plot_marker(k, &on, &mode, &hz, &at);
+            if (!on) continue;
+            out_u32((uint32_t)k + 1);
+            out_char(' ');
+            out_i32(at);
+            out_char(' ');
+            out_u32(hz);
+            out_crlf();
+        }
+        return;
+    }
+    if (argc > 2 || !number(argv[0], 1, PLOT_MARKERS, &n)) {
+        out_line("usage: marker [1-4] [on|off|swr|peak|dip|{index}]");
+        return;
+    }
+    int k = (int)n - 1;
+    plot_marker(k, &on, &mode, &hz, &at);
+    if (argc == 1 || strcmp(argv[1], "on") == 0) {
+        plot_marker_select(k);
+    } else if (strcmp(argv[1], "off") == 0) {
+        plot_marker_set(k, false, mode, hz);
+    } else if (strcmp(argv[1], "swr") == 0 || strcmp(argv[1], "peak") == 0 || strcmp(argv[1], "dip") == 0) {
+        enum plot_marker_mode m = argv[1][0] == 's' ? PLOT_MARK_LOWEST_SWR : argv[1][0] == 'p' ? PLOT_MARK_PEAK_S21 : PLOT_MARK_DIP_S21;
+        plot_marker_set(k, true, m, hz);
+    } else if (number(argv[1], 0, SWEEP_MAX_POINTS * 8, &index)) {
+        uint32_t start = sweep_now.start, stop = sweep_now.stop;
+        uint16_t points = sweep_now.points;
+        if (index >= points) {
+            out_line("marker: the sweep hasn't that many points");
+            return;
+        }
+        plot_marker_set(k, true, PLOT_MARK_FIXED, sweep_frequency(start, stop, points, (uint16_t)index));
+    } else {
+        out_line("usage: marker [1-4] [on|off|swr|peak|dip|{index}]");
+    }
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -621,6 +671,7 @@ const struct shell_cmd commands[] = {
     {"capture", "usage: capture", cmd_capture},
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
+    {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}]", cmd_marker},
     {"pause", "usage: pause: stop sweeping by itself", cmd_pause},
     {"resume", "usage: resume: sweep by itself when no host is talking", cmd_resume},
     {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},
