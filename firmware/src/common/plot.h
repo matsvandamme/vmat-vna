@@ -1,0 +1,33 @@
+/* The sweep screen (image 5): the last scan as |S11| in dB and as SWR, with its range, whether the
+ * readings are corrected, and the point of lowest SWR. It draws through engine_screen_fill and
+ * engine_screen_blit only, so the host tests draw the same screen into memory. */
+#ifndef PLOT_H
+#define PLOT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* The screen's layout, in pixels. */
+#define PLOT_LEFT 64
+#define PLOT_WIDTH 721  /* ten divisions of 72 pixels, both edges included */
+#define PLOT_S11_TOP 48
+#define PLOT_S11_HEIGHT 169  /* 0 to -40 dB, 5 dB a division of 21 pixels */
+#define PLOT_SWR_TOP 242
+#define PLOT_SWR_HEIGHT 161  /* SWR 1 to 5, 0.5 a division of 20 pixels */
+#define PLOT_FOOTER_TOP 460  /* the status line below the sweep screen, drawn by the firmware */
+
+#define PLOT_RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+#define PLOT_BG PLOT_RGB(0, 0, 0)
+#define PLOT_GRID PLOT_RGB(60, 60, 60)
+#define PLOT_S11_COLOR PLOT_RGB(255, 214, 10)
+#define PLOT_SWR_COLOR PLOT_RGB(64, 200, 255)
+
+/* Draws the last scan: data array 0 over sweep_now. raw: the readings are uncorrected. */
+void plot_sweep(bool raw);
+/* Whether the sweep screen is up, and how long its last drawing took. */
+bool plot_shown(void);
+uint32_t plot_draw_ms(void);
+/* Text in the 8 x 8 font, `scale` times larger (1 to 3), on a background; returns the x after it. */
+uint16_t plot_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale);
+
+#endif

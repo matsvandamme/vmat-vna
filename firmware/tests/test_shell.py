@@ -24,6 +24,8 @@ SERVER = None
 SERVER_1 = None
 SERVER_3 = None
 SERVER_4 = None
+SERVER_5 = None
+SCREENSHOT = None  # where Image5 leaves its picture of the sweep screen
 PROMPT = b"ch> "
 
 
@@ -57,9 +59,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.4.2-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.0-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.4.2-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.0-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -76,7 +78,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.4.2-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.0-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -139,7 +141,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.4.2-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.5.0-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -154,7 +156,7 @@ class Driver(unittest.TestCase):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
         self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
-        self.assertEqual(self.vna.command("version"), ["open-0.4.2-i2"], "the shell is in step afterwards")
+        self.assertEqual(self.vna.command("version"), ["open-0.5.0-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
@@ -183,7 +185,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.4.2-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.5.0-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -204,7 +206,7 @@ class Image3(unittest.TestCase):
     IMAGE = 3
 
     def setUp(self):
-        self.proc = subprocess.Popen([SERVER_3 if self.IMAGE == 3 else SERVER_4], stdout=subprocess.PIPE, text=True)
+        self.proc = subprocess.Popen([{3: SERVER_3, 4: SERVER_4, 5: SERVER_5}[self.IMAGE]], stdout=subprocess.PIPE, text=True)
         port = self.proc.stdout.readline().strip()
         self.addCleanup(self.proc.stdout.close)
         self.addCleanup(self.proc.wait)
@@ -239,7 +241,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.4.2-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.0-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -441,11 +443,99 @@ class Image4(Image3):
         self.assertIn("usage: flash", " ".join(self.vna.command("flash")))
 
 
+class Image5(Image4):
+    """Image 5: everything image 4 does, and the last whole scan drawn on the screen, which
+    `capture` sends as the stock firmware does."""
+
+    IMAGE = 5
+    WIDTH, HEIGHT = 800, 480
+    # plot.h
+    LEFT, WIDTH_PLOT, S11_TOP, S11_H, SWR_TOP, SWR_H = 64, 721, 48, 169, 242, 161
+
+    @staticmethod
+    def rgb565(r, g, b):
+        return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+
+    def screen(self):
+        """The screen through `capture`, read by length as the app reads it: 800 x 480 words."""
+        os.write(self.vna.fd, b"capture\r")
+        want = len(b"capture\r\n") + self.WIDTH * self.HEIGHT * 2 + len(PROMPT)
+        buf = b""
+        end = time.monotonic() + 10
+        while len(buf) < want:
+            self.assertGreater(end - time.monotonic(), 0, f"capture stopped at {len(buf)} of {want} bytes")
+            if select.select([self.vna.fd], [], [], 1)[0]:
+                buf += os.read(self.vna.fd, 1 << 20)
+        self.assertEqual(len(buf), want, "nothing after the prompt")
+        self.assertTrue(buf.startswith(b"capture\r\n") and buf.endswith(PROMPT), "framed as the stock firmware frames it")
+        words = memoryview(buf[len(b"capture\r\n"):-len(PROMPT)]).cast("H")
+        return lambda x, y: words[y * self.WIDTH + x]
+
+    def colours(self, px, x0, y0, x1, y1):
+        return {px(x, y) for x in range(x0, x1) for y in range(y0, y1)}
+
+    def test_capture_before_any_scan(self):
+        px = self.screen()
+        self.assertEqual(self.colours(px, 0, 0, 800, 480), {0}, "a blank screen in the host shell")
+
+    def test_a_scan_draws_the_sweep_screen(self):
+        self.calibrate()
+        sweep = self.vna.sweep(self.START, self.STOP, self.POINTS)  # corrected, through the analyser's calibration
+        px = self.screen()
+        grid, s11, swr = self.rgb565(60, 60, 60), self.rgb565(255, 214, 10), self.rgb565(64, 200, 255)
+        marker, corrected = self.rgb565(240, 240, 240), self.rgb565(124, 155, 255)
+        # The grid: plot corners and a division line; the background between.
+        self.assertEqual(px(self.LEFT, self.S11_TOP), grid)
+        self.assertEqual(px(self.LEFT + 72, self.S11_TOP + 100), grid, "a vertical division")
+        self.assertEqual(px(self.LEFT + 30, self.S11_TOP + 21), grid, "a horizontal division")
+        self.assertEqual(px(self.LEFT + 30, self.S11_TOP + 11), 0, "background inside a division")
+        # The traces in their own plots, and the marker on the point of lowest SWR (868 MHz, point 68 of 141).
+        self.assertIn(s11, self.colours(px, self.LEFT, self.S11_TOP, self.LEFT + self.WIDTH_PLOT, self.S11_TOP + self.S11_H))
+        self.assertNotIn(s11, self.colours(px, self.LEFT, self.SWR_TOP, self.LEFT + self.WIDTH_PLOT, self.SWR_TOP + self.SWR_H))
+        self.assertIn(swr, self.colours(px, self.LEFT, self.SWR_TOP, self.LEFT + self.WIDTH_PLOT, self.SWR_TOP + self.SWR_H))
+        best = min(range(len(sweep.s11)), key=lambda i: abs(sweep.s11[i]))
+        column = self.LEFT + round(best * 720 / (self.POINTS - 1))
+        self.assertIn(marker, self.colours(px, column, self.SWR_TOP, column + 1, self.SWR_TOP + self.SWR_H))
+        # At the dip the SWR trace sits near the bottom of its plot (SWR 1.09 is 0.09 of 4 above it).
+        rows = [y for y in range(self.SWR_TOP, self.SWR_TOP + self.SWR_H) if px(column, y) == swr]
+        self.assertTrue(rows and self.SWR_TOP + self.SWR_H - 1 - max(rows) < 8, f"SWR trace rows at the dip: {rows[:3]}...")
+        # The header says the readings are corrected.
+        self.assertIn(corrected, self.colours(px, 600, 0, 800, 24))
+        if SCREENSHOT:
+            rgb = bytearray()
+            for y in range(self.HEIGHT):
+                for x in range(self.WIDTH):
+                    v = px(x, y)
+                    rgb += bytes(((v >> 11) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31))
+            with open(SCREENSHOT, "wb") as f:
+                f.write(vna.png(self.WIDTH, self.HEIGHT, bytes(rgb)))
+
+    def test_a_raw_scan_says_so(self):
+        self.vna.command("scan 800000000 940000000 101 23")  # bit 16: raw
+        px = self.screen()
+        self.assertIn(self.rgb565(255, 120, 90), self.colours(px, 700, 0, 800, 24), "RAW in the header")
+
+    def test_a_stopped_scan_leaves_the_screen(self):
+        self.vna.command("scan 800000000 940000000 101 7")
+        before = self.screen()
+        self.vna.command("dut slow 20000")
+        os.write(self.vna.fd, b"scan 700000000 900000000 301 7\r")
+        time.sleep(0.3)
+        os.write(self.vna.fd, b"\x03")
+        self.assertIn(b"scan: stopped", self.vna._read_reply(3))
+        self.vna.command("dut slow 0")
+        after = self.screen()
+        self.assertTrue(all(before(x, y) == after(x, y) for y in range(0, 480, 7) for x in range(0, 800, 7)))
+
+
 if __name__ == "__main__":
     SERVER = sys.argv.pop(1)
     SERVER_1 = sys.argv.pop(1)
     SERVER_3 = sys.argv.pop(1)
     SERVER_4 = sys.argv.pop(1)
+    SERVER_5 = sys.argv.pop(1)
+    if len(sys.argv) > 1 and sys.argv[1].endswith(".png"):
+        SCREENSHOT = sys.argv.pop(1)
     result = unittest.main(exit=False, verbosity=0).result
     n = result.testsRun
     bad = len(result.failures) + len(result.errors)

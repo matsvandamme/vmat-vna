@@ -7,9 +7,11 @@
 
 #include <math.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../src/common/engine.h"
+#include "../src/common/out.h"
 #include "stub_engine.h"
 
 int stub_measurements;
@@ -20,6 +22,40 @@ int stub_slow_us;
 bool (*stub_stop_hook)(void);
 
 bool engine_stop_requested(void) { return stub_stop_hook && stub_stop_hook(); }
+
+uint16_t stub_screen[480][800];
+
+void engine_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
+{
+    for (uint32_t r = y; r < (uint32_t)y + h && r < 480; r++)
+        for (uint32_t c = x; c < (uint32_t)x + w && c < 800; c++) stub_screen[r][c] = color;
+}
+
+void engine_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px)
+{
+    if (x + w > 800 || y + h > 480) return;  /* as the analyser: a rectangle off the screen is dropped */
+    for (uint32_t r = 0; r < h; r++)
+        for (uint32_t c = 0; c < w; c++) stub_screen[y + r][x + c] = *px++;
+}
+
+void engine_screen_capture(void)
+{
+    char row[1600];
+    for (int r = 0; r < 480; r++) {
+        for (int c = 0; c < 800; c++) {
+            row[2 * c] = (char)(stub_screen[r][c] & 0xFF);
+            row[2 * c + 1] = (char)(stub_screen[r][c] >> 8);
+        }
+        out_write(row, sizeof row);
+    }
+}
+
+uint32_t engine_millis(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
 
 /* Gaussian noise from a fixed-seed generator, so a test run repeats exactly. */
 static double gauss(void)

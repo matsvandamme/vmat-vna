@@ -112,7 +112,7 @@ Arrays 2 to 4 hold the raw readings of the standards, not derived error terms. C
 
 ## Screenshot
 
-`capture` replies with the echoed command and a line end, then 800 × 480 pixels as 16-bit RGB565, little-endian, row by row (768 000 bytes), then `ch> `. It took 3.7 s. The pixel data can contain the bytes of the prompt, so read by length.
+`capture` replies with the echoed command and a line end, then 800 × 480 pixels as 16-bit RGB565, little-endian, row by row (768 000 bytes), then `ch> `. It took 3.7 s. The pixel data can contain the bytes of the prompt, so read by length. The open firmware has `capture` from image 5, in the same framing; it reads the screen back from the panel (RGB 888, two words a pixel).
 
 ## Not yet exercised
 

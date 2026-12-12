@@ -1,6 +1,6 @@
 # Builds the open firmware for the NanoVNA-F V2.
 #
-#   make            the images: build/firmware/image1/update.bin, image2/, image3/ and image4/, checked
+#   make            the images: build/firmware/image1/update.bin, image2/ to image5/, checked
 #   make test       the host tests (firmware/test.sh)
 #   make clean
 #
@@ -43,17 +43,19 @@ SOURCES_2 := $(COMMON) $(TARGET) src/target/receiver.c
 SOURCES_3 := $(SOURCES_2)
 # Image 4 adds storage: the one flash writer (src/target/flash.c) and the slot format.
 SOURCES_4 := $(SOURCES_3) src/target/flash.c src/common/storage.c
+# Image 5 adds the sweep screen.
+SOURCES_5 := $(SOURCES_4) src/common/plot.c
 HEADERS := $(wildcard src/common/*.h src/target/*.h)
 
 .PHONY: all test clean
 # Keep the ELF files (with their symbols) next to the images.
 .SECONDARY:
-all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin $(OUT)/image3/update.bin $(OUT)/image4/update.bin
+all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin $(OUT)/image3/update.bin $(OUT)/image4/update.bin $(OUT)/image5/update.bin
 
 $(OPENCM3)/lib/libopencm3_stm32f1.a:
 	PREFIX=$(PREFIX) TOOLCHAIN_BIN=$(TOOLCHAIN_BIN) tools/fetch-libopencm3.sh
 
-$(OUT)/image%/firmware.elf: $(OPENCM3)/lib/libopencm3_stm32f1.a $(HEADERS) ld/nanovna-f-v2.ld Makefile $(SOURCES_4)
+$(OUT)/image%/firmware.elf: $(OPENCM3)/lib/libopencm3_stm32f1.a $(HEADERS) ld/nanovna-f-v2.ld Makefile $(SOURCES_5)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DIMAGE=$* $(LDFLAGS) -o $@ $(SOURCES_$*) $(LIBS)
 

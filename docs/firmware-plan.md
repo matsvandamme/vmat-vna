@@ -33,6 +33,8 @@ Built and tested on the Mac (firmware/README.md), with the slots in the stock sl
 
 ## Image 5: the screen and touch
 
+Step 1, built on 2026-12-12: the last whole scan as |S11| in dB and SWR, with the range, raw or corrected, a marker and a readout of the lowest SWR, and `capture` read back from the panel (firmware/README.md). Known for now: the screen shows the last scan only, so a sweep the app takes in parts (more than 201 points) shows its last part; and `recall`, which changes the range, leaves the screen as it was until the next scan.
+
 - The traces on the analyser's own screen: log magnitude, SWR, Smith chart, with markers, drawn into the 800 × 480 panel through FSMC.
 - Touch (XPT2046 on SPI1, chip select PD6, pen interrupt PB6) and the three buttons, with menus for range, points, calibration and markers. Touch calibration stored with the settings, under the rules of image 4.
 - A faster `capture`: the panel's own read-back, sent over USB at full speed (768 KB in about a second instead of 3.7), and an option to send it compressed.

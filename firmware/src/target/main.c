@@ -11,6 +11,9 @@
 #if IMAGE >= 4
 #include "../common/storage.h"
 #endif
+#if IMAGE >= 5
+#include "../common/plot.h"
+#endif
 #include "../common/version.h"
 #include "board.h"
 #include "lcd.h"
@@ -40,8 +43,35 @@ static void hex_line(int row, const char *label, uint32_t v, int digits)
     line(row, label, b, FG);
 }
 
+#if IMAGE >= 5
+/* Below the sweep screen, once it is up: the USB link, the calibration and the averaging. */
+static void footer(void)
+{
+    char b[80];
+    size_t n = 0;
+    const char *usb = usb_cdc_configured() ? "USB connected" : "USB waiting";
+    memcpy(b, usb, strlen(usb));
+    n += strlen(usb);
+    const char *cal = cal_is_on() ? "   calibration on" : cal_is_done() ? "   calibration off" : "   no calibration";
+    memcpy(b + n, cal, strlen(cal));
+    n += strlen(cal);
+    memcpy(b + n, "   avg ", 7);
+    n += 7;
+    n += fmt_u32(b + n, sweep_averaging());
+    memcpy(b + n, "   drawn in ", 12);
+    n += 12;
+    n += fmt_u32(b + n, plot_draw_ms());
+    memcpy(b + n, " ms", 4);
+    uint16_t x = lcd_text(8, PLOT_FOOTER_TOP + 2, b, DIM, BG, SCALE);
+    lcd_fill(x, PLOT_FOOTER_TOP + 2, (uint16_t)(LCD_WIDTH - x), 16, BG);
+}
+#endif
+
 static void status(void)
 {
+#if IMAGE >= 5
+    if (plot_shown()) return footer();
+#endif
     char b[48];
     size_t n = fmt_u32(b, millis() / 1000);
     memcpy(b + n, " s", 3);
@@ -94,8 +124,10 @@ int main(void)
     line(3, "Image:     ", "2, receiver diagnostics (raw, no calibration)", FG);
 #elif IMAGE == 3
     line(3, "Image:     ", "3, sweeps and calibration (kept in RAM)", FG);
-#else
+#elif IMAGE == 4
     line(3, "Image:     ", "4, sweeps, calibration and saved slots", FG);
+#else
+    line(3, "Image:     ", "5, image 4 and the sweep on this screen", FG);
 #endif
     hex_line(4, "Panel ID:  ", id, 6);
     hex_line(5, "MCU ID:    ", engine_mcu_idcode(), 8);

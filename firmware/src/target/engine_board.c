@@ -4,6 +4,7 @@
 
 #include "../common/engine.h"
 #include "../common/out.h"
+#include "board.h"
 #include "lcd.h"
 #include "usb_cdc.h"
 #if IMAGE >= 4
@@ -28,6 +29,14 @@ uint32_t engine_lcd_id(void) { return lcd_id(); }
 void engine_lcd_probe(int argc, char **argv) { lcd_probe(argc, argv); }
 
 bool engine_stop_requested(void) { return usb_cdc_take(0x03); }
+
+void engine_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) { lcd_fill(x, y, w, h, color); }
+
+void engine_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px) { lcd_blit(x, y, w, h, px); }
+
+void engine_screen_capture(void) { lcd_capture(out_write); }
+
+uint32_t engine_millis(void) { return millis(); }
 
 void engine_backlight(double duty) { backlight_set(duty); }
 

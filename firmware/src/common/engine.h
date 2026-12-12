@@ -42,6 +42,14 @@ uint32_t engine_flash_size_kb(void);
 /* True when the host has asked to stop the command running now: a Ctrl-C (0x03) is the next byte
  * received. That byte is taken; anything else stays for the shell. */
 bool engine_stop_requested(void);
+/* The display, for the sweep screen (image 5): a rectangle of one colour, a rectangle of pixels
+ * (RGB565, row by row), and the whole screen sent to the host as the stock `capture` does (800 x
+ * 480 pixels, RGB565 low byte first, row by row, nothing else). */
+void engine_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
+void engine_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px);
+void engine_screen_capture(void);
+/* Milliseconds since start. */
+uint32_t engine_millis(void);
 /* Backlight duty 0..1. */
 void engine_backlight(double duty);
 double engine_backlight_duty(void);

@@ -11,7 +11,7 @@
 #                   saved and recalled in a simulated flash, damaged and cut-off saves refused
 #   app_vs_image3   VMAT VNA's own device code makes and uses a calibration in images 3 and 4
 #   test_shell      the firmware's shell on a pseudo-terminal, and vna.py's driver against it
-#   images          the four images build, and pass the checks in tools/check_image.py
+#   images          the five images build, and pass the checks in tools/check_image.py
 #   test_check_image  those checks refuse images with flash keys outside the writer, option-byte
 #                   keys, bad vectors, or too large
 #   qemu_smoke      each image starts in QEMU behind the bootloader's hand-over and gets through
@@ -22,7 +22,7 @@ OUT=../build/firmware/host
 mkdir -p "$OUT"
 CC=${CC:-cc}
 CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -DIMAGE=2"
-COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c src/common/storage.c"
+COMMON="src/common/out.c src/common/shell.c src/common/commands.c src/common/detector.c src/common/adf4350.c src/common/calibration.c src/common/sweep.c src/common/storage.c src/common/plot.c src/common/font8x8.c"
 status=0
 
 python3 tools/check_sources.py src || status=1
@@ -47,7 +47,9 @@ $CC $CFLAGS -o "$OUT/host_shell" tests/host_shell.c $COMMON tests/stub_engine.c 
 $CC $CFLAGS -UIMAGE -DIMAGE=1 -o "$OUT/host_shell_1" tests/host_shell.c $COMMON tests/stub_engine.c -lm
 $CC $CFLAGS -UIMAGE -DIMAGE=3 -o "$OUT/host_shell_3" tests/host_shell.c $COMMON tests/stub_engine.c -lm
 $CC $CFLAGS -UIMAGE -DIMAGE=4 -o "$OUT/host_shell_4" tests/host_shell.c $COMMON tests/stub_engine.c -lm
-python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" "$OUT/host_shell_3" "$OUT/host_shell_4" 2>/dev/null || status=1
+$CC $CFLAGS -UIMAGE -DIMAGE=5 -o "$OUT/host_shell_5" tests/host_shell.c $COMMON tests/stub_engine.c -lm
+python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" "$OUT/host_shell_3" "$OUT/host_shell_4" "$OUT/host_shell_5" \
+    "$OUT/screen5.png" 2>/dev/null || status=1
 
 # The app's own device code against image 3 (needs swiftc, as the app's tests do).
 if command -v swiftc >/dev/null; then
@@ -57,6 +59,7 @@ if command -v swiftc >/dev/null; then
         $APP/Serial.swift ../Tests/Support.swift tests/AppAgainstImage3.swift -o "$OUT/app_vs_image3" 2>"$OUT/app_vs_image3.log"; then
         "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_3" 3 || status=1
         "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_4" 4 || status=1
+        "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_5" 5 || status=1
     else
         cat "$OUT/app_vs_image3.log"
         echo "FAIL app_vs_image3: didn't compile"
@@ -68,17 +71,17 @@ TOOLCHAIN_BIN=$(ls -d "$HOME"/Applications/arm-gnu-toolchain/arm-gnu-toolchain-*
 NM=${TOOLCHAIN_BIN:+$TOOLCHAIN_BIN/}arm-none-eabi-nm
 if make -s all >"$OUT/make.log" 2>&1; then
     checked=0
-    for i in 1 2 3 4; do
+    for i in 1 2 3 4 5; do
         if python3 tools/check_image.py ../build/firmware/image$i/update.bin ../build/firmware/image$i/firmware.elf "$NM" >/dev/null; then
             checked=$((checked + 1))
         else
             status=1
         fi
     done
-    echo "$([ $checked = 4 ] && echo 'ok  ' || echo FAIL) images: $checked of 4 built and pass tools/check_image.py"
+    echo "$([ $checked = 5 ] && echo 'ok  ' || echo FAIL) images: $checked of 5 built and pass tools/check_image.py"
     python3 tests/test_check_image.py ../build/firmware/image1/update.bin ../build/firmware/image1/firmware.elf "$NM" \
         ../build/firmware/image4/update.bin ../build/firmware/image4/firmware.elf || status=1
-    for i in 1 2 3 4; do tests/qemu_smoke.sh $i 2>/dev/null || status=1; done
+    for i in 1 2 3 4 5; do tests/qemu_smoke.sh $i 2>/dev/null || status=1; done
 else
     cat "$OUT/make.log"
     echo "FAIL images"

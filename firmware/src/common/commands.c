@@ -13,6 +13,9 @@
 #include "flash_window.h"
 #include "storage.h"
 #endif
+#if IMAGE >= 5
+#include "plot.h"
+#endif
 
 /* A whole number from the shell, in range; false if it isn't one. */
 static bool number(const char *s, uint32_t lo, uint32_t hi, uint32_t *v)
@@ -211,6 +214,10 @@ static void cmd_scan(int argc, char **argv)
         if (mask & MASK_S21) print_pair(s21);
         out_crlf();
     }
+#if IMAGE >= 5
+    /* A whole scan is shown on the screen (a stopped one isn't). */
+    plot_sweep(raw);
+#endif
 }
 
 static void cmd_data(int argc, char **argv)
@@ -469,6 +476,16 @@ static void cmd_ifsign(int argc, char **argv)
 
 #endif
 
+#if IMAGE >= 5
+/* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
+static void cmd_capture(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    engine_screen_capture();
+}
+#endif
+
 const struct shell_cmd commands[] = {
     {"help", "lists all the registered commands", cmd_help},
     {"version", "usage: Show firmware version", cmd_version},
@@ -499,6 +516,9 @@ const struct shell_cmd commands[] = {
 #endif
 #if IMAGE >= 3
     {"avg", "usage: avg [1-16]: measurements averaged per point", cmd_avg},
+#endif
+#if IMAGE >= 5
+    {"capture", "usage: capture", cmd_capture},
 #endif
 #if IMAGE >= 4
     {"save", "usage: save {id}", cmd_save},

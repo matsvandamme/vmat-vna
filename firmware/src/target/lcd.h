@@ -2,6 +2,7 @@
 #ifndef LCD_H
 #define LCD_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define LCD_WIDTH 800
@@ -13,6 +14,10 @@
 uint32_t lcd_init(void);
 uint32_t lcd_id(void);
 void lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
+/* A rectangle of pixels, RGB565 row by row. */
+void lcd_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px);
+/* The whole screen read back from the panel, handed over as RGB565 low byte first, row by row. */
+void lcd_capture(void (*put)(const char *s, size_t n));
 /* Text with the 8 x 8 font scaled by `scale`; returns the x after the last character. */
 uint16_t lcd_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale);
 

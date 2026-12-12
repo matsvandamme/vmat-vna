@@ -18,6 +18,10 @@ extern bool (*stub_stop_hook)(void);
 /* The device's own S11 and S21 at f, whatever the error terms. */
 void stub_truth(double f, double *s11r, double *s11i, double *s21r, double *s21i);
 
+/* The simulated screen (image 5), RGB565. */
+#include <stdint.h>
+extern uint16_t stub_screen[480][800];
+
 /* The simulated internal flash (image 4). */
 #include <stdint.h>
 extern int stub_flash_writes;

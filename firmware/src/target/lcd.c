@@ -146,15 +146,18 @@ uint32_t lcd_init(void)
     return panel_id;
 }
 
-static void window(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
+/* The rectangle the next pixels go to (0x2C00, memory write) or come from (0x2E00, memory read). */
+static void window_for(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t memory_cmd)
 {
     uint16_t x1 = (uint16_t)(x + w - 1), y1 = (uint16_t)(y + h - 1);
     const uint8_t cols[4] = {(uint8_t)(x >> 8), (uint8_t)x, (uint8_t)(x1 >> 8), (uint8_t)x1};
     const uint8_t rows[4] = {(uint8_t)(y >> 8), (uint8_t)y, (uint8_t)(y1 >> 8), (uint8_t)y1};
     reg(0x2A, cols, 4);
     reg(0x2B, rows, 4);
-    LCD_CMD = 0x2C00;
+    LCD_CMD = memory_cmd;
 }
+
+static void window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) { window_for(x, y, w, h, 0x2C00); }
 
 void lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
@@ -163,6 +166,34 @@ void lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
     if (y + h > LCD_HEIGHT) h = (uint16_t)(LCD_HEIGHT - y);
     window(x, y, w, h);
     for (uint32_t n = (uint32_t)w * h; n; n--) LCD_DATA = color;
+}
+
+void lcd_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px)
+{
+    if (x >= LCD_WIDTH || y >= LCD_HEIGHT || x + w > LCD_WIDTH || y + h > LCD_HEIGHT || !w || !h) return;
+    window(x, y, w, h);
+    for (uint32_t n = (uint32_t)w * h; n; n--) LCD_DATA = *px++;
+}
+
+void lcd_capture(void (*put)(const char *s, size_t n))
+{
+    /* Read back as RGB 888, two words a pixel: red and green, then blue and a zero byte, after
+     * one dummy read (measured on this panel: 0x1234 written reads 0000 1045 A500). */
+    window_for(0, 0, LCD_WIDTH, LCD_HEIGHT, 0x2E00);
+    (void)LCD_DATA;
+    char buf[128];
+    size_t n = 0;
+    for (uint32_t i = (uint32_t)LCD_WIDTH * LCD_HEIGHT; i; i--) {
+        uint16_t rg = LCD_DATA, bx = LCD_DATA;
+        uint16_t v = RGB565(rg >> 8, rg & 0xFF, bx >> 8);
+        buf[n++] = (char)(v & 0xFF);
+        buf[n++] = (char)(v >> 8);
+        if (n == sizeof buf) {
+            put(buf, n);
+            n = 0;
+        }
+    }
+    if (n) put(buf, n);
 }
 
 uint16_t lcd_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale)
