@@ -139,17 +139,21 @@ final class FirmwareUpdater: ObservableObject {
     }
 
     static func analyserDrive() -> String? {
-        let mount = "/Volumes/NO NAME"
-        guard FileManager.default.fileExists(atPath: mount),
-              let info = run("/usr/sbin/diskutil", ["info", "-plist", mount]),
-              let plist = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any]
-        else { return nil }
-        // "Size" is the whole drive's (16 776 704 bytes on the analyser); "TotalSize" only its
-        // filesystem's (16 691 200).
-        guard plist["Size"] as? Int == driveBytes, plist["FilesystemType"] as? String == "msdos",
-              plist["BusProtocol"] as? String == "USB", plist["MountPoint"] as? String == mount
-        else { return nil }
-        return mount
+        // By what it is, not by its name: the name is in the drive's root directory, and a damaged
+        // first root block (a power loss while macOS wrote to it) leaves it blank.
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
+        for url in volumes where url.path.hasPrefix("/Volumes/") {
+            guard let info = run("/usr/sbin/diskutil", ["info", "-plist", url.path]),
+                  let plist = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any]
+            else { continue }
+            // "Size" is the whole drive's (16 776 704 bytes on the analyser); "TotalSize" only its
+            // filesystem's (16 691 200).
+            if plist["Size"] as? Int == driveBytes, plist["FilesystemType"] as? String == "msdos",
+               plist["BusProtocol"] as? String == "USB", let mount = plist["MountPoint"] as? String {
+                return mount
+            }
+        }
+        return nil
     }
 
     /// Copies the file to the drive as update.bin, reads it back, and ejects the drive.
@@ -168,32 +172,42 @@ final class FirmwareUpdater: ObservableObject {
                 let handle = try FileHandle(forWritingTo: target)
                 try handle.truncate(atOffset: 0)
                 try handle.write(contentsOf: data)
-                try handle.synchronize()  // on the drive, not only in the Mac's cache
+                // On the drive itself, not only in the Mac's cache or the drive's.
+                _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
                 try handle.close()
-                guard (try? Data(contentsOf: target)) == data else { throw VNAError.io("update.bin didn't read back from the drive as written") }
-                DispatchQueue.main.async { self.driveStep = "Ejecting the drive (macOS can take a little while)…" }
-                // macOS can refuse at first while it looks at the new file: a few tries.
-                var ejected = false
-                for attempt in 0..<5 where !ejected {
-                    if attempt > 0 { Thread.sleep(forTimeInterval: 2) }
-                    ejected = Self.run("/usr/sbin/diskutil", ["eject", mount], seconds: 15) != nil
-                        || !FileManager.default.fileExists(atPath: mount)
-                }
-                if !ejected { why = "Copied and checked, but the drive didn't eject: eject “NO NAME” in the Finder" }
+                guard Self.readUncached(target) == data else { throw VNAError.io("update.bin didn't read back from the drive as written") }
             } catch {
                 why = error.localizedDescription
             }
+            if why == nil {
+                DispatchQueue.main.async {
+                    self.driveStep = "Ejecting the drive. Don’t switch the analyser off yet: macOS can take a minute to finish with it."
+                }
+                // One eject, waited out: macOS holds it while it is still busy with the drive (indexing
+                // it, most likely), and an analyser switched off meanwhile can lose its directory.
+                let ejected = Self.run("/usr/sbin/diskutil", ["eject", mount], seconds: 180) != nil || !FileManager.default.fileExists(atPath: mount)
+                if !ejected {
+                    why = "Copied and checked, but macOS hasn’t let go of the drive. Eject it in the Finder and wait until it has gone from the sidebar; only then switch the analyser off and on."
+                }
+            }
             DispatchQueue.main.async {
-                if let why, !why.hasPrefix("Copied") {
-                    self.problem = why
-                    self.phase = .choosing
-                } else {
-                    self.problem = why
+                self.problem = why
+                if why == nil {
                     self.phase = .copied
                     self.drive = nil
+                } else {
+                    self.phase = .choosing
                 }
             }
         }
+    }
+
+    /// A file's bytes read past the Mac's cache, from the drive itself; nil when it can't be read.
+    private static func readUncached(_ url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
+        return try? handle.readToEnd()
     }
 
     /// A command's output, or nil when it fails or takes longer than `seconds` (it is stopped then).
@@ -234,7 +248,7 @@ struct FirmwareUpdateView: View {
             case .choosing: choosing
             case .sending: sending
             case .restarting: waiting("Written. The analyser is restarting: its bootloader installs the new firmware, then it starts again (about 10 seconds).")
-            case .copied: waiting("Copied to the analyser’s drive, checked, and the drive is ejected. Switch the analyser off, then on again without holding a button: its bootloader installs the new firmware, then it starts.")
+            case .copied: waiting("Copied to the analyser’s drive, checked, and the drive is ejected: now it is safe. Switch the analyser off, then on again without holding a button: its bootloader installs the new firmware, then it starts.")
             case let .installed(now): installed(now)
             }
             if let problem = u.problem {
@@ -316,7 +330,7 @@ struct FirmwareUpdateView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("1. Switch the analyser off.")
                 Text("2. Hold the middle button and switch it on, until it shows “Bootloader V2.0”.")
-                Text("3. Its drive, “NO NAME”, appears on this Mac; then Copy to the Drive.")
+                Text("3. Its drive (“NO NAME”) appears on this Mac; then Copy to the Drive, and leave the analyser on until this says the drive is ejected.")
             }
             .font(.callout)
             .foregroundStyle(.secondary)
