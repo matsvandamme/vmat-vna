@@ -703,8 +703,12 @@ class NanoVNA:
         buf = b""
         deadline = time.monotonic() + timeout
         refusal = echo + what.encode("ascii") + b": "
-        while len(buf) < want:
-            if buf.startswith(refusal) and buf.endswith(PROMPT):
+        while True:
+            # The bytes are whole when the prompt follows exactly `size` of them. A refusal can be
+            # longer than a small file would have been: it is told by its start and its end.
+            if len(buf) >= want and buf[want - len(PROMPT):want] == PROMPT and not (buf.startswith(refusal) and len(buf) > want):
+                return buf[len(echo):len(echo) + size]
+            if buf.startswith(refusal) and buf.endswith(b"\r\n" + PROMPT):
                 raise DeviceRefused(buf[len(echo):-len(PROMPT)].decode("ascii", "replace").strip())
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
@@ -712,7 +716,6 @@ class NanoVNA:
                 self._read_reply(1, required=False)
                 raise TimeoutError(f"{what} stopped at {len(buf)} of {want} bytes")
             buf += os.read(self.fd, 65536)
-        return buf[len(echo):len(echo) + size]
 
     def capture(self):
         """A screenshot of the device as PNG bytes."""

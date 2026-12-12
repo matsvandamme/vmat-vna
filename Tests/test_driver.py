@@ -234,9 +234,12 @@ class Driver(unittest.TestCase):
 
     def test_reading_a_file_that_is_gone(self):
         v = self.with_files()
-        with self.assertRaisesRegex(vna.DeviceRefused, "no such file"):
-            v.read_file("SWEEP009.S1P", 400)
-        self.assertEqual(v.battery_volts(), 3.73)
+        for size in (400, 5, 0):  # the refusal longer than the file would have been, too
+            with self.assertRaisesRegex(vna.DeviceRefused, "no such file"):
+                v.read_file("SWEEP009.S1P", size)
+            self.assertEqual(v.battery_volts(), 3.73)
+        self.device.files["EMPTY.TXT"] = b""
+        self.assertEqual(v.read_file("EMPTY.TXT", 0), b"")
 
     def test_a_name_is_one_word(self):
         v = self.with_files()
