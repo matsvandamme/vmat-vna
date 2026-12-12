@@ -141,7 +141,7 @@ static void reads(double f, double *m11r, double *m11i, double *m21r, double *m2
     *m21i = exi + (ui * dr - ur * di) / dd;
 }
 
-static uint32_t settle = 1000;
+static uint32_t settle = 500;
 uint32_t engine_settle_us(uint32_t set)
 {
     if (set) settle = set;

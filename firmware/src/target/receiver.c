@@ -165,7 +165,7 @@ static enum source source = SOURCE_NONE;
 static enum si5351_band si_band = SI5351_BAND_NONE;
 static uint32_t adf_khz = 0;
 /* The settling waits after a change of frequency and before port 2, in microseconds (`settle`). */
-static uint32_t settle_us = 1000;
+static uint32_t settle_us = 500;  /* measured on the analyser: 250 to 1000 read the same (bench 2026-12-12) */
 static uint32_t adf_r4[2];  /* each chip's R4 as last written: rewritten only when it changes */
 static uint32_t last_freq;
 
