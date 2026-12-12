@@ -422,6 +422,8 @@ Image 4 0.4.1 flashed through the update drive (checksum of the copy identical t
 - **Sweeping by itself:** with the app idle, the screen's readout changed from sweep to sweep (SWR 16.45, then 16.41 on an open port).
 - A tap during a `capture` (about 1.2 s of USB transfer) isn't seen: the main loop doesn't read the touch controller during a command.
 - **The menus (step 3b)** work with the owner's touch calibration: points, view and averaging set from the screen; the analyser then swept 768 - 968 MHz at 301 points, `avg 8`, by itself and corrected through slot 0's calibration (loaded at power-on), and drew it in 267 ms.
+- **Calibrating from the screen (step 3c)**: the owner measured open, short and load from the menu, worked the calibration out and kept it in a slot; the analyser then held load, open and short with the correction on.
+- **Drawing between commands**: VMAT VNA's 801-point sweep (four scans of up to 201 points) took 11.4 s at `avg 1` when each scan waited for its drawing, 10.6 s with the drawing done between commands.
 
 ## Open questions and what would settle them
 
