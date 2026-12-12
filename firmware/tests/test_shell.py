@@ -68,9 +68,14 @@ class Shell(unittest.TestCase):
         self.talk("dut slow 20000\r")
         self.addCleanup(self.talk, "dut slow 0\r")
         os.write(self.fd, b"scan 800000000 900000000 301 7\r")
-        time.sleep(0.3)
+        # The stop once some points are out (counted, not timed: a slow machine makes fewer in a
+        # given time).
+        first, end = b"", time.monotonic() + 10
+        while first.count(b"\r\n") < 8 and time.monotonic() < end:
+            if select.select([self.fd], [], [], 1)[0]:
+                first += os.read(self.fd, 65536)
         began = time.monotonic()
-        reply = self.talk("\x03", timeout=2)
+        reply = first + self.talk("\x03", timeout=4)
         # Well under the six seconds of the whole scan; a slow shared machine (GitHub's) needs the margin.
         self.assertLess(time.monotonic() - began, 2, "stopped within a few points")
         lines = reply.decode().split("\r\n")
