@@ -414,6 +414,14 @@ Without averaging the open firmware is a little quieter than stock. Phase noise 
 
 Image 4 0.4.1 flashed through the update drive (checksum of the copy identical to the built file). At power-on it loaded slot 0 by itself, which now holds a copy of slot 2 (700 MHz – 1 GHz, open, short, load and through): the first start of image 4 that came up calibrated. Through VMAT VNA's API, at `avg 4`: a 1601-point sweep stopped 3 s in left the app free 95 ms later, and a 101-point sweep straight afterwards took 4.7 s, the same as with nothing before it. The analyser had stopped within a point; on 0.4.0 it would have finished the 201-point scan it was in, up to about 9 s at `avg 4`.
 
+### Image 5 on the analyser (2026-12-12)
+
+- **The screen read back** through `capture` (two words a pixel, as measured during bring-up) gives the panel's colours exactly; a screenshot through VMAT VNA takes about 1.2 to 2.3 s. Drawing a sweep takes 250 to 360 ms.
+- **The middle button** (PC8) switches the view.
+- **Touch** answers on PB3/PB4/PB5 with chip select PD6 and pen on PB6, driven by hand. The owner's four-cross calibration gave x = (-13155 rx - 83 ry + 53115002) / 65536 and y = (-117 rx + 8285 ry - 860808) / 65536: the raw x axis runs right to left, y top to bottom, hardly any cross-talk. A tap on the "S" of "SWR" (about 72, 230) landed at 70, 229; two taps on the lower plot's bottom-right corner (785, 402), 15 pixels from the screen's right edge, landed at 773, 423 and 769, 425. So within a few pixels in the middle, and 20 to 30 near the edge (a resistive panel's edge, or the finger on the label below): buttons of 60 pixels and more are safe.
+- **Sweeping by itself:** with the app idle, the screen's readout changed from sweep to sweep (SWR 16.45, then 16.41 on an open port).
+- A tap during a `capture` (about 1.2 s of USB transfer) isn't seen: the main loop doesn't read the touch controller during a command.
+
 ## Open questions and what would settle them
 
 | Question | What would settle it |
