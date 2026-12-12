@@ -634,6 +634,30 @@ static void smith_text(void)
 /* ---- both views ---- */
 
 /* Takes in the scan just made: the next part of the sweep on the screen, or a new sweep. */
+/* ---- electrical delay ----
+ *
+ * The screen shows S11 and S21 turned by e^(j 2 pi f t): a delay t (in picoseconds; for S11 the
+ * round trip) takes out a cable's turning, as the stock firmware's edelay does. Only the screen:
+ * `scan` and `data` answer as measured. */
+
+static int32_t edelay_ps;
+
+int32_t plot_edelay(void) { return edelay_ps; }
+
+static struct cplx turned(struct cplx v, double f, double ps)
+{
+    double a = TWO_PI * f * ps * 1e-12, c = cos(a), s = sin(a);
+    return (struct cplx){v.re * c - v.im * s, v.re * s + v.im * c};
+}
+
+static int16_t wrap_centidegrees(double deg100)
+{
+    deg100 = fmod(deg100, 36000);
+    if (deg100 > 18000) deg100 -= 36000;
+    if (deg100 < -18000) deg100 += 36000;
+    return (int16_t)lround(deg100);
+}
+
 static void take(bool raw)
 {
     struct cplx v;
@@ -650,7 +674,9 @@ static void take(bool raw)
         best_g = 2;
     }
     for (uint16_t i = 0; i < n; i++, count++) {
+        double f = sweep_frequency(sweep_now.start, sweep_now.stop, n, i);
         sweep_data(0, i, &v);
+        if (edelay_ps) v = turned(v, f, edelay_ps);
         double re = v.re * GAMMA_ONE, im = v.im * GAMMA_ONE;
         gamma_re[count] = (int16_t)(re > 32767 ? 32767 : re < -32767 ? -32767 : lround(re));
         gamma_im[count] = (int16_t)(im > 32767 ? 32767 : im < -32767 ? -32767 : lround(im));
@@ -658,9 +684,10 @@ static void take(bool raw)
         sweep_data(1, i, &t);
         double m21 = hypot(t.re, t.im);
         if (m21 > 0) {
+            if (edelay_ps) t = turned(t, f, edelay_ps);
             double db = 20 * log10(m21) * 100, deg = atan2(t.im, t.re) * (36000 / TWO_PI);
             s21_db[count] = (int16_t)(db > 32000 ? 32000 : db < -31000 ? -31000 : lround(db));
-            s21_deg[count] = (int16_t)lround(deg);
+            s21_deg[count] = wrap_centidegrees(deg);
         } else {
             s21_db[count] = S21_NONE;
             s21_deg[count] = 0;
@@ -917,6 +944,23 @@ bool plot_place_marker(int x, int y)
     markers[active] = (struct marker){true, PLOT_MARK_FIXED, frequency_of((uint16_t)best_i)};
     start();
     return true;
+}
+
+void plot_set_edelay(int32_t ps)
+{
+    if (ps == edelay_ps) return;
+    /* What is on the screen turns by the difference, point by point. */
+    double d = (double)ps - edelay_ps;
+    for (uint16_t i = 0; i < count; i++) {
+        double f = first_hz + step_hz * i;
+        struct cplx g = turned((struct cplx){(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE}, f, d);
+        gamma_re[i] = (int16_t)lround(g.re * GAMMA_ONE);
+        gamma_im[i] = (int16_t)lround(g.im * GAMMA_ONE);
+        if (s21_db[i] != S21_NONE) s21_deg[i] = wrap_centidegrees(s21_deg[i] + TWO_PI * f * d * 1e-12 * (36000 / TWO_PI));
+    }
+    if (count) best_gamma = turned(best_gamma, frequency_of(best), d);
+    edelay_ps = ps;
+    start();
 }
 
 void plot_set_format(int slot, enum plot_format f)

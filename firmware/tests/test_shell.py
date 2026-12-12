@@ -661,7 +661,7 @@ class Image5(Image4):
         self.press(*self.button(2))  # Display
         self.press(*self.button(1))
         self.assertEqual(self.vna.command("view"), ["smith"])
-        self.press(*self.button(4))  # back
+        self.press(*self.button(6))  # back
         # Range: start 850 MHz, then a span of 20 MHz round the centre.
         self.press(*self.button(0))
         self.press(*self.button(0))
@@ -863,6 +863,55 @@ class Image5(Image4):
         s21 = [complex(*map(float, line.split())) for line in self.vna.command("data 1")]
         self.assertEqual(len(s21), 51)
         self.assertTrue(all(abs(v - 1) < 1e-3 for v in s21), s21[:3])
+
+    def test_electrical_delay_and_kept_settings(self):
+        self.vna.command("dut errors off")
+        self.vna.command("dut short")
+        self.assertEqual(self.vna.command("edelay"), ["0"])
+        for bad in ("x", "200000", "1 2"):
+            self.assertIn("usage: edelay", " ".join(self.vna.command("edelay " + bad)))
+        # A delay of 500 ps turns S11 by 2 pi f t: at 900 MHz, 162 degrees. The short (-1, 180 degrees)
+        # then shows at -18 degrees; `scan` and `data` keep answering as measured.
+        self.vna.command("traces s11phase swr")
+        self.vna.command("edelay 500")
+        self.vna.command("scan 899000000 901000000 11 7")
+        self.assertEqual(self.vna.command("data 0")[5].split()[0][:4], "-1.0", "data unchanged")
+        px = self.screen()
+        phase = self.rgb565(230, 120, 230)
+        row = 180 - 18  # the plot's rows run +180 at the top to -180 at the bottom
+        rows = [y for y in range(self.S11_TOP, self.S11_TOP + self.S11_H) if px(self.LEFT + 360, y) == phase]
+        expect = self.S11_TOP + (180 - (-18)) / 360 * (self.S11_H - 1)
+        self.assertTrue(rows and abs(min(rows) - expect) < 3, f"phase trace at rows {rows}, expected about {expect:.0f}")
+        # The keypad: Display, Delay, -1.5 ns.
+        self.calibrate_touch()
+        self.press(*self.MENU_TAP)
+        self.press(*self.button(2))  # Display
+        self.press(*self.button(4))  # Delay
+        for k in [(2, 0), (3, 1), (1, 1)]:  # 1 . 5
+            self.press(*self.key(*k))
+        self.press(*self.key(2, 3))  # +/-
+        self.press(*self.key(0, 3))  # ns
+        self.assertEqual(self.vna.command("edelay"), ["-1500"])
+        # Keep settings, and a power-on brings them back.
+        self.vna.command("traces x s21db")
+        self.vna.command("avg 4")
+        self.vna.command("settle 750")
+        self.vna.command("view smith")
+        self.press(*self.button(5))  # Keep settings
+        self.press(*self.OK)
+        self.vna.command("traces s11db swr")
+        self.vna.command("avg 1")
+        self.vna.command("settle 1000")
+        self.vna.command("view sweep")
+        self.vna.command("edelay 0")
+        self.vna.command("dut boot")
+        self.assertEqual(self.vna.command("traces"), ["x s21db"])
+        self.assertEqual(self.vna.command("avg"), ["4"])
+        self.assertEqual(self.vna.command("settle"), ["750"])
+        self.assertEqual(self.vna.command("view"), ["smith"])
+        self.assertEqual(self.vna.command("edelay"), ["-1500"])
+        self.assertTrue(self.vna.command("touch")[0].startswith("calibrated"), "the touch calibration kept with them")
+        self.assertEqual(self.vna.command("saveconfig"), [])
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

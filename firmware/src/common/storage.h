@@ -25,12 +25,21 @@ const char *storage_save(int slot);
  * holds one that is damaged (*why says how; nothing changes). */
 int storage_recall(int slot, const char **why);
 
-/* Image 5's settings page (FLASH_SETTINGS_PAGE): the touch calibration, as six coefficients
- * (screen x = (a0 rx + a1 ry + a2) / 65536, screen y the same with a3 to a5), under its own magic
- * and a CRC-32. Saving writes the one page; loading returns false for an empty or damaged page. */
+/* Image 5's settings page (FLASH_SETTINGS_PAGE), under its own magic and a CRC-32: the touch
+ * calibration as six coefficients (screen x = (a0 rx + a1 ry + a2) / 65536, screen y the same with
+ * a3 to a5), and what the screen shows and how the analyser sweeps. Saving writes the one page;
+ * loading says what it found (nothing for an empty or damaged page; the touch calibration only
+ * from a version-1 page). */
 #define STORAGE_SETTINGS_MAGIC 0x53414D56u  /* "VMAS" */
-const char *storage_save_touch(const int32_t a[6]);
-bool storage_load_touch(int32_t a[6]);
+struct stored_settings {
+    bool touch_ok, rest_ok;
+    int32_t touch[6];
+    uint8_t view, format_top, format_bottom, averaging;
+    uint16_t settle_us;
+    int32_t edelay_ps;
+};
+const char *storage_save_settings(const struct stored_settings *s);
+void storage_load_settings(struct stored_settings *s);
 
 /* What a slot holds, from its header, for choosing one: 0 one of this firmware's calibrations (its
  * sweep and standards), 1 empty, 2 the stock firmware's, -1 damaged or another version. */

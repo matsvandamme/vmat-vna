@@ -710,6 +710,37 @@ static void cmd_trace(int argc, char **argv)
     }
 }
 
+/* `edelay [ps]`: the electrical delay the screen takes out of S11 and S21 (only the screen); without
+ * a number it prints it. Picoseconds, within +-100 ns. */
+static void cmd_edelay(int argc, char **argv)
+{
+    if (argc == 0) {
+        out_i32(plot_edelay());
+        out_crlf();
+        return;
+    }
+    char *end;
+    long ps = argc == 1 ? strtol(argv[0], &end, 10) : 0;
+    if (argc != 1 || *end || ps > 100000 || ps < -100000) {
+        out_line("usage: edelay {value} (picoseconds, -100000 to 100000)");
+        return;
+    }
+    plot_set_edelay((int32_t)ps);
+}
+
+/* `saveconfig`: keeps the settings (view, plots, averaging, settling, electrical delay, and the touch
+ * calibration) in this firmware's settings page, loaded at power-on. Nothing printed when it worked. */
+static void cmd_saveconfig(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const char *why = ui_save_settings();
+    if (why) {
+        out_str("saveconfig: ");
+        out_line(why);
+    }
+}
+
 /* `cwfreq {Hz}`: one frequency, measured over and over (a sweep that starts and stops there). */
 static void cmd_cwfreq(int argc, char **argv)
 {
@@ -770,6 +801,8 @@ const struct shell_cmd commands[] = {
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}]", cmd_marker},
     {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
     {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
+    {"edelay", "usage: edelay {value} (picoseconds)", cmd_edelay},
+    {"saveconfig", "usage: saveconfig: keep the settings for the next power-on", cmd_saveconfig},
     {"pause", "usage: pause: stop sweeping by itself", cmd_pause},
     {"resume", "usage: resume: sweep by itself when no host is talking", cmd_resume},
     {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},

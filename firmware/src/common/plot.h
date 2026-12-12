@@ -51,6 +51,10 @@ void plot_set_format(int slot, enum plot_format f);
 /* Whether a plot shows S21 (then the analyser's own sweep measures it too). */
 bool plot_needs_s21(void);
 
+/* The electrical delay the screen takes out of S11 and S21, in picoseconds (only the screen). */
+int32_t plot_edelay(void);
+void plot_set_edelay(int32_t ps);
+
 /* Four markers. Each stays at a frequency or follows the lowest SWR, the highest or the lowest
  * |S21|; one is active (a tap places it, the readout describes it). */
 #define PLOT_MARKERS 4

@@ -137,20 +137,32 @@ int main(void)
     /* Image 5's settings page: the touch calibration, after slot 6, under its own magic. */
     check(flash_page_allowed(FLASH_SETTINGS_PAGE) && FLASH_SETTINGS_PAGE >= STORAGE_BASE + STORAGE_SLOTS * STORAGE_SLOT_SPACING,
           "the settings page is inside the window, past the last slot");
-    int32_t touch[6] = {12345, -6789, 1000000, -42, 99999, -3000000}, back[6];
+    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200}, back;
     stub_flash_reset();  /* erases the simulated flash */
     check(storage_save(6) == 0, "a calibration in slot 6 beside it");
-    check(!storage_load_touch(back), "an erased settings page holds no touch calibration");
+    storage_load_settings(&back);
+    check(!back.touch_ok && !back.rest_ok, "an erased settings page holds nothing");
     int writes = stub_flash_writes;
     stub_flash_lowest = 0xFFFFFFFFu;
     stub_flash_highest = 0;
-    check(storage_save_touch(touch) == 0, "the touch calibration is kept");
+    check(storage_save_settings(&kept) == 0, "the settings are kept");
     check(stub_flash_writes == writes + 1 && stub_flash_lowest == FLASH_SETTINGS_PAGE && stub_flash_highest == FLASH_SETTINGS_PAGE,
           "in one page, the settings page");
-    check(storage_load_touch(back) && memcmp(back, touch, sizeof touch) == 0, "and comes back");
+    storage_load_settings(&back);
+    check(back.touch_ok && back.rest_ok && memcmp(back.touch, kept.touch, sizeof kept.touch) == 0 && back.view == 1 &&
+              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200,
+          "and come back");
     stub_flash_at(FLASH_SETTINGS_PAGE)[10] ^= 1;
-    check(!storage_load_touch(back), "a damaged one is refused");
-    check(storage_recall(6, &why) == 0, "and the slots don't notice it");
+    storage_load_settings(&back);
+    check(!back.touch_ok && !back.rest_ok, "a damaged page is refused");
+    /* A version-1 page (the touch calibration only), as image 5 step 3a wrote it. */
+    uint32_t v1[9] = {STORAGE_SETTINGS_MAGIC, 1, 11, 22, 33, 44, 55, 66, 0};
+    v1[8] = storage_crc32(0, (const uint8_t *)v1, 32);
+    memset(stub_flash_at(FLASH_SETTINGS_PAGE), 0xFF, FLASH_PAGE);
+    memcpy(stub_flash_at(FLASH_SETTINGS_PAGE), v1, sizeof v1);
+    storage_load_settings(&back);
+    check(back.touch_ok && !back.rest_ok && back.touch[0] == 11 && back.touch[5] == 66, "a version-1 page gives its touch calibration");
+    check(storage_recall(6, &why) == 0, "and the slots don't notice any of it");
 
     printf("%s test_storage: %d checks%s\n", failed ? "FAIL" : "ok  ", checks, failed ? ", some failed" : "");
     return failed ? 1 : 0;

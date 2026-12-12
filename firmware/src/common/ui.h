@@ -25,6 +25,10 @@ bool ui_running(void);
 /* The host's scans and calibration steps count up here: a sweep by itself starts again after one. */
 extern uint32_t ui_host_measured;
 
+/* Keeps the touch calibration and the settings (view, plots, averaging, settling, electrical delay)
+ * in the settings page, loaded at power-on. Returns NULL, or why not. */
+const char *ui_save_settings(void);
+
 /* The touch calibration: start it; whether there is one, and its coefficients. */
 void ui_start_touch_calibration(void);
 bool ui_touch_calibrated(int32_t a[6]);

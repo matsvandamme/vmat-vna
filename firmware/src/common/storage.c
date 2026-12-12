@@ -139,36 +139,76 @@ int storage_slot_info(int slot, uint32_t *start, uint32_t *stop, uint16_t *point
     return 0;
 }
 
-/* ---- image 5's settings page ---- */
+/* ---- image 5's settings page ----
+ *
+ * Version 1 held the touch calibration only; version 2 adds what the screen shows and how the
+ * analyser sweeps. A version-1 page still gives its touch calibration. */
 
-struct settings {
+struct page_v1 {
     uint32_t magic, version;
     int32_t touch[6];
     uint32_t crc;  /* over the bytes before it */
 };
 
-const char *storage_save_touch(const int32_t a[6])
+struct page_v2 {
+    uint32_t magic, version;
+    int32_t touch[6];
+    uint8_t has_touch, view, format_top, format_bottom, averaging, reserved[3];
+    uint16_t settle_us, reserved2;
+    int32_t edelay_ps;
+    uint32_t crc;  /* over the bytes before it */
+};
+
+const char *storage_save_settings(const struct stored_settings *in)
 {
-    struct settings s = {STORAGE_SETTINGS_MAGIC, 1, {a[0], a[1], a[2], a[3], a[4], a[5]}, 0};
-    s.crc = storage_crc32(0, (const uint8_t *)&s, offsetof(struct settings, crc));
+    struct page_v2 p;
+    memset(&p, 0, sizeof p);
+    p.magic = STORAGE_SETTINGS_MAGIC;
+    p.version = 2;
+    memcpy(p.touch, in->touch, sizeof p.touch);
+    p.has_touch = in->touch_ok;
+    p.view = in->view;
+    p.format_top = in->format_top;
+    p.format_bottom = in->format_bottom;
+    p.averaging = in->averaging;
+    p.settle_us = in->settle_us;
+    p.edelay_ps = in->edelay_ps;
+    p.crc = storage_crc32(0, (const uint8_t *)&p, offsetof(struct page_v2, crc));
     memset(page, 0xFF, sizeof page);
-    memcpy(page, &s, sizeof s);
+    memcpy(page, &p, sizeof p);
     const char *why = engine_flash_write_page(FLASH_SETTINGS_PAGE, page);
     if (why) return why;
     const uint8_t *stored = engine_flash_map(FLASH_SETTINGS_PAGE);
-    if (!stored || memcmp(stored, &s, sizeof s) != 0) return "the settings didn't read back as written";
+    if (!stored || memcmp(stored, &p, sizeof p) != 0) return "the settings didn't read back as written";
     return 0;
 }
 
-bool storage_load_touch(int32_t a[6])
+void storage_load_settings(struct stored_settings *out)
 {
+    memset(out, 0, sizeof *out);
     const uint8_t *p = engine_flash_map(FLASH_SETTINGS_PAGE);
-    if (!p) return false;
-    struct settings s;
-    memcpy(&s, p, sizeof s);
-    if (s.magic != STORAGE_SETTINGS_MAGIC || s.version != 1 ||
-        storage_crc32(0, (const uint8_t *)&s, offsetof(struct settings, crc)) != s.crc)
-        return false;
-    memcpy(a, s.touch, sizeof s.touch);
-    return true;
+    if (!p) return;
+    uint32_t head[2];
+    memcpy(head, p, sizeof head);
+    if (head[0] != STORAGE_SETTINGS_MAGIC) return;
+    if (head[1] == 1) {
+        struct page_v1 v;
+        memcpy(&v, p, sizeof v);
+        if (storage_crc32(0, (const uint8_t *)&v, offsetof(struct page_v1, crc)) != v.crc) return;
+        memcpy(out->touch, v.touch, sizeof v.touch);
+        out->touch_ok = true;
+    } else if (head[1] == 2) {
+        struct page_v2 v;
+        memcpy(&v, p, sizeof v);
+        if (storage_crc32(0, (const uint8_t *)&v, offsetof(struct page_v2, crc)) != v.crc) return;
+        memcpy(out->touch, v.touch, sizeof v.touch);
+        out->touch_ok = v.has_touch != 0;
+        out->rest_ok = true;
+        out->view = v.view;
+        out->format_top = v.format_top;
+        out->format_bottom = v.format_bottom;
+        out->averaging = v.averaging;
+        out->settle_us = v.settle_us;
+        out->edelay_ps = v.edelay_ps;
+    }
 }

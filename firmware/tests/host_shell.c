@@ -90,6 +90,13 @@ static void cmd_dut(int argc, char **argv)
         return;
     }
 #endif
+#if IMAGE >= 5
+    /* `dut boot`: what a power-on does with the settings page (its touch calibration and settings). */
+    if (argc == 1 && strcmp(argv[0], "boot") == 0) {
+        ui_init();
+        return;
+    }
+#endif
     if (argc == 2 && strcmp(argv[0], "slow") == 0) {
         stub_slow_us = atoi(argv[1]);
         return;

@@ -84,7 +84,28 @@ static uint16_t cal_raw[4][2];
 static uint32_t message_until;     /* a message stays up until then (0: none) */
 static bool message_retry;         /* after it, the crosses again */
 
-void ui_init(void) { calibrated = storage_load_touch(coef); }
+void ui_init(void)
+{
+    struct stored_settings s;
+    storage_load_settings(&s);
+    calibrated = s.touch_ok;
+    if (calibrated) memcpy(coef, s.touch, sizeof coef);
+    if (!s.rest_ok) return;
+    plot_set_view(s.view < PLOT_VIEWS ? (enum plot_view)s.view : PLOT_VIEW_SWEEP);
+    if (s.format_top < PLOT_FORMATS) plot_set_format(0, (enum plot_format)s.format_top);
+    if (s.format_bottom < PLOT_FORMATS) plot_set_format(1, (enum plot_format)s.format_bottom);
+    if (s.averaging >= 1 && s.averaging <= SWEEP_MAX_AVERAGING) sweep_set_averaging(s.averaging);
+    if (s.settle_us >= 100 && s.settle_us <= 5000) engine_settle_us(s.settle_us);
+    plot_set_edelay(s.edelay_ps);
+}
+
+const char *ui_save_settings(void)
+{
+    struct stored_settings s = {calibrated, true, {0}, (uint8_t)plot_view(), (uint8_t)plot_format(0), (uint8_t)plot_format(1),
+                                sweep_averaging(), (uint16_t)engine_settle_us(0), plot_edelay()};
+    if (calibrated) memcpy(s.touch, coef, sizeof coef);
+    return storage_save_settings(&s);
+}
 
 static int screen_open(void);
 bool ui_owns_screen(void) { return cross_step >= 0 || message_until != 0 || screen_open(); }
@@ -206,8 +227,8 @@ static void finish_calibration(uint32_t now)
         show_message(now, "That didn't fit", "the fourth tap missed its cross: again", WARN, true);
         return;
     }
-    const char *why = storage_save_touch(a);
-    calibrated = true;
+    calibrated = true;  /* coef holds the new calibration already */
+    const char *why = ui_save_settings();
     show_message(now, "Touch calibrated", why ? why : "kept in flash", why ? WARN : WHITE, false);
 }
 
@@ -234,10 +255,10 @@ enum screen {
 };
 enum action {
     DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
-    DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP,
+    DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP, DO_KEEP,
 };
 static int format_slot;  /* the plot whose format is being chosen */
-enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN };
+enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY };
 
 struct button {
     const char *label;
@@ -378,6 +399,16 @@ static void build(enum screen s)
         value_text(&button[buttons - 1], plot_format_labels[plot_format(0)]);
         add("Bottom plot", DO_SLOT_FORMAT, 1, false);
         value_text(&button[buttons - 1], plot_format_labels[plot_format(1)]);
+        add("Delay", DO_FIELD, FIELD_DELAY, plot_edelay() != 0);
+        {
+            int32_t ps = plot_edelay();
+            char *v = button[buttons - 1].value;
+            size_t k = 0;
+            if (ps < 0) v[k++] = '-';
+            k += fmt_u32(v + k, (uint32_t)(ps < 0 ? -ps : ps));
+            memcpy(v + k, " ps", 4);
+        }
+        add("Keep settings", DO_KEEP, 0, false);
         add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
     case SCREEN_FORMAT:
@@ -452,14 +483,24 @@ static const char *const keys[5][4] = {
 #define KEY_GAP 10
 #define KEY_TOP 120
 
-static const char *const field_names[] = {"Start", "Stop", "Centre", "Span"};
+static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Electrical delay"};
+static bool negative;  /* the delay's sign, the keypad's +/- key */
+
+/* The keypad's unit column: frequencies, or the delay's units and its sign. */
+static const char *key_label(int r, int c)
+{
+    static const char *const delay_units[4] = {"ns", "ps", "+/-", 0};
+    return c == 3 && r < 4 && field == FIELD_DELAY ? delay_units[r] : keys[r][c];
+}
 
 static void draw_entry(void)
 {
     engine_screen_fill(0, 44, 800, 72, PLOT_BG);
     char b[24];
-    size_t k = strlen(entry);
-    memcpy(b, entry, k);
+    size_t k = 0;
+    if (field == FIELD_DELAY && negative) b[k++] = '-';
+    memcpy(b + k, entry, strlen(entry));
+    k += strlen(entry);
     b[k++] = '_';
     b[k] = 0;
     plot_text(KEY_X, 48, b, WHITE, PLOT_BG, 3);
@@ -468,11 +509,19 @@ static void draw_entry(void)
         return;
     }
     /* What it is now. */
-    uint32_t start = sweep_now.start, stop = sweep_now.stop;
-    uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start};
     memcpy(b, "now ", 4);
-    k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 3);
-    memcpy(b + k, " MHz", 5);
+    if (field == FIELD_DELAY) {
+        int32_t ps = plot_edelay();
+        k = 4;
+        if (ps < 0) b[k++] = '-';
+        k += fmt_u32(b + k, (uint32_t)(ps < 0 ? -ps : ps));
+        memcpy(b + k, " ps", 4);
+    } else {
+        uint32_t start = sweep_now.start, stop = sweep_now.stop;
+        uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start};
+        k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 3);
+        memcpy(b + k, " MHz", 5);
+    }
     plot_text(KEY_X, 90, b, DIM, PLOT_BG, 2);
 }
 
@@ -482,23 +531,26 @@ static void open_keypad(enum field f)
     field = f;
     entry[0] = 0;
     entry_error = 0;
+    negative = false;
     engine_screen_fill(0, 0, 800, PLOT_FOOTER_TOP, PLOT_BG);
-    char b[40];
+    char b[48];
     size_t k = strlen(field_names[f]);
     memcpy(b, field_names[f], k);
-    memcpy(b + k, " frequency: digits, then the unit", 34);
+    const char *rest = f == FIELD_DELAY ? ": digits, then ns or ps" : " frequency: digits, then the unit";
+    memcpy(b + k, rest, strlen(rest) + 1);
     plot_text(KEY_X, 16, b, DIM, PLOT_BG, 2);
     for (int r = 0; r < 5; r++)
         for (int c = 0; c < 4; c++) {
-            if (!keys[r][c]) continue;
+            const char *label = key_label(r, c);
+            if (!label) continue;
             uint16_t w = r == 4 ? 2 * KEY_W + KEY_GAP : KEY_W;
-            draw_button((uint16_t)(KEY_X + c * (KEY_W + KEY_GAP)), (uint16_t)(KEY_TOP + r * (KEY_H + KEY_GAP)), w, KEY_H, keys[r][c], 0, c == 3);
+            draw_button((uint16_t)(KEY_X + c * (KEY_W + KEY_GAP)), (uint16_t)(KEY_TOP + r * (KEY_H + KEY_GAP)), w, KEY_H, label, 0, c == 3);
         }
     draw_entry();
 }
 
-/* The entry in hertz with the unit's multiplier; false when it isn't a number. */
-static bool entry_hz(uint32_t unit, uint32_t *hz)
+/* The number typed; false when it isn't one. */
+static bool entry_value(double *out)
 {
     double v = 0, frac = 0;
     bool point = false, digits = false;
@@ -517,10 +569,8 @@ static bool entry_hz(uint32_t unit, uint32_t *hz)
             }
         }
     }
-    v *= unit;
-    if (!digits || v > 4e9) return false;
-    *hz = (uint32_t)(v + 0.5);
-    return true;
+    *out = v;
+    return digits;
 }
 
 /* The range the field's new value gives, or why not. */
@@ -544,6 +594,8 @@ static const char *apply_field(uint32_t hz)
         start = centre - hz / 2;
         stop = centre + hz / 2;
         break;
+    case FIELD_DELAY:
+        break;
     }
     if (start < ENGINE_MIN_HZ || stop > ENGINE_MAX_HZ) return "the analyser covers 0.05 to 3000 MHz";
     if (start > stop) return "the start must be below the stop";
@@ -556,23 +608,40 @@ static void keypad_tap(int16_t x, int16_t y)
     int c = (x - KEY_X) / (KEY_W + KEY_GAP), r = (y - KEY_TOP) / (KEY_H + KEY_GAP);
     if (x < KEY_X || y < KEY_TOP || r > 4 || c > 3) return;
     if (r == 4) c = c <= 1 ? 0 : 9;
-    if (c > 3 || !keys[r][c]) return;
-    const char *k = keys[r][c];
+    if (c > 3 || !key_label(r, c)) return;
+    const char *k = key_label(r, c);
+    enum screen back = field == FIELD_DELAY ? SCREEN_VIEW : SCREEN_RANGE;
     entry_error = 0;
     if (r == 4) {
-        open_menu(SCREEN_RANGE);
+        open_menu(back);
         return;
     }
-    if (c == 3) {
-        static const uint32_t units[] = {1000000000u, 1000000u, 1000u, 1u};
-        uint32_t hz;
-        if (!entry_hz(units[r], &hz)) {
+    if (c == 3 && field == FIELD_DELAY && r == 2) {
+        negative = !negative;  /* +/- */
+    } else if (c == 3) {
+        double v;
+        if (!entry_value(&v)) {
             entry_error = "not a number";
-        } else {
-            entry_error = apply_field(hz);
-            if (!entry_error) {
-                open_menu(SCREEN_RANGE);
+        } else if (field == FIELD_DELAY) {
+            double ps = v * (r == 0 ? 1000 : 1) * (negative ? -1 : 1);
+            if (ps > 100000 || ps < -100000) {
+                entry_error = "at most 100 ns either way";
+            } else {
+                plot_set_edelay((int32_t)(ps < 0 ? ps - 0.5 : ps + 0.5));
+                open_menu(back);
                 return;
+            }
+        } else {
+            static const double units[] = {1e9, 1e6, 1e3, 1};
+            double hz = v * units[r];
+            if (hz > 4e9) {
+                entry_error = "not a number";
+            } else {
+                entry_error = apply_field((uint32_t)(hz + 0.5));
+                if (!entry_error) {
+                    open_menu(back);
+                    return;
+                }
             }
         }
     } else if (k[0] == '<') {
@@ -894,6 +963,12 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
         case DO_MARKER_STEP:
             plot_marker_step(b->arg ? 1 : -1);
             break;
+        case DO_KEEP: {
+            const char *why = ui_save_settings();
+            note(why ? "Not kept" : "Settings kept", why ? why : "view, plots, averaging, settling, delay", why ? 0 : "loaded at power-on",
+                 SCREEN_VIEW);
+            return;
+        }
         case DO_SLOT_FORMAT:
             format_slot = (int)b->arg;
             open_menu(SCREEN_FORMAT);
