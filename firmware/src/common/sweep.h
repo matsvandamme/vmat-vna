@@ -69,6 +69,14 @@ void cal_reset(void);
  * receiver fails, or -2 when the host stopped it (a Ctrl-C): then the standard isn't taken. */
 int cal_take(enum cal_standard which);
 
+/* The same a point at a time (the screen's calibration, which mustn't hold up the shell):
+ * cal_begin, then cal_step until it returns 1 (taken) or -1 (the receiver failed, or another
+ * step began meanwhile: not taken); cal_abandon stops it, not taken. cal_progress: points done. */
+void cal_begin(enum cal_standard which);
+int cal_step(void);
+void cal_abandon(void);
+uint16_t cal_progress(void);
+
 /* Works the calibration out from what was taken and switches it on. Returns NULL, or why not. */
 const char *cal_done(void);
 

@@ -138,25 +138,53 @@ void cal_reset(void)
     done = on = false;
 }
 
-int cal_take(enum cal_standard which)
+static int taking = -1;      /* the standard being measured a point at a time, or -1 */
+static uint16_t take_point;
+
+void cal_begin(enum cal_standard which)
 {
-    if (which >= CAL_STANDARDS) return -1;
+    if (which >= CAL_STANDARDS) return;
     if (taken && !same(cal_sweep, sweep_now)) taken = 0;  /* a new range: a new set */
     cal_sweep = sweep_now;
     done = on = false;
-    bool transmission = which == CAL_THRU || which == CAL_ISOLN;
-    for (uint16_t i = 0; i < cal_sweep.points; i++) {
-        uint32_t f = sweep_frequency(cal_sweep.start, cal_sweep.stop, cal_sweep.points, i);
-        struct cplx s11, s21;
-        bool stopped = engine_stop_requested();
-        if (stopped || sweep_measure(f, transmission, &s11, &s21) != 0) {
-            taken &= (uint8_t)~(1u << which);
-            return stopped ? -2 : -1;
-        }
-        standard[which][i] = pack(transmission ? s21 : s11);
+    taken &= (uint8_t)~(1u << which);  /* its old readings are being replaced */
+    taking = which;
+    take_point = 0;
+}
+
+int cal_step(void)
+{
+    if (taking < 0) return -1;
+    bool transmission = taking == CAL_THRU || taking == CAL_ISOLN;
+    uint32_t f = sweep_frequency(cal_sweep.start, cal_sweep.stop, cal_sweep.points, take_point);
+    struct cplx s11, s21;
+    if (sweep_measure(f, transmission, &s11, &s21) != 0) {
+        taking = -1;
+        return -1;
     }
-    taken |= (uint8_t)(1u << which);
-    return 0;
+    standard[taking][take_point] = pack(transmission ? s21 : s11);
+    if (++take_point < cal_sweep.points) return 0;
+    taken |= (uint8_t)(1u << taking);
+    taking = -1;
+    return 1;
+}
+
+void cal_abandon(void) { taking = -1; }
+
+uint16_t cal_progress(void) { return take_point; }
+
+int cal_take(enum cal_standard which)
+{
+    if (which >= CAL_STANDARDS) return -1;
+    cal_begin(which);
+    for (;;) {
+        if (engine_stop_requested()) {
+            cal_abandon();
+            return -2;
+        }
+        int r = cal_step();
+        if (r) return r > 0 ? 0 : -1;
+    }
 }
 
 /* The error terms at calibration point i. */

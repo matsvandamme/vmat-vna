@@ -675,9 +675,9 @@ class Image5(Image4):
         self.assertEqual(self.vna.command("sweep"), ["885000000 905000000 201"])
         self.assertIn(self.rgb565(255, 120, 90), self.colours(self.screen(), 100, 90, 700, 106), "the reason, in red")
         self.press(*self.key(4, 0))  # cancel
-        # Pause from the menu; a tap beside the panel closes it.
+        # Pause from the menu (after Calibrate); a tap beside the panel closes it.
         self.press(*self.button(4))
-        self.press(*self.button(4))
+        self.press(*self.button(5))
         self.press(300, 200)
         self.vna.command("dut idle 30")
         before = self.screen()
@@ -688,6 +688,67 @@ class Image5(Image4):
         self.press(300, 200)
         self.vna.command("dut idle 1250")
         self.assertNotEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "closed")
+
+    MEASURE, OK, STOP_BUTTON = (270, 335), (400, 335), (400, 335)  # ui.c: the whole-screen pages' buttons
+
+    @staticmethod
+    def slot(n):
+        return 40 + (n % 4) * 185 + 85, 110 + (n // 4) * 110 + 45
+
+    def test_calibrating_from_the_screen(self):
+        self.calibrate_touch()
+        self.vna.command(f"sweep {self.START} {self.STOP} {self.POINTS}")
+        self.press(300, 200)  # the menu
+        self.press(*self.button(4))  # Calibrate
+        # Stopped part-way, a standard isn't taken.
+        self.vna.command("dut open")
+        self.press(*self.button(0))
+        self.press(*self.MEASURE)
+        self.vna.command("dut idle 30")
+        self.press(*self.STOP_BUTTON)
+        self.assertEqual(self.vna.device_calibration(), [], "the open stopped: not taken")
+        # Open, short, load and through, each measured from the screen.
+        for n, dut in enumerate(["open", "short", "load", "thru"]):
+            self.vna.command(f"dut {dut}")
+            self.press(*self.button(n))
+            if n == 0 and SCREENSHOT:
+                self.save(self.screen(), SCREENSHOT.replace(".png", "-measure.png"))
+            self.press(*self.MEASURE)
+            self.vna.command(f"dut idle {self.POINTS + 5}")
+            self.assertEqual(self.screen()(780, self.button(n)[1]), self.rgb565(40, 70, 130), f"{dut} taken")
+        self.press(*self.button(4))  # Done
+        self.press(*self.OK)
+        self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
+        self.vna.command("dut antenna")
+        self.assertNear(self.vna.sweep(self.START, self.STOP, self.POINTS), 5e-3, "corrected through the calibration made on the screen")
+        self.vna.command(f"sweep {self.START} {self.STOP} {self.POINTS}")
+        # Kept in slot 2, then again (replacing it takes a second tap), reset, and loaded back.
+        # (After Done the Calibrate menu is still up.)
+        self.press(*self.button(5))  # More
+        self.press(*self.button(1))  # Save in a slot
+        if SCREENSHOT:
+            self.save(self.screen(), SCREENSHOT.replace(".png", "-slots.png"))
+        self.press(*self.slot(2))
+        self.press(*self.OK)
+        self.press(*self.button(1))
+        self.press(*self.slot(2))
+        self.assertEqual(self.screen()(self.slot(2)[0], self.slot(2)[1] + 40), self.rgb565(40, 70, 130), "replace? asked")
+        self.press(*self.slot(2))
+        self.press(*self.OK)
+        self.press(*self.button(4))  # Reset
+        self.assertEqual(self.vna.device_calibration(), [])
+        self.press(*self.button(2))  # Load a slot
+        self.press(*self.slot(2))
+        self.press(*self.OK)
+        self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
+        self.assertEqual(self.vna.command("sweep"), [f"{self.START} {self.STOP} {self.POINTS}"])
+        # An empty slot says so.
+        self.press(300, 200)
+        self.press(*self.button(4))
+        self.press(*self.button(5))
+        self.press(*self.button(2))
+        self.press(*self.slot(5))
+        self.assertIn(self.rgb565(240, 240, 240), self.colours(self.screen(), 200, 115, 600, 140), "a note")
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

@@ -32,6 +32,10 @@ int storage_recall(int slot, const char **why);
 const char *storage_save_touch(const int32_t a[6]);
 bool storage_load_touch(int32_t a[6]);
 
+/* What a slot holds, from its header, for choosing one: 0 one of this firmware's calibrations (its
+ * sweep and standards), 1 empty, 2 the stock firmware's, -1 damaged or another version. */
+int storage_slot_info(int slot, uint32_t *start, uint32_t *stop, uint16_t *points, uint8_t *taken);
+
 /* CRC-32 (the zlib one), for the tests too. */
 uint32_t storage_crc32(uint32_t crc, const uint8_t *p, uint32_t n);
 

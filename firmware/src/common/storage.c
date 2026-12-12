@@ -122,6 +122,23 @@ int storage_recall(int slot, const char **why)
     return *why ? -1 : 0;
 }
 
+int storage_slot_info(int slot, uint32_t *start, uint32_t *stop, uint16_t *points, uint8_t *taken)
+{
+    if (slot < 0 || slot >= STORAGE_SLOTS) return -1;
+    const uint8_t *p = engine_flash_map(slot_address(slot));
+    if (!p) return 1;
+    struct header h;
+    memcpy(&h, p, sizeof h);
+    if (h.magic == 0x434F4E86u) return 2;  /* the stock firmware's */
+    if (h.magic != STORAGE_MAGIC) return 1;
+    if (h.version != STORAGE_VERSION || h.points < SWEEP_MIN_POINTS || h.points > SWEEP_MAX_POINTS || h.stop < h.start) return -1;
+    *start = h.start;
+    *stop = h.stop;
+    *points = h.points;
+    *taken = h.taken;
+    return 0;
+}
+
 /* ---- image 5's settings page ---- */
 
 struct settings {

@@ -77,7 +77,7 @@ static bool started_by_press;  /* the press that started the calibration isn't a
 
 /* The calibration screen: the crosses to tap, the fourth to check the first three's answer. */
 static const int16_t cross[4][2] = {{80, 80}, {720, 80}, {80, 400}, {720, 400}};
-static int cal_step = -1;          /* the cross being tapped, or -1 */
+static int cross_step = -1;          /* the cross being tapped, or -1 */
 static uint16_t cal_raw[4][2];
 static uint32_t message_until;     /* a message stays up until then (0: none) */
 static bool message_retry;         /* after it, the crosses again */
@@ -85,7 +85,7 @@ static bool message_retry;         /* after it, the crosses again */
 void ui_init(void) { calibrated = storage_load_touch(coef); }
 
 static int screen_open(void);
-bool ui_owns_screen(void) { return cal_step >= 0 || message_until != 0 || screen_open(); }
+bool ui_owns_screen(void) { return cross_step >= 0 || message_until != 0 || screen_open(); }
 
 bool ui_touch_calibrated(int32_t a[6])
 {
@@ -105,6 +105,7 @@ static void map(uint16_t rx, uint16_t ry, int16_t *x, int16_t *y)
 
 static void text_center(uint16_t y, const char *s, uint16_t color, uint8_t scale)
 {
+    while (scale > 1 && strlen(s) * 8 * scale > 790) scale--;
     uint16_t w = (uint16_t)(strlen(s) * 8 * scale);
     plot_text((uint16_t)((800 - w) / 2), y, s, color, PLOT_BG, scale);
 }
@@ -122,27 +123,30 @@ static void draw_cal_screen(void)
     text_center(176, "Touch calibration", WHITE, 3);
     char b[48];
     memcpy(b, "Tap the centre of the cross: ", 29);
-    b[29] = (char)('1' + cal_step);
+    b[29] = (char)('1' + cross_step);
     memcpy(b + 30, " of 4", 6);
     text_center(220, b, DIM, 2);
-    if (cal_step > 0) {
+    if (cross_step > 0) {
         /* The last tap's raw reading, so a controller that doesn't answer shows. */
         size_t k = 0;
         memcpy(b, "last tap: raw ", 14);
         k = 14;
-        k += fmt_u32(b + k, cal_raw[cal_step - 1][0]);
+        k += fmt_u32(b + k, cal_raw[cross_step - 1][0]);
         b[k++] = ' ';
-        k += fmt_u32(b + k, cal_raw[cal_step - 1][1]);
+        k += fmt_u32(b + k, cal_raw[cross_step - 1][1]);
         b[k] = 0;
         text_center(252, b, DIM, 2);
     }
-    draw_cross(cross[cal_step][0], cross[cal_step][1], 15, WHITE);
-    engine_screen_fill((uint16_t)(cross[cal_step][0] - 1), (uint16_t)(cross[cal_step][1] - 1), 3, 3, WARN);
+    draw_cross(cross[cross_step][0], cross[cross_step][1], 15, WHITE);
+    engine_screen_fill((uint16_t)(cross[cross_step][0] - 1), (uint16_t)(cross[cross_step][1] - 1), 3, 3, WARN);
 }
+
+static void end_menus(void);
 
 void ui_start_touch_calibration(void)
 {
-    cal_step = 0;
+    end_menus();
+    cross_step = 0;
     message_until = 0;
     plot_hold(true);
     draw_cal_screen();
@@ -183,7 +187,7 @@ static void show_message(uint32_t now, const char *line1, const char *line2, uin
 static void finish_calibration(uint32_t now)
 {
     int32_t a[6];
-    cal_step = -1;
+    cross_step = -1;
     if (!solve(a)) {
         show_message(now, "That didn't work", "the taps were too close together: again", WARN, true);
         return;
@@ -220,8 +224,12 @@ static void finish_calibration(uint32_t now)
 #define FACE PLOT_RGB(28, 28, 28)
 #define CHOSEN PLOT_RGB(40, 70, 130)
 
-enum screen { SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_AVG, SCREEN_KEYPAD };
-enum action { DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG };
+/* The panel's menus, then the screens that take the whole screen. */
+enum screen {
+    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
+    SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
+};
+enum action { DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS };
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN };
 
 struct button {
@@ -258,6 +266,14 @@ static void value_mhz(struct button *b, uint32_t hz)
 
 static void value_u32(struct button *b, uint32_t v) { b->value[fmt_u32(b->value, v)] = 0; }
 
+static void value_text(struct button *b, const char *s)
+{
+    size_t n = strlen(s);
+    if (n > sizeof b->value - 1) n = sizeof b->value - 1;
+    memcpy(b->value, s, n);
+    b->value[n] = 0;
+}
+
 static void build(enum screen s)
 {
     buttons = 0;
@@ -267,11 +283,35 @@ static void build(enum screen s)
         add("Points", DO_OPEN, SCREEN_POINTS, false);
         value_u32(&button[buttons - 1], sweep_now.points);
         add("View", DO_OPEN, SCREEN_VIEW, false);
-        memcpy(button[buttons - 1].value, plot_view_names[plot_view()], strlen(plot_view_names[plot_view()]) + 1);
+        value_text(&button[buttons - 1], plot_view_names[plot_view()]);
         add("Average", DO_OPEN, SCREEN_AVG, false);
         value_u32(&button[buttons - 1], sweep_averaging());
+        add("Calibrate", DO_OPEN, SCREEN_CAL, false);
+        value_text(&button[buttons - 1], cal_is_on() ? "on" : cal_is_done() ? "off" : "none");
         add(running ? "Pause" : "Run", DO_RUN, 0, !running);
         add("Close", DO_CLOSE, 0, false);
+        break;
+    case SCREEN_CAL: {
+        /* The standards, chosen once taken over this sweep; Done chosen once worked out. */
+        struct sweep_settings r = cal_range();
+        uint8_t t = r.start == sweep_now.start && r.stop == sweep_now.stop && r.points == sweep_now.points ? cal_taken() : 0;
+        add("Open", DO_STANDARD, CAL_OPEN, t & (1u << CAL_OPEN));
+        add("Short", DO_STANDARD, CAL_SHORT, t & (1u << CAL_SHORT));
+        add("Load", DO_STANDARD, CAL_LOAD, t & (1u << CAL_LOAD));
+        add("Through", DO_STANDARD, CAL_THRU, t & (1u << CAL_THRU));
+        add("Done", DO_DONE, 0, cal_is_done());
+        add("More", DO_OPEN, SCREEN_CAL2, false);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    }
+    case SCREEN_CAL2:
+        add("Isolation", DO_STANDARD, CAL_ISOLN, cal_taken() & (1u << CAL_ISOLN));
+        add("Save in a slot", DO_SLOTS, 1, false);
+        add("Load a slot", DO_SLOTS, 0, false);
+        add("Correction", DO_CORRECTION, 0, false);
+        value_text(&button[buttons - 1], cal_is_on() ? "on" : "off");
+        add("Reset", DO_RESET, 0, false);
+        add("Back", DO_OPEN, SCREEN_CAL, false);
         break;
     case SCREEN_RANGE: {
         uint32_t start = sweep_now.start, stop = sweep_now.stop;
@@ -333,8 +373,8 @@ static void draw_menu(void)
 
 static void open_menu(enum screen s)
 {
-    if (screen_now == SCREEN_KEYPAD) {
-        /* From the keypad: the plot again, then the panel over its right side. */
+    if (screen_now >= SCREEN_KEYPAD) {
+        /* From a whole-screen one: the plot again, then the panel over its right side. */
         plot_hold(false);
         plot_hold(true);
     } else if (screen_now == SCREEN_NONE) {
@@ -498,6 +538,226 @@ static void keypad_tap(int16_t x, int16_t y)
     draw_entry();
 }
 
+/* ---- calibrating from the screen ---- */
+
+/* The buttons of a whole-screen page (measuring, the slots, a note): where, and what they do. */
+enum hit_action { HIT_MEASURE, HIT_CANCEL, HIT_STOP, HIT_SLOT, HIT_OK };
+struct hit {
+    uint16_t x, y, w, h;
+    uint8_t action;
+    int8_t arg;
+};
+static struct hit hits[9];
+static int nhits;
+static enum cal_standard measuring_what;
+static bool measuring;
+static uint16_t drawn_progress;
+static bool saving;            /* the slots page: keeping a calibration, or loading one */
+static int replace_slot = -1;  /* a slot already holding something, tapped once: tap again to replace */
+static enum screen note_back;
+
+static const char *const standard_names[CAL_STANDARDS] = {"Open", "Short", "Load", "Through", "Isolation"};
+static const char *const standard_hints[CAL_STANDARDS] = {
+    "Put the open on port 1", "Put the short on port 1", "Put the load on port 1",
+    "Join port 1 to port 2 with the through", "Put loads on port 1 and port 2",
+};
+
+static void hit_button(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const char *label, const char *value, bool chosen,
+                       uint8_t action, int8_t arg)
+{
+    draw_button(x, y, w, h, label, value, chosen);
+    hits[nhits++] = (struct hit){x, y, w, h, action, arg};
+}
+
+static void whole_screen(const char *title)
+{
+    nhits = 0;
+    engine_screen_fill(0, 0, 800, PLOT_FOOTER_TOP, PLOT_BG);
+    text_center(40, title, WHITE, 3);
+}
+
+/* "768.000 - 968.000 MHz, 301 points" */
+static void range_text(char *b, struct sweep_settings r)
+{
+    size_t k = fmt_fixed(b, r.start / 1e6, 3);
+    memcpy(b + k, " - ", 3);
+    k += 3;
+    k += fmt_fixed(b + k, r.stop / 1e6, 3);
+    memcpy(b + k, " MHz, ", 6);
+    k += 6;
+    k += fmt_u32(b + k, r.points);
+    memcpy(b + k, " points", 8);
+}
+
+static void open_measure(enum cal_standard which)
+{
+    screen_now = SCREEN_MEASURE;
+    measuring_what = which;
+    measuring = false;
+    whole_screen(standard_names[which]);
+    text_center(110, standard_hints[which], WHITE, 2);
+    char b[48];
+    range_text(b, sweep_now);
+    text_center(140, b, DIM, 2);
+    hit_button(160, 300, 220, 70, "Measure", 0, true, HIT_MEASURE, 0);
+    hit_button(420, 300, 220, 70, "Cancel", 0, false, HIT_CANCEL, 0);
+}
+
+static void draw_progress(void)
+{
+    uint16_t total = cal_range().points, done_points = cal_progress();
+    engine_screen_fill(100, 220, 600, 28, EDGE);
+    engine_screen_fill(102, 222, 596, 24, FACE);
+    if (total) engine_screen_fill(102, 222, (uint16_t)(596u * done_points / total), 24, CHOSEN);
+    drawn_progress = done_points;
+}
+
+static void start_measuring(void)
+{
+    cal_begin(measuring_what);
+    measuring = true;
+    nhits = 0;
+    engine_screen_fill(0, 170, 800, 230, PLOT_BG);
+    text_center(186, "Measuring", DIM, 2);
+    draw_progress();
+    hit_button(290, 300, 220, 70, "Stop", 0, false, HIT_STOP, 0);
+}
+
+static enum screen cal_menu_of(enum cal_standard which) { return which == CAL_ISOLN ? SCREEN_CAL2 : SCREEN_CAL; }
+
+static void note(const char *title, const char *line1, const char *line2, enum screen back)
+{
+    screen_now = SCREEN_NOTE;
+    note_back = back;
+    whole_screen(title);
+    if (line1) text_center(120, line1, WHITE, 2);
+    if (line2) text_center(150, line2, DIM, 2);
+    hit_button(290, 300, 220, 70, "OK", 0, true, HIT_OK, 0);
+}
+
+/* A message from the calibration ("cal done: needs ...") without its command's name. */
+static const char *bare(const char *why)
+{
+    const char *colon = strchr(why, ':');
+    return colon && colon[1] == ' ' && colon - why < 12 ? colon + 2 : why;
+}
+
+static void measure_step(void)
+{
+    int r = cal_step();
+    if (r == 0) {
+        uint16_t total = cal_range().points;
+        if (cal_progress() - drawn_progress >= (total > 50 ? total / 50 : 1)) draw_progress();
+        return;
+    }
+    measuring = false;
+    if (r > 0) open_menu(cal_menu_of(measuring_what));
+    else note("Not measured", "the receiver didn't answer, or the host", "began a calibration step meanwhile", cal_menu_of(measuring_what));
+}
+
+static void draw_slots(void)
+{
+    whole_screen(saving ? "Keep the calibration in a slot" : "Load a slot");
+    for (int i = 0; i < STORAGE_SLOTS; i++) {
+        uint32_t a = 0, b = 0;
+        uint16_t points = 0;
+        uint8_t t = 0;
+        int k = storage_slot_info(i, &a, &b, &points, &t);
+        char label[8] = "Slot 0", value[16];
+        label[5] = (char)('0' + i);
+        if (k == 0) {
+            size_t n = fmt_u32(value, a / 1000000);
+            value[n++] = '-';
+            n += fmt_u32(value + n, (b + 500000) / 1000000);
+            value[n] = 0;
+        } else {
+            const char *v = k == 1 ? "empty" : k == 2 ? "stock" : "damaged";
+            memcpy(value, v, strlen(v) + 1);
+        }
+        if (i == replace_slot) memcpy(value, "replace?", 9);
+        hit_button((uint16_t)(40 + (i % 4) * 185), (uint16_t)(110 + (i / 4) * 110), 170, 90, label, value, i == replace_slot, HIT_SLOT,
+                   (int8_t)i);
+    }
+    hit_button(40 + 3 * 185, 220, 170, 90, "Cancel", 0, false, HIT_CANCEL, 0);
+    if (saving) {
+        char b[48];
+        range_text(b, cal_range());
+        text_center(350, b, DIM, 2);
+    }
+}
+
+static void open_slots(bool save)
+{
+    if (save && !cal_is_done()) {
+        note("Nothing to keep", "work the calibration out first:", "Calibrate, then Done", SCREEN_CAL2);
+        return;
+    }
+    screen_now = SCREEN_SLOTS;
+    saving = save;
+    replace_slot = -1;
+    draw_slots();
+}
+
+static void slot_tap(int slot)
+{
+    char line[24] = "slot 0";
+    line[5] = (char)('0' + slot);
+    uint32_t a, b;
+    uint16_t points;
+    uint8_t t;
+    int k = storage_slot_info(slot, &a, &b, &points, &t);
+    if (saving) {
+        if (k != 1 && replace_slot != slot) {
+            /* It holds a calibration (ours or the stock firmware's): a second tap replaces it. */
+            replace_slot = slot;
+            draw_slots();
+            return;
+        }
+        const char *why = storage_save(slot);
+        note(why ? "Not kept" : "Kept", why ? bare(why) : line, 0, SCREEN_CAL2);
+        return;
+    }
+    const char *why;
+    int r = storage_recall(slot, &why);
+    if (r == 0) {
+        char b2[48];
+        range_text(b2, sweep_now);
+        note("Loaded", line, b2, SCREEN_NONE);
+    } else if (r == 1) {
+        note("Nothing loaded", k == 2 ? "that slot is the stock firmware's" : "that slot is empty", 0, SCREEN_CAL2);
+    } else {
+        note("Not loaded", bare(why), 0, SCREEN_CAL2);
+    }
+}
+
+static void whole_tap(int16_t x, int16_t y)
+{
+    for (int i = 0; i < nhits; i++) {
+        struct hit *h = &hits[i];
+        if (x < h->x || y < h->y || x >= h->x + h->w || y >= h->y + h->h) continue;
+        switch (h->action) {
+        case HIT_MEASURE:
+            start_measuring();
+            return;
+        case HIT_STOP:
+            cal_abandon();
+            measuring = false;
+            open_menu(cal_menu_of(measuring_what));
+            return;
+        case HIT_CANCEL:
+            open_menu(screen_now == SCREEN_SLOTS ? SCREEN_CAL2 : cal_menu_of(measuring_what));
+            return;
+        case HIT_SLOT:
+            slot_tap(h->arg);
+            return;
+        case HIT_OK:
+            if (note_back == SCREEN_NONE) close_menu();
+            else open_menu(note_back);
+            return;
+        }
+    }
+}
+
 static void menu_tap(int16_t x, int16_t y, uint32_t now)
 {
     menu_touched = now;
@@ -507,6 +767,10 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
     }
     if (screen_now == SCREEN_KEYPAD) {
         keypad_tap(x, y);
+        return;
+    }
+    if (screen_now > SCREEN_KEYPAD) {
+        whole_tap(x, y);
         return;
     }
     if (x < PANEL_X) {
@@ -538,6 +802,24 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
         case DO_AVG:
             sweep_set_averaging((uint8_t)b->arg);
             break;
+        case DO_STANDARD:
+            open_measure((enum cal_standard)b->arg);
+            return;
+        case DO_DONE: {
+            const char *why = cal_done();
+            if (why) note("Not worked out", bare(why), 0, SCREEN_CAL);
+            else note("Calibration on", "worked out from the standards measured;", "More, then Save in a slot, keeps it", SCREEN_CAL);
+            return;
+        }
+        case DO_RESET:
+            cal_reset();
+            break;
+        case DO_CORRECTION:
+            cal_enable(!cal_is_on());
+            break;
+        case DO_SLOTS:
+            open_slots(b->arg != 0);
+            return;
         }
         open_menu(screen_now);  /* the same menu, showing the new choice */
         return;
@@ -545,6 +827,14 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
 }
 
 static int screen_open(void) { return screen_now != SCREEN_NONE; }
+
+/* Whatever menu or page is up goes, and a standard being measured is abandoned. */
+static void end_menus(void)
+{
+    if (measuring) cal_abandon();
+    measuring = false;
+    screen_now = SCREEN_NONE;
+}
 
 static void touch_step(uint32_t now)
 {
@@ -561,10 +851,10 @@ static void touch_step(uint32_t now)
         if (++downs == 2 && !pressed) {
             /* Pressed: two readings in a row. */
             pressed = true;
-            if (cal_step >= 0) {
+            if (cross_step >= 0) {
                 started_by_press = false;
-                cal_raw[cal_step][0] = rx;
-                cal_raw[cal_step][1] = ry;
+                cal_raw[cross_step][0] = rx;
+                cal_raw[cross_step][1] = ry;
             } else if (message_until) {
                 /* a tap while a message is up waits for it */
             } else if (!calibrated) {
@@ -583,8 +873,8 @@ static void touch_step(uint32_t now)
         pressed = false;
         if (started_by_press) {
             started_by_press = false;
-        } else if (cal_step >= 0) {
-            if (++cal_step == 4) finish_calibration(now);
+        } else if (cross_step >= 0) {
+            if (++cross_step == 4) finish_calibration(now);
             else draw_cal_screen();
         }
     }
@@ -601,7 +891,8 @@ void ui_poll(uint32_t now)
             plot_hold(false);
         }
     }
-    if (screen_now != SCREEN_NONE && now - menu_touched > MENU_IDLE_MS) close_menu();
+    if (measuring) measure_step();
+    else if (screen_now != SCREEN_NONE && now - menu_touched > MENU_IDLE_MS) close_menu();
     if (!ui_owns_screen()) own_step(now);
 }
 
