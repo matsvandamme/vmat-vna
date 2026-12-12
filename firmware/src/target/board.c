@@ -20,6 +20,12 @@ static bool crystal = true;
 
 bool board_has_crystal(void) { return crystal; }
 
+uint8_t board_buttons(void)
+{
+    uint16_t in = gpio_port_read(GPIOC);
+    return (uint8_t)(((in >> 7) & 1) | (((in >> 8) & 1) << 1) | (((in >> 9) & 1) << 2));
+}
+
 uint32_t millis(void) { return ticks; }
 
 void delay_ms(uint32_t ms)
@@ -124,6 +130,9 @@ void board_init(void)
     gpio_set_mode(GPIOE, GPIO_MODE_OUTPUT_2_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, GPIO1);
     gpio_set(GPIOD, GPIO6);
     gpio_set_mode(GPIOD, GPIO_MODE_OUTPUT_2_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, GPIO6);
+    /* The buttons: inputs with pull-downs, high while pressed (docs/firmware-hardware.md, section 8). */
+    gpio_set_mode(GPIOC, GPIO_MODE_INPUT, GPIO_CNF_INPUT_PULL_UPDOWN, GPIO7 | GPIO8 | GPIO9);
+    gpio_clear(GPIOC, GPIO7 | GPIO8 | GPIO9);
 
     /* 1 kHz tick. */
     uint32_t hz = crystal ? 72000000 : 8000000;

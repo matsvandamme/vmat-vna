@@ -67,6 +67,25 @@ static void footer(void)
 }
 #endif
 
+#if IMAGE >= 5
+/* The middle button steps through the views. A button counts once it reads the same twice,
+ * 10 ms apart; it acts when pressed. */
+static void buttons(void)
+{
+    static uint32_t next;
+    static uint8_t last, stable;
+    if (millis() < next) return;
+    next = millis() + 10;
+    uint8_t now = board_buttons();
+    if (now == last && now != stable) {
+        uint8_t pressed = (uint8_t)(now & ~stable);
+        stable = now;
+        if (pressed & BUTTON_MIDDLE) plot_set_view((enum plot_view)((plot_view() + 1) % PLOT_VIEWS));
+    }
+    last = now;
+}
+#endif
+
 static void status(void)
 {
 #if IMAGE >= 5
@@ -157,6 +176,9 @@ int main(void)
             shell_input((char)c);
             continue;
         }
+#if IMAGE >= 5
+        buttons();
+#endif
         if (millis() >= next) {
             next = millis() + 500;
             status();

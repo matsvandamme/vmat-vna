@@ -1,6 +1,8 @@
 /* The sweep screen (image 5), drawn without a frame buffer: the analyser has 64 KB of RAM and the
- * screen 768 KB. Each plot is drawn a column at a time (grid, trace and marker composed in a
- * column of pixels, then sent), and text a character at a time. */
+ * screen 768 KB. The plots and the Smith chart are drawn a column at a time (grid, trace and
+ * marker composed in a column of pixels, then sent), and text a character at a time. The
+ * analyser's core has no floating-point unit, so the Smith chart's circles and trace are worked
+ * out per column in whole numbers, in sixteenths of a pixel. */
 #include "plot.h"
 
 #include <math.h>
@@ -26,12 +28,13 @@ void plot_impedance(struct cplx g, double *r, double *x)
 
 #if IMAGE >= 5
 
+const char *const plot_view_names[PLOT_VIEWS] = {"sweep", "smith"};
+
 #define SCREEN_WIDTH 800
 #define TEXT_COLOR PLOT_RGB(240, 240, 240)
 #define DIM_COLOR PLOT_RGB(150, 150, 150)
 #define RAW_COLOR PLOT_RGB(255, 120, 90)
 #define CORRECTED_COLOR PLOT_RGB(124, 155, 255)
-#define MARKER_COLOR PLOT_RGB(240, 240, 240)
 
 #define S11_DIVISION 21
 #define SWR_DIVISION 20
@@ -41,16 +44,24 @@ void plot_impedance(struct cplx g, double *r, double *x)
 #define READOUT_Y (XLABEL_Y + 24)
 /* Each plot's name above it, in its trace's colour. */
 #define TITLE_ABOVE 20
-/* Rows are kept in eighths of a pixel. */
+/* The Smith view's readout, right of the chart. */
+#define PANEL_X 464
+/* Rows in the sweep view are kept in eighths of a pixel; the Smith chart works in sixteenths. */
 #define SUB 8
+#define Q 16
+/* A reflection as kept: 1.0 is 8192. */
+#define GAMMA_ONE 8192
+#define TWO_PI 6.283185307179586
 
 static bool shown;
 static uint32_t draw_ms;
+static enum plot_view view = PLOT_VIEW_SWEEP;
+static int scales_for = -1;  /* the view whose fixed parts are on the screen */
 
 /* What the screen shows: one scan, or the parts of a sweep taken one after the other (each
- * starting a step after the last one ended), up to PLOT_MAX_POINTS. Each point's row in the two
- * plots, and the point of lowest SWR. */
-static int16_t row_s11_at[PLOT_MAX_POINTS], row_swr_at[PLOT_MAX_POINTS];
+ * starting a step after the last one ended), up to PLOT_MAX_POINTS. Each point's reflection, and
+ * the point of lowest SWR. */
+static int16_t gamma_re[PLOT_MAX_POINTS], gamma_im[PLOT_MAX_POINTS];
 static uint16_t count;
 static uint32_t first_hz, last_hz;
 static double step_hz;
@@ -58,9 +69,13 @@ static bool shown_raw;
 static uint16_t best;
 static double best_g;
 static struct cplx best_gamma;
+/* Worked out from the reflections for the view being drawn: rows in the two plots, or the
+ * Smith chart's x and y. */
+static int16_t at_a[PLOT_MAX_POINTS], at_b[PLOT_MAX_POINTS];
 
 bool plot_shown(void) { return shown; }
 uint32_t plot_draw_ms(void) { return draw_ms; }
+enum plot_view plot_view(void) { return view; }
 
 uint16_t plot_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale)
 {
@@ -84,8 +99,26 @@ uint16_t plot_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t 
 
 static uint16_t text_width(const char *s, uint8_t scale) { return (uint16_t)(strlen(s) * 8 * scale); }
 
+static uint16_t text_right(uint16_t right, uint16_t y, const char *s, uint16_t fg)
+{
+    return plot_text((uint16_t)(right - text_width(s, 2)), y, s, fg, PLOT_BG, 2);
+}
+
 /* A frequency in MHz with three decimals. */
 static size_t fmt_mhz(char *b, uint32_t hz) { return fmt_fixed(b, hz / 1e6, 3); }
+
+static size_t put(char *b, size_t k, const char *s)
+{
+    size_t n = strlen(s);
+    memcpy(b + k, s, n + 1);
+    return k + n;
+}
+
+static double magnitude(uint16_t i) { return hypot(gamma_re[i], gamma_im[i]) / GAMMA_ONE; }
+
+static uint32_t frequency_of(uint16_t i) { return (uint32_t)lround(first_hz + step_hz * i); }
+
+/* ---- the sweep view: |S11| in dB above, the SWR below ---- */
 
 /* Where |S11| and the SWR fall in their plots: rows from the top, inside the plot, in eighths. */
 static int16_t row_s11(double g)
@@ -142,7 +175,7 @@ static void draw_plot(uint16_t top, int height, int division, const int16_t *y, 
         bool line = c % X_DIVISION == 0;
         for (int r = 0; r < height; r++) column[r] = line || r % division == 0 ? PLOT_GRID : PLOT_BG;
         if (c == marker)
-            for (int r = 1; r < height; r += 3) column[r] = MARKER_COLOR;
+            for (int r = 1; r < height; r += 3) column[r] = PLOT_MARKER;
         int lo, hi;
         trace_rows(y, c, height, &lo, &hi);
         for (int r = lo; r <= hi; r++) column[r] = color;
@@ -150,25 +183,246 @@ static void draw_plot(uint16_t top, int height, int division, const int16_t *y, 
     }
 }
 
-/* What doesn't change between sweeps: the plots' names and scales. */
-static void draw_scales(void)
+static void sweep_scales(void)
 {
-    engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_FOOTER_TOP, PLOT_BG);
     plot_text(PLOT_LEFT, PLOT_S11_TOP - TITLE_ABOVE, "|S11| in dB", PLOT_S11_COLOR, PLOT_BG, 2);
     plot_text(PLOT_LEFT, PLOT_SWR_TOP - TITLE_ABOVE, "SWR", PLOT_SWR_COLOR, PLOT_BG, 2);
+    text_right(PLOT_LEFT + PLOT_WIDTH, PLOT_S11_TOP - TITLE_ABOVE, "Middle button: Smith", DIM_COLOR);
     static const char *const db[] = {"0", "-10", "-20", "-30", "-40"};
-    for (int k = 0; k < 5; k++) {
-        uint16_t w = text_width(db[k], 2);
-        plot_text((uint16_t)(PLOT_LEFT - 6 - w), (uint16_t)(PLOT_S11_TOP + k * 2 * S11_DIVISION - 8), db[k], DIM_COLOR, PLOT_BG, 2);
-    }
+    for (int k = 0; k < 5; k++) text_right(PLOT_LEFT - 6, (uint16_t)(PLOT_S11_TOP + k * 2 * S11_DIVISION - 8), db[k], DIM_COLOR);
     static const char *const swr[] = {"5", "4", "3", "2", "1"};
-    for (int k = 0; k < 5; k++) {
-        uint16_t w = text_width(swr[k], 2);
-        plot_text((uint16_t)(PLOT_LEFT - 6 - w), (uint16_t)(PLOT_SWR_TOP + k * 2 * SWR_DIVISION - 8), swr[k], DIM_COLOR, PLOT_BG, 2);
+    for (int k = 0; k < 5; k++) text_right(PLOT_LEFT - 6, (uint16_t)(PLOT_SWR_TOP + k * 2 * SWR_DIVISION - 8), swr[k], DIM_COLOR);
+}
+
+static void draw_sweep_view(void)
+{
+    for (uint16_t i = 0; i < count; i++) {
+        double g = magnitude(i);
+        at_a[i] = row_s11(g);
+        at_b[i] = row_swr(g);
+    }
+    int marker = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(count - 1));
+    draw_plot(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, PLOT_S11_COLOR, marker);
+    draw_plot(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, PLOT_SWR_COLOR, marker);
+
+    /* The frequency axis: start, centre and stop. */
+    char b[64];
+    engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
+    uint32_t f[3] = {first_hz, (uint32_t)lround((first_hz + (double)last_hz) / 2), last_hz};
+    for (int i = 0; i < 3; i++) {
+        b[fmt_mhz(b, f[i])] = 0;
+        uint16_t w = text_width(b, 2);
+        uint16_t x = (uint16_t)(PLOT_LEFT + i * (PLOT_WIDTH - 1) / 2);
+        x = i == 0 ? x : i == 1 ? (uint16_t)(x - w / 2) : (uint16_t)(x - w + 1);
+        plot_text(x, XLABEL_Y, b, DIM_COLOR, PLOT_BG, 2);
+    }
+
+    /* The lowest SWR, where it is and the impedance there. */
+    double r, x;
+    plot_impedance(best_gamma, &r, &x);
+    double swr = best_g < 0.999 ? (1 + best_g) / (1 - best_g) : 999;
+    size_t k = put(b, 0, "Lowest SWR ");
+    k += fmt_fixed(b + k, swr, 2);
+    k = put(b, k, " at ");
+    k += fmt_mhz(b + k, frequency_of(best));
+    k = put(b, k, " MHz, ");
+    k += fmt_fixed(b + k, r, 1);
+    k = put(b, k, x < -0.05 ? " - j" : " + j");
+    k += fmt_fixed(b + k, fabs(x), 1);
+    put(b, k, " ohm");
+    engine_screen_fill(0, READOUT_Y, SCREEN_WIDTH, 16, PLOT_BG);
+    plot_text(8, READOUT_Y, b, TEXT_COLOR, PLOT_BG, 2);
+}
+
+/* ---- the Smith view ---- */
+
+static uint32_t isqrt(uint32_t v)
+{
+    uint32_t r = 0, bit = 1u << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return r;
+}
+
+/* A circle of the chart, in sixteenths of a pixel; `clip`: only its part inside the chart. */
+struct ring {
+    int32_t x, y, r;
+    uint16_t color;
+    bool clip;
+};
+
+#define RINGS 16
+static int rings(struct ring *out)
+{
+    static const double values[] = {0.2, 0.5, 1, 2, 5};
+    const double R = PLOT_SMITH_R * (double)Q, cx = PLOT_SMITH_X * (double)Q, cy = PLOT_SMITH_Y * (double)Q;
+    int n = 0;
+    out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)R, PLOT_EDGE, false};
+    for (int i = 0; i < 5; i++) {
+        double v = values[i];
+        /* Resistance v: centre (v / (1 + v), 0), radius 1 / (1 + v). */
+        out[n++] = (struct ring){(int32_t)lround(cx + R * v / (1 + v)), (int32_t)cy, (int32_t)lround(R / (1 + v)), PLOT_GRID, false};
+        /* Reactance +v and -v: centre (1, +-1 / v), radius 1 / v, inside the chart only. */
+        out[n++] = (struct ring){(int32_t)lround(cx + R), (int32_t)lround(cy - R / v), (int32_t)lround(R / v), PLOT_GRID, true};
+        out[n++] = (struct ring){(int32_t)lround(cx + R), (int32_t)lround(cy + R / v), (int32_t)lround(R / v), PLOT_GRID, true};
+    }
+    return n;
+}
+
+/* Sets rows from y0 to y1 (sixteenths, either order) in a column of the chart, in a colour; with
+ * `clip`, only inside the chart's outer circle. */
+static void mark(uint16_t *column, int c, int32_t y0, int32_t y1, uint16_t color, bool clip, int thick)
+{
+    if (y0 > y1) {
+        int32_t t = y0;
+        y0 = y1;
+        y1 = t;
+    }
+    int lo = (int)((y0 + Q / 2) >> 4), hi = (int)((y1 + Q / 2) >> 4) + thick;
+    if (lo < PLOT_SMITH_Y - PLOT_SMITH_R) lo = PLOT_SMITH_Y - PLOT_SMITH_R;
+    if (hi > PLOT_SMITH_Y + PLOT_SMITH_R) hi = PLOT_SMITH_Y + PLOT_SMITH_R;
+    int dx = c - PLOT_SMITH_X;
+    for (int py = lo; py <= hi; py++) {
+        int i = py - (PLOT_SMITH_Y - PLOT_SMITH_R);
+        if (i < 0 || i > 2 * PLOT_SMITH_R) continue;
+        int dy = py - PLOT_SMITH_Y;
+        if (clip && dx * dx + dy * dy > PLOT_SMITH_R * PLOT_SMITH_R) continue;
+        column[i] = color;
     }
 }
 
-static uint32_t frequency_of(uint16_t i) { return (uint32_t)lround(first_hz + step_hz * i); }
+/* A circle where it crosses column c: each half (above and below its centre) from its height at
+ * the column's left edge to the right one, through its top or bottom when that is inside. */
+static void ring_column(uint16_t *column, int c, const struct ring *g)
+{
+    int32_t xl = c * Q - Q / 2, xr = c * Q + Q / 2;
+    if (xr < g->x - g->r || xl > g->x + g->r) return;
+    int32_t ys[4];
+    int n = 0;
+    int32_t edges[2] = {xl, xr};
+    for (int e = 0; e < 2; e++) {
+        int32_t d = edges[e] - g->x;
+        if (d < -g->r || d > g->r) continue;
+        ys[n++] = (int32_t)isqrt((uint32_t)g->r * (uint32_t)g->r - (uint32_t)(d * d));
+    }
+    if ((g->x - g->r >= xl && g->x - g->r <= xr) || (g->x + g->r >= xl && g->x + g->r <= xr)) ys[n++] = 0;  /* its side */
+    if (g->x >= xl && g->x <= xr) ys[n++] = g->r;                                                          /* its top */
+    int32_t lo = ys[0], hi = ys[0];
+    for (int i = 1; i < n; i++) {
+        if (ys[i] < lo) lo = ys[i];
+        if (ys[i] > hi) hi = ys[i];
+    }
+    mark(column, c, g->y - hi, g->y - lo, g->color, g->clip, 0);
+    mark(column, c, g->y + lo, g->y + hi, g->color, g->clip, 0);
+}
+
+static void draw_smith_chart(void)
+{
+    struct ring ring[RINGS];
+    int n = rings(ring);
+    /* Each point's place on the chart, in sixteenths; one outside the chart (a raw reading can
+     * be) is drawn on its edge. */
+    for (uint16_t i = 0; i < count; i++) {
+        int32_t re = gamma_re[i], im = gamma_im[i];
+        uint32_t m = isqrt((uint32_t)(re * re) + (uint32_t)(im * im));
+        if (m > GAMMA_ONE) {
+            re = re * GAMMA_ONE / (int32_t)m;
+            im = im * GAMMA_ONE / (int32_t)m;
+        }
+        at_a[i] = (int16_t)(PLOT_SMITH_X * Q + re * (PLOT_SMITH_R * Q) / GAMMA_ONE);
+        at_b[i] = (int16_t)(PLOT_SMITH_Y * Q - im * (PLOT_SMITH_R * Q) / GAMMA_ONE);
+    }
+    int mx = (at_a[best] + Q / 2) >> 4, my = (at_b[best] + Q / 2) >> 4;
+    uint16_t column[2 * PLOT_SMITH_R + 1];
+    for (int c = PLOT_SMITH_X - PLOT_SMITH_R; c <= PLOT_SMITH_X + PLOT_SMITH_R; c++) {
+        for (int i = 0; i <= 2 * PLOT_SMITH_R; i++) column[i] = PLOT_BG;
+        mark(column, c, PLOT_SMITH_Y * Q, PLOT_SMITH_Y * Q, PLOT_GRID, true, 0);  /* the real axis */
+        for (int k = n - 1; k >= 0; k--) ring_column(column, c, &ring[k]);       /* the outer circle last */
+        /* The trace: each stretch between two points, where it crosses this column. */
+        int32_t xl = c * Q - Q / 2, xr = c * Q + Q / 2;
+        for (uint16_t i = 0; i + 1 < count; i++) {
+            int32_t x0 = at_a[i], x1 = at_a[i + 1], y0 = at_b[i], y1 = at_b[i + 1];
+            if ((x0 < xl && x1 < xl) || (x0 > xr && x1 > xr)) continue;
+            if (x0 == x1) {
+                mark(column, c, y0, y1, PLOT_S11_COLOR, false, 1);
+                continue;
+            }
+            int32_t a = x0 < x1 ? x0 : x1, b = x0 < x1 ? x1 : x0;
+            int32_t from = a > xl ? a : xl, to = b < xr ? b : xr;
+            int32_t ya = y0 + (y1 - y0) * (from - x0) / (x1 - x0), yb = y0 + (y1 - y0) * (to - x0) / (x1 - x0);
+            mark(column, c, ya, yb, PLOT_S11_COLOR, false, 1);
+        }
+        /* The marker: a small square round the point of lowest SWR. */
+        int d = c - mx;
+        if (d >= -5 && d <= 5) {
+            if (d == -5 || d == 5) {
+                mark(column, c, (my - 5) * Q, (my + 5) * Q, PLOT_MARKER, false, 0);
+            } else {
+                mark(column, c, (my - 5) * Q, (my - 5) * Q, PLOT_MARKER, false, 0);
+                mark(column, c, (my + 5) * Q, (my + 5) * Q, PLOT_MARKER, false, 0);
+            }
+        }
+        engine_screen_blit((uint16_t)c, PLOT_SMITH_Y - PLOT_SMITH_R, 1, 2 * PLOT_SMITH_R + 1, column);
+    }
+}
+
+static void smith_scales(void)
+{
+    plot_text(PANEL_X, 400, "Middle button:", DIM_COLOR, PLOT_BG, 2);
+    plot_text(PANEL_X, 424, "sweep view", DIM_COLOR, PLOT_BG, 2);
+    plot_text(PANEL_X, 40, "Smith chart, 50 ohm", PLOT_S11_COLOR, PLOT_BG, 2);
+}
+
+static void panel_line(int line, const char *label, const char *value)
+{
+    uint16_t y = (uint16_t)(104 + 26 * line);
+    uint16_t x = plot_text(PANEL_X, y, label, DIM_COLOR, PLOT_BG, 2);
+    x = plot_text(x, y, value, TEXT_COLOR, PLOT_BG, 2);
+    if (x < SCREEN_WIDTH) engine_screen_fill(x, y, (uint16_t)(SCREEN_WIDTH - x), 16, PLOT_BG);
+}
+
+static void draw_smith_view(void)
+{
+    draw_smith_chart();
+    /* The point of lowest SWR: frequency, SWR, return loss, impedance, and what it is like. */
+    double r, x;
+    plot_impedance(best_gamma, &r, &x);
+    double swr = best_g < 0.999 ? (1 + best_g) / (1 - best_g) : 999;
+    double f = frequency_of(best);
+    char b[32];
+    plot_text(PANEL_X, 72, "Lowest SWR", DIM_COLOR, PLOT_BG, 2);
+    put(b, fmt_mhz(b, (uint32_t)f), " MHz");
+    panel_line(0, "", b);
+    b[fmt_fixed(b, swr, 2)] = 0;
+    panel_line(1, "SWR  ", b);
+    put(b, fmt_fixed(b, best_g > 1e-5 ? -20 * log10(best_g) : 100, 1), " dB");
+    panel_line(2, "RL   ", b);
+    put(b, fmt_fixed(b, r, 1), " ohm");
+    panel_line(3, "R    ", b);
+    size_t k = put(b, 0, x < -0.05 ? "-" : "+");
+    put(b, k + fmt_fixed(b + k, fabs(x), 1), " ohm");
+    panel_line(4, "X    ", b);
+    /* The reactance as the part that would give it at this frequency. */
+    if (fabs(x) < 0.05) {
+        panel_line(5, "", "no reactance");
+    } else if (x > 0) {
+        put(b, fmt_fixed(b, x / (TWO_PI * f) * 1e9, 2), " nH");
+        panel_line(5, "L    ", b);
+    } else {
+        put(b, fmt_fixed(b, 1 / (TWO_PI * f * -x) * 1e12, 2), " pF");
+        panel_line(5, "C    ", b);
+    }
+}
+
+/* ---- both views ---- */
 
 /* Takes in the scan just made: the next part of the sweep on the screen, or a new sweep. */
 static void take(bool raw)
@@ -188,9 +442,10 @@ static void take(bool raw)
     }
     for (uint16_t i = 0; i < n; i++, count++) {
         sweep_data(0, i, &v);
+        double re = v.re * GAMMA_ONE, im = v.im * GAMMA_ONE;
+        gamma_re[count] = (int16_t)(re > 32767 ? 32767 : re < -32767 ? -32767 : lround(re));
+        gamma_im[count] = (int16_t)(im > 32767 ? 32767 : im < -32767 ? -32767 : lround(im));
         double g = hypot(v.re, v.im);
-        row_s11_at[count] = row_s11(g);
-        row_swr_at[count] = row_swr(g);
         if (g < best_g) {
             best_g = g;
             best = count;
@@ -200,67 +455,48 @@ static void take(bool raw)
     last_hz = sweep_now.stop;
 }
 
-void plot_sweep(bool raw)
+static void draw(void)
 {
     uint32_t began = engine_millis();
-    struct cplx v;
-    if (sweep_data(0, 0, &v) < 2) return;
-    take(raw);
-    if (!shown) draw_scales();
+    if (scales_for != (int)view) {
+        engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_FOOTER_TOP, PLOT_BG);
+        if (view == PLOT_VIEW_SMITH) smith_scales();
+        else sweep_scales();
+        scales_for = (int)view;
+    }
     shown = true;
 
     /* The header: the range, the points, and whether the readings are corrected. */
     char b[64];
     size_t k = fmt_mhz(b, first_hz);
-    memcpy(b + k, " - ", 3);
-    k += 3;
+    k = put(b, k, " - ");
     k += fmt_mhz(b + k, last_hz);
-    memcpy(b + k, " MHz, ", 6);
-    k += 6;
+    k = put(b, k, " MHz, ");
     k += fmt_u32(b + k, count);
-    memcpy(b + k, " points", 8);
+    put(b, k, " points");
     engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_S11_TOP - TITLE_ABOVE - 4, PLOT_BG);
     plot_text(8, HEADER_Y, b, TEXT_COLOR, PLOT_BG, 2);
     const char *state = shown_raw ? "RAW" : "CORRECTED";
-    plot_text((uint16_t)(SCREEN_WIDTH - 8 - text_width(state, 2)), HEADER_Y, state, shown_raw ? RAW_COLOR : CORRECTED_COLOR, PLOT_BG, 2);
+    text_right(SCREEN_WIDTH - 8, HEADER_Y, state, shown_raw ? RAW_COLOR : CORRECTED_COLOR);
 
-    /* The plots, with the marker on the point of lowest SWR. */
-    int marker = (int)lroundf((float)best * (PLOT_WIDTH - 1) / (float)(count - 1));
-    draw_plot(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, row_s11_at, PLOT_S11_COLOR, marker);
-    draw_plot(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, row_swr_at, PLOT_SWR_COLOR, marker);
-
-    /* The frequency axis: start, centre and stop. */
-    engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    uint32_t f[3] = {first_hz, (uint32_t)lround((first_hz + (double)last_hz) / 2), last_hz};
-    for (int i = 0; i < 3; i++) {
-        b[fmt_mhz(b, f[i])] = 0;
-        uint16_t w = text_width(b, 2);
-        uint16_t x = (uint16_t)(PLOT_LEFT + i * (PLOT_WIDTH - 1) / 2);
-        x = i == 0 ? x : i == 1 ? (uint16_t)(x - w / 2) : (uint16_t)(x - w + 1);
-        plot_text(x, XLABEL_Y, b, DIM_COLOR, PLOT_BG, 2);
-    }
-
-    /* The lowest SWR, where it is and the impedance there. */
-    double r, x;
-    plot_impedance(best_gamma, &r, &x);
-    double swr = best_g < 0.999 ? (1 + best_g) / (1 - best_g) : 999;
-    memcpy(b, "Lowest SWR ", 11);
-    k = 11;
-    k += fmt_fixed(b + k, swr, 2);
-    memcpy(b + k, " at ", 4);
-    k += 4;
-    k += fmt_mhz(b + k, frequency_of(best));
-    memcpy(b + k, " MHz, ", 6);
-    k += 6;
-    k += fmt_fixed(b + k, r, 1);
-    memcpy(b + k, x < -0.05 ? " - j" : " + j", 4);
-    k += 4;
-    k += fmt_fixed(b + k, fabs(x), 1);
-    memcpy(b + k, " ohm", 5);
-    engine_screen_fill(0, READOUT_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    plot_text(8, READOUT_Y, b, TEXT_COLOR, PLOT_BG, 2);
-
+    if (view == PLOT_VIEW_SMITH) draw_smith_view();
+    else draw_sweep_view();
     draw_ms = engine_millis() - began;
+}
+
+void plot_sweep(bool raw)
+{
+    struct cplx v;
+    if (sweep_data(0, 0, &v) < 2) return;
+    take(raw);
+    draw();
+}
+
+void plot_set_view(enum plot_view v)
+{
+    if (v >= PLOT_VIEWS || v == view) return;
+    view = v;
+    if (count >= 2) draw();
 }
 
 #endif

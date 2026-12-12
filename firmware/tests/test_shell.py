@@ -526,6 +526,49 @@ class Image5(Image4):
         again = self.screen()
         self.assertTrue(all(whole(x, y) == again(x, y) for y in range(0, 480, 3) for x in range(0, 800, 3)))
 
+    def save(self, px, path):
+        rgb = bytearray()
+        for y in range(self.HEIGHT):
+            for x in range(self.WIDTH):
+                v = px(x, y)
+                rgb += bytes(((v >> 11) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31))
+        with open(path, "wb") as f:
+            f.write(vna.png(self.WIDTH, self.HEIGHT, bytes(rgb)))
+
+    def test_the_smith_view(self):
+        self.assertEqual(self.vna.command("view"), ["sweep"], "the sweep view to begin with")
+        self.assertIn("usage: view", " ".join(self.vna.command("view polar")))
+        self.calibrate()
+        sweep = self.vna.sweep(self.START, self.STOP, self.POINTS)
+        self.assertEqual(self.vna.command("view smith"), [])
+        self.assertEqual(self.vna.command("view"), ["smith"])
+        px = self.screen()
+        cx, cy, r = 232, 244, 208  # plot.h
+        edge, grid, trace, marker = self.rgb565(130, 130, 130), self.rgb565(60, 60, 60), self.rgb565(255, 214, 10), self.rgb565(240, 240, 240)
+        self.assertEqual(px(cx + r, cy), edge, "where every circle meets, the outer one drawn last")
+        self.assertEqual(px(cx - r, cy), edge, "the outer circle's left")
+        self.assertEqual(px(cx, cy - r), edge, "its top")
+        self.assertEqual(px(cx + r // 2, cy), grid, "the real axis")
+        self.assertEqual(px(cx - r - 3, cy - 100), 0, "outside the chart")
+        # The trace, and the marker square round the point of lowest SWR.
+        self.assertIn(trace, self.colours(px, cx - r, cy - r, cx + r + 1, cy + r + 1))
+        best = min(sweep.s11, key=abs)
+        mx, my = round(cx + best.real * r), round(cy - best.imag * r)
+        self.assertEqual(px(mx - 5, my), marker, "the marker's left side")
+        self.assertEqual(px(mx + 5, my - 5), marker, "a corner")
+        # The readout beside it, and the view kept for the next scan.
+        self.assertIn(self.rgb565(240, 240, 240), self.colours(px, 464, 100, 800, 260))
+        if SCREENSHOT:
+            self.save(px, SCREENSHOT.replace(".png", "-smith.png"))
+        self.vna.command("dut open")
+        self.vna.sweep(self.START, self.STOP, self.POINTS)
+        px = self.screen()
+        self.assertEqual(px(cx - r, cy), edge, "still the Smith view")
+        self.assertIn(trace, self.colours(px, cx + r - 30, cy - 120, cx + r + 1, cy + 120), "an open sits on the right edge")
+        self.vna.command("view sweep")
+        px = self.screen()
+        self.assertEqual(px(self.LEFT + 72, self.S11_TOP + 100), grid, "back to the plots (the open runs along their top)")
+
     def test_a_raw_scan_says_so(self):
         self.vna.command("scan 800000000 940000000 101 23")  # bit 16: raw
         px = self.screen()

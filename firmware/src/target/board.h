@@ -12,6 +12,10 @@ void board_init(void);
  * USB can't work. */
 bool board_has_crystal(void);
 
+/* The three buttons, PC7, PC8 (the middle one) and PC9: bits 0 to 2, set while pressed. */
+#define BUTTON_MIDDLE 2
+uint8_t board_buttons(void);
+
 uint32_t millis(void);
 void delay_ms(uint32_t ms);
 /* Busy wait of about `us` microseconds at 72 MHz. */

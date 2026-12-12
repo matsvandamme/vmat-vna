@@ -1,6 +1,7 @@
-/* The sweep screen (image 5): the last scan as |S11| in dB and as SWR, with its range, whether the
- * readings are corrected, and the point of lowest SWR. It draws through engine_screen_fill and
- * engine_screen_blit only, so the host tests draw the same screen into memory. */
+/* The sweep screen (image 5): the last sweep as |S11| in dB and SWR, or on a Smith chart, with its
+ * range, whether the readings are corrected, and the point of lowest SWR. It draws through
+ * engine_screen_fill and engine_screen_blit only, so the host tests draw the same screen into
+ * memory. */
 #ifndef PLOT_H
 #define PLOT_H
 
@@ -9,29 +10,41 @@
 
 #include "engine.h"
 
-/* The screen's layout, in pixels. */
+/* The sweep view's layout, in pixels. */
 #define PLOT_LEFT 64
 #define PLOT_WIDTH 721  /* ten divisions of 72 pixels, both edges included */
 #define PLOT_S11_TOP 48
 #define PLOT_S11_HEIGHT 169  /* 0 to -40 dB, 5 dB a division of 21 pixels */
 #define PLOT_SWR_TOP 242
 #define PLOT_SWR_HEIGHT 161  /* SWR 1 to 5, 0.5 a division of 20 pixels */
+/* The Smith chart's centre and radius. */
+#define PLOT_SMITH_X 232
+#define PLOT_SMITH_Y 244
+#define PLOT_SMITH_R 208
 #define PLOT_FOOTER_TOP 460  /* the status line below the sweep screen, drawn by the firmware */
 
 #define PLOT_RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
 #define PLOT_BG PLOT_RGB(0, 0, 0)
 #define PLOT_GRID PLOT_RGB(60, 60, 60)
+#define PLOT_EDGE PLOT_RGB(130, 130, 130)    /* the Smith chart's outer circle */
 #define PLOT_S11_COLOR PLOT_RGB(255, 214, 10)
 #define PLOT_SWR_COLOR PLOT_RGB(64, 200, 255)
+#define PLOT_MARKER PLOT_RGB(240, 240, 240)
 
 /* The most points the screen keeps of a sweep taken in parts (as VMAT VNA takes one of more
  * than 201 points): the app's largest sweep. */
 #define PLOT_MAX_POINTS 1601
 
+enum plot_view { PLOT_VIEW_SWEEP, PLOT_VIEW_SMITH, PLOT_VIEWS };
+extern const char *const plot_view_names[PLOT_VIEWS];
+
 /* Draws the last scan: data array 0 over sweep_now. A scan that starts one step after the last
  * one ended, with the same step, is the next part of the same sweep, and the screen shows the
  * parts together. raw: the readings are uncorrected. */
 void plot_sweep(bool raw);
+/* The view, and changing it: the sweep is drawn again in the new one when there is one. */
+enum plot_view plot_view(void);
+void plot_set_view(enum plot_view v);
 /* The impedance a reflection G means, on 50 ohm: R and X. */
 void plot_impedance(struct cplx g, double *r, double *x);
 /* Whether the sweep screen is up, and how long its last drawing took. */

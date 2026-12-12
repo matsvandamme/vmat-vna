@@ -477,6 +477,23 @@ static void cmd_ifsign(int argc, char **argv)
 #endif
 
 #if IMAGE >= 5
+/* `view [sweep|smith]`: what the screen shows the sweep as (the middle button steps through
+ * them too); without a word it prints the view. */
+static void cmd_view(int argc, char **argv)
+{
+    if (argc == 0) {
+        out_line(plot_view_names[plot_view()]);
+        return;
+    }
+    for (int v = 0; argc == 1 && v < PLOT_VIEWS; v++) {
+        if (strcmp(argv[0], plot_view_names[v]) == 0) {
+            plot_set_view((enum plot_view)v);
+            return;
+        }
+    }
+    out_line("usage: view [sweep|smith]");
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -519,6 +536,7 @@ const struct shell_cmd commands[] = {
 #endif
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
+    {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
 #endif
 #if IMAGE >= 4
     {"save", "usage: save {id}", cmd_save},
