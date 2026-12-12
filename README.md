@@ -3,13 +3,13 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration on the Mac or in the analyser, tuning, kept sweeps to compare against, limit lines, logging over time, filter, cable and component read-outs, and firmware updates: over USB with the open firmware, through the analyser's drive with any other), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API. A new open firmware is being written; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration on the Mac or in the analyser, tuning, kept sweeps to compare against, limit lines, logging over time, filter, cable and component read-outs, and firmware updates: over USB with the open firmware, through the analyser's drive with any other), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API, and a new open firmware for the analyser itself; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 
 This project is for the **NanoVNA-F V2** made by SYSJOINT: 4.3-inch screen, metal case, 50 kHz to 3 GHz. It is not for the NanoRFE "NanoVNA V2" (S-A-A-2, V2 Plus, V2 Plus4), which is a different device with a different protocol, and other NanoVNA models are refused.
 
-Developed and tested on one unit with stock firmware **0.6.0**.
+Developed and tested on one unit, with the stock firmware **0.6.0** and with the open firmware in [firmware/](firmware/README.md).
 
 ## The app
 
@@ -28,6 +28,7 @@ Native SwiftUI, macOS 14 or later. Plug the analyser in and the app finds it, co
 - **Cable**: a cable on port 1, open or shorted at its far end: its length from the phase (for a velocity factor, or the velocity factor from a known length), its loss, and the reflections along it in the time domain.
 - **Component**: a part on port 1, read at the active marker: impedance, series and parallel equivalents with L or C, Q, and the resonances in the sweep.
 - **Bands**: 433 MHz, 868 MHz, 2.4 GHz and the full range, plus up to four of your own: the + button keeps the range being swept.
+- **Firmware**: Analyser › Update Firmware… installs an update.bin: over USB in about 15 seconds with the open firmware (no button), or through the analyser's drive in update mode with any other, the stock one included. Analyser › Files on the Analyser… fetches and deletes the sweeps the open firmware saved on the analyser.
 - **More than 301 points**: up to 1601, stitched from several scans.
 - **Averaging** over 2 to 16 sweeps, for less noise.
 - **Port extension** (Calibrate tool): with a cable after the calibration plane, its delay and loss are taken out, so the readings are of what is at its end rather than of the cable too. Give its length or delay, or fit an open or short at its end and let the app read them.
@@ -182,7 +183,7 @@ No device needed: the driver tests, in Swift and in Python, talk to stand-ins th
 
 ## Firmware
 
-A new open firmware for this board is in [firmware/](firmware/README.md) (GPL). Its first two images ran on the analyser on 2026-12-11 and the stock firmware went back on afterwards; image 3 (sweeps and a calibration, compatible with this app) ran on it too, and image 4 (seven save slots in the analyser's flash) is built and tested on the Mac. What is known about the board: [docs/firmware-study.md](docs/firmware-study.md) (recovery, update path, pin map) and [docs/firmware-hardware.md](docs/firmware-hardware.md) (receiver, synthesizers, display, storage, and the bench results). SYSJOINT's firmware images are not part of this repository.
+A new open firmware for this board is in [firmware/](firmware/README.md) (GPL-3.0-or-later), running on the analyser it was developed on: the sweep on its own screen as plots or a Smith chart, markers, calibration and seven save slots from the touch screen, averaging, sweeps saved as Touchstone files on the analyser's drive, and updates over USB without the button. Against the stock 0.6.0 on the same analyser it sweeps 1.3 to 1.8 times as fast, with 6 dB less S11 noise below 1 GHz and the same dynamic range ([the comparison](firmware/bench/2026-12-12-compare/README.md)). It installs, and the stock firmware goes back on, through the analyser's own update drive; nothing is ever written to its bootloader. What is known about the board: [docs/firmware-study.md](docs/firmware-study.md) (recovery, update path, pin map) and [docs/firmware-hardware.md](docs/firmware-hardware.md) (receiver, synthesizers, display, storage, and the bench results). SYSJOINT's firmware images are not part of this repository.
 
 ## Protocol notes
 
@@ -190,4 +191,4 @@ What the device does with each command, as measured: [docs/device-protocol.md](d
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Made by VMAT. Not affiliated with SYSJOINT.
+The app, the command-line tool and the MCP server: MIT, see [LICENSE](LICENSE). The firmware in [firmware/](firmware/): GPL-3.0-or-later, see [firmware/LICENSE](firmware/LICENSE). Made by VMAT. Not affiliated with SYSJOINT.
