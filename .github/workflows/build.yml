@@ -1,0 +1,101 @@
+# Builds the app and the open firmware and runs every test (./test.sh), on each push to main and
+# each pull request. Nothing here needs the analyser: the tests use stand-ins on pseudo-terminals.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Arm GNU toolchain the development Mac uses, from Arm's own package registry. The checksum
+  # is the one Arm publishes beside the tarball (.sha256asc).
+  ARM_TOOLCHAIN: 16.2.rel1
+  ARM_TOOLCHAIN_FILE: arm-gnu-toolchain-16.2.rel1-darwin-arm64-arm-none-eabi.tar.xz
+  ARM_TOOLCHAIN_SHA256: 1660cffd8c92f8d57b3f04149c80604a3b5825c7cefa998f2f346a4d599ed29a
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  build:
+    # Apple silicon, like the development Mac.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tools
+        run: |
+          sw_vers
+          swiftc --version
+          python3 --version
+
+      # mtools reads the firmware's drive in the drive tests; QEMU runs the images' smoke test.
+      - name: mtools and QEMU
+        run: brew install mtools qemu
+
+      - name: Cache the Arm toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/arm-gnu-toolchain
+          key: arm-gnu-toolchain-${{ env.ARM_TOOLCHAIN }}-darwin-arm64-${{ env.ARM_TOOLCHAIN_SHA256 }}
+
+      # Unpacked into ~/Applications/arm-gnu-toolchain, where firmware/Makefile, firmware/test.sh and
+      # test.sh look for it; test.sh skips the firmware's tests when it isn't there.
+      - name: Arm toolchain
+        run: |
+          mkdir -p ~/.cache/arm-gnu-toolchain ~/Applications/arm-gnu-toolchain
+          cd ~/.cache/arm-gnu-toolchain
+          if [ ! -f "$ARM_TOOLCHAIN_FILE" ]; then
+            curl -fsSL --retry 3 -o "$ARM_TOOLCHAIN_FILE" \
+              "https://gitlab.arm.com/api/v4/projects/10698/packages/generic/gnu-toolchain/$ARM_TOOLCHAIN/$ARM_TOOLCHAIN_FILE"
+          fi
+          echo "$ARM_TOOLCHAIN_SHA256  $ARM_TOOLCHAIN_FILE" | shasum -a 256 -c -
+          tar -xJf "$ARM_TOOLCHAIN_FILE" -C ~/Applications/arm-gnu-toolchain
+          ~/Applications/arm-gnu-toolchain/arm-gnu-toolchain-*/bin/arm-none-eabi-gcc --version
+
+      # libopencm3 at the commit tools/fetch-libopencm3.sh pins, built with this toolchain.
+      - name: Cache libopencm3
+        uses: actions/cache@v6
+        with:
+          path: firmware/third_party
+          key: libopencm3-${{ hashFiles('firmware/tools/fetch-libopencm3.sh') }}-arm-${{ env.ARM_TOOLCHAIN }}
+
+      - name: Build the app
+        run: ./build.sh --no-install
+
+      - name: Build the firmware
+        run: make -C firmware
+
+      - name: Test
+        run: ./test.sh
+
+      - name: Zip the app
+        run: ditto -c -k --keepParent "build/VMAT VNA.app" build/VMAT-VNA.zip
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: VMAT-VNA
+          path: build/VMAT-VNA.zip
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: |
+            build/firmware/image*/update.bin
+            build/firmware/image*/update.bin.sha256
+          retention-days: 14
+          if-no-files-found: error
