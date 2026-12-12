@@ -84,7 +84,8 @@ static bool message_retry;         /* after it, the crosses again */
 
 void ui_init(void) { calibrated = storage_load_touch(coef); }
 
-bool ui_owns_screen(void) { return cal_step >= 0 || message_until != 0; }
+static int screen_open(void);
+bool ui_owns_screen(void) { return cal_step >= 0 || message_until != 0 || screen_open(); }
 
 bool ui_touch_calibrated(int32_t a[6])
 {
@@ -204,17 +205,346 @@ static void finish_calibration(uint32_t now)
     show_message(now, "Touch calibrated", why ? why : "kept in flash", why ? WARN : WHITE, false);
 }
 
-/* A tap once calibrated: a small mark where it landed, with its place. */
-static void tap(int16_t x, int16_t y)
+/* ---- menus ---- */
+
+/* A panel of buttons on the right of the screen (the plot stays beside it, not drawn while the
+ * panel is up), and a keypad for frequencies over the whole screen. */
+#define PANEL_X 600
+#define PANEL_W 200
+#define BUTTON_H 56
+#define BUTTON_GAP 6
+#define BUTTON_TOP 8
+#define MAX_BUTTONS 7
+#define MENU_IDLE_MS 30000  /* untouched this long, a menu closes */
+#define EDGE PLOT_RGB(100, 100, 100)
+#define FACE PLOT_RGB(28, 28, 28)
+#define CHOSEN PLOT_RGB(40, 70, 130)
+
+enum screen { SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_AVG, SCREEN_KEYPAD };
+enum action { DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG };
+enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN };
+
+struct button {
+    const char *label;
+    char value[16];
+    uint8_t action;
+    uint32_t arg;
+    bool chosen;
+};
+
+static enum screen screen_now = SCREEN_NONE;
+static struct button button[MAX_BUTTONS];
+static int buttons;
+static uint32_t menu_touched;
+static enum field field;
+static char entry[16];
+static const char *entry_error;
+
+static void add(const char *label, uint8_t action, uint32_t arg, bool chosen)
 {
-    draw_cross(x, y, 6, WHITE);
-    char b[16];
-    size_t k = fmt_u32(b, (uint32_t)(x < 0 ? 0 : x));
-    b[k++] = ',';
-    k += fmt_u32(b + k, (uint32_t)(y < 0 ? 0 : y));
-    b[k] = 0;
-    if (x >= 0 && y >= 0 && x + 8 + 8 * (int)k < 800 && y + 8 < 480) plot_text((uint16_t)(x + 8), (uint16_t)(y + 8), b, WHITE, PLOT_BG, 1);
+    struct button *b = &button[buttons++];
+    b->label = label;
+    b->value[0] = 0;
+    b->action = action;
+    b->arg = arg;
+    b->chosen = chosen;
 }
+
+static void value_mhz(struct button *b, uint32_t hz)
+{
+    size_t k = fmt_fixed(b->value, hz / 1e6, 3);
+    memcpy(b->value + k, " MHz", 5);
+}
+
+static void value_u32(struct button *b, uint32_t v) { b->value[fmt_u32(b->value, v)] = 0; }
+
+static void build(enum screen s)
+{
+    buttons = 0;
+    switch (s) {
+    case SCREEN_MAIN:
+        add("Range", DO_OPEN, SCREEN_RANGE, false);
+        add("Points", DO_OPEN, SCREEN_POINTS, false);
+        value_u32(&button[buttons - 1], sweep_now.points);
+        add("View", DO_OPEN, SCREEN_VIEW, false);
+        memcpy(button[buttons - 1].value, plot_view_names[plot_view()], strlen(plot_view_names[plot_view()]) + 1);
+        add("Average", DO_OPEN, SCREEN_AVG, false);
+        value_u32(&button[buttons - 1], sweep_averaging());
+        add(running ? "Pause" : "Run", DO_RUN, 0, !running);
+        add("Close", DO_CLOSE, 0, false);
+        break;
+    case SCREEN_RANGE: {
+        uint32_t start = sweep_now.start, stop = sweep_now.stop;
+        add("Start", DO_FIELD, FIELD_START, false);
+        value_mhz(&button[buttons - 1], start);
+        add("Stop", DO_FIELD, FIELD_STOP, false);
+        value_mhz(&button[buttons - 1], stop);
+        add("Centre", DO_FIELD, FIELD_CENTRE, false);
+        value_mhz(&button[buttons - 1], start + (stop - start) / 2);
+        add("Span", DO_FIELD, FIELD_SPAN, false);
+        value_mhz(&button[buttons - 1], stop - start);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    }
+    case SCREEN_POINTS: {
+        static const uint16_t choices[] = {51, 101, 201, 301};
+        static const char *const names[] = {"51", "101", "201", "301"};
+        for (int i = 0; i < 4; i++) add(names[i], DO_POINTS, choices[i], sweep_now.points == choices[i]);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    }
+    case SCREEN_VIEW:
+        add("Sweep", DO_VIEW, PLOT_VIEW_SWEEP, plot_view() == PLOT_VIEW_SWEEP);
+        add("Smith chart", DO_VIEW, PLOT_VIEW_SMITH, plot_view() == PLOT_VIEW_SMITH);
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    case SCREEN_AVG: {
+        static const char *const names[] = {"1", "2", "4", "8", "16"};
+        for (int i = 0; i < 5; i++) add(names[i], DO_AVG, 1u << i, sweep_averaging() == (1u << i));
+        add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static uint16_t button_y(int i) { return (uint16_t)(BUTTON_TOP + i * (BUTTON_H + BUTTON_GAP)); }
+
+static void draw_button(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const char *label, const char *value, bool chosen)
+{
+    engine_screen_fill(x, y, w, h, EDGE);
+    engine_screen_fill((uint16_t)(x + 2), (uint16_t)(y + 2), (uint16_t)(w - 4), (uint16_t)(h - 4), chosen ? CHOSEN : FACE);
+    uint16_t bg = chosen ? CHOSEN : FACE;
+    if (value && value[0]) {
+        plot_text((uint16_t)(x + 10), (uint16_t)(y + 7), label, DIM, bg, 2);
+        plot_text((uint16_t)(x + 10), (uint16_t)(y + h - 23), value, WHITE, bg, 2);
+    } else {
+        plot_text((uint16_t)(x + 10), (uint16_t)(y + (h - 16) / 2), label, WHITE, bg, 2);
+    }
+}
+
+static void draw_menu(void)
+{
+    engine_screen_fill(PANEL_X - 4, 0, PANEL_W + 4, PLOT_FOOTER_TOP, PLOT_BG);
+    for (int i = 0; i < buttons; i++)
+        draw_button(PANEL_X, button_y(i), PANEL_W, BUTTON_H, button[i].label, button[i].value, button[i].chosen);
+}
+
+static void open_menu(enum screen s)
+{
+    if (screen_now == SCREEN_KEYPAD) {
+        /* From the keypad: the plot again, then the panel over its right side. */
+        plot_hold(false);
+        plot_hold(true);
+    } else if (screen_now == SCREEN_NONE) {
+        plot_hold(true);  /* the plot stays as it is beside the panel */
+    }
+    screen_now = s;
+    build(s);
+    draw_menu();
+}
+
+static void close_menu(void)
+{
+    screen_now = SCREEN_NONE;
+    plot_hold(false);
+}
+
+/* ---- the keypad ---- */
+
+static const char *const keys[5][4] = {
+    {"7", "8", "9", "GHz"}, {"4", "5", "6", "MHz"}, {"1", "2", "3", "kHz"}, {"0", ".", "<-", "Hz"}, {"Cancel", 0, 0, 0},
+};
+#define KEY_X 100
+#define KEY_W 140
+#define KEY_H 58
+#define KEY_GAP 10
+#define KEY_TOP 120
+
+static const char *const field_names[] = {"Start", "Stop", "Centre", "Span"};
+
+static void draw_entry(void)
+{
+    engine_screen_fill(0, 44, 800, 72, PLOT_BG);
+    char b[24];
+    size_t k = strlen(entry);
+    memcpy(b, entry, k);
+    b[k++] = '_';
+    b[k] = 0;
+    plot_text(KEY_X, 48, b, WHITE, PLOT_BG, 3);
+    if (entry_error) {
+        plot_text(KEY_X, 90, entry_error, WARN, PLOT_BG, 2);
+        return;
+    }
+    /* What it is now. */
+    uint32_t start = sweep_now.start, stop = sweep_now.stop;
+    uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start};
+    memcpy(b, "now ", 4);
+    k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 3);
+    memcpy(b + k, " MHz", 5);
+    plot_text(KEY_X, 90, b, DIM, PLOT_BG, 2);
+}
+
+static void open_keypad(enum field f)
+{
+    screen_now = SCREEN_KEYPAD;
+    field = f;
+    entry[0] = 0;
+    entry_error = 0;
+    engine_screen_fill(0, 0, 800, PLOT_FOOTER_TOP, PLOT_BG);
+    char b[40];
+    size_t k = strlen(field_names[f]);
+    memcpy(b, field_names[f], k);
+    memcpy(b + k, " frequency: digits, then the unit", 34);
+    plot_text(KEY_X, 16, b, DIM, PLOT_BG, 2);
+    for (int r = 0; r < 5; r++)
+        for (int c = 0; c < 4; c++) {
+            if (!keys[r][c]) continue;
+            uint16_t w = r == 4 ? 2 * KEY_W + KEY_GAP : KEY_W;
+            draw_button((uint16_t)(KEY_X + c * (KEY_W + KEY_GAP)), (uint16_t)(KEY_TOP + r * (KEY_H + KEY_GAP)), w, KEY_H, keys[r][c], 0, c == 3);
+        }
+    draw_entry();
+}
+
+/* The entry in hertz with the unit's multiplier; false when it isn't a number. */
+static bool entry_hz(uint32_t unit, uint32_t *hz)
+{
+    double v = 0, frac = 0;
+    bool point = false, digits = false;
+    for (const char *p = entry; *p; p++) {
+        if (*p == '.') {
+            if (point) return false;
+            point = true;
+            frac = 0.1;
+        } else {
+            digits = true;
+            if (point) {
+                v += (*p - '0') * frac;
+                frac /= 10;
+            } else {
+                v = v * 10 + (*p - '0');
+            }
+        }
+    }
+    v *= unit;
+    if (!digits || v > 4e9) return false;
+    *hz = (uint32_t)(v + 0.5);
+    return true;
+}
+
+/* The range the field's new value gives, or why not. */
+static const char *apply_field(uint32_t hz)
+{
+    uint32_t start = sweep_now.start, stop = sweep_now.stop, centre = start + (stop - start) / 2, span = stop - start;
+    switch (field) {
+    case FIELD_START:
+        start = hz;
+        break;
+    case FIELD_STOP:
+        stop = hz;
+        break;
+    case FIELD_CENTRE:
+        if (hz < span / 2 + ENGINE_MIN_HZ || hz > ENGINE_MAX_HZ - span / 2) return "the span doesn't fit round it";
+        start = hz - span / 2;
+        stop = hz + span / 2;
+        break;
+    case FIELD_SPAN:
+        if (hz / 2 > centre - ENGINE_MIN_HZ || hz / 2 > ENGINE_MAX_HZ - centre) return "too wide round the centre";
+        start = centre - hz / 2;
+        stop = centre + hz / 2;
+        break;
+    }
+    if (start < ENGINE_MIN_HZ || stop > ENGINE_MAX_HZ) return "the analyser covers 0.05 to 3000 MHz";
+    if (start > stop) return "the start must be below the stop";
+    sweep_set(start, stop, sweep_now.points);
+    return 0;
+}
+
+static void keypad_tap(int16_t x, int16_t y)
+{
+    int c = (x - KEY_X) / (KEY_W + KEY_GAP), r = (y - KEY_TOP) / (KEY_H + KEY_GAP);
+    if (x < KEY_X || y < KEY_TOP || r > 4 || c > 3) return;
+    if (r == 4) c = c <= 1 ? 0 : 9;
+    if (c > 3 || !keys[r][c]) return;
+    const char *k = keys[r][c];
+    entry_error = 0;
+    if (r == 4) {
+        open_menu(SCREEN_RANGE);
+        return;
+    }
+    if (c == 3) {
+        static const uint32_t units[] = {1000000000u, 1000000u, 1000u, 1u};
+        uint32_t hz;
+        if (!entry_hz(units[r], &hz)) {
+            entry_error = "not a number";
+        } else {
+            entry_error = apply_field(hz);
+            if (!entry_error) {
+                open_menu(SCREEN_RANGE);
+                return;
+            }
+        }
+    } else if (k[0] == '<') {
+        size_t n = strlen(entry);
+        if (n) entry[n - 1] = 0;
+    } else {
+        size_t n = strlen(entry);
+        if (n < 12) {
+            entry[n] = k[0];
+            entry[n + 1] = 0;
+        }
+    }
+    draw_entry();
+}
+
+static void menu_tap(int16_t x, int16_t y, uint32_t now)
+{
+    menu_touched = now;
+    if (screen_now == SCREEN_NONE) {
+        open_menu(SCREEN_MAIN);
+        return;
+    }
+    if (screen_now == SCREEN_KEYPAD) {
+        keypad_tap(x, y);
+        return;
+    }
+    if (x < PANEL_X) {
+        close_menu();  /* a tap beside the panel */
+        return;
+    }
+    for (int i = 0; i < buttons; i++) {
+        if (y < button_y(i) || y >= button_y(i) + BUTTON_H) continue;
+        struct button *b = &button[i];
+        switch (b->action) {
+        case DO_OPEN:
+            open_menu((enum screen)b->arg);
+            return;
+        case DO_CLOSE:
+            close_menu();
+            return;
+        case DO_RUN:
+            running = !running;
+            break;
+        case DO_FIELD:
+            open_keypad((enum field)b->arg);
+            return;
+        case DO_POINTS:
+            sweep_set(sweep_now.start, sweep_now.stop, (uint16_t)b->arg);
+            break;
+        case DO_VIEW:
+            plot_set_view((enum plot_view)b->arg);
+            break;
+        case DO_AVG:
+            sweep_set_averaging((uint8_t)b->arg);
+            break;
+        }
+        open_menu(screen_now);  /* the same menu, showing the new choice */
+        return;
+    }
+}
+
+static int screen_open(void) { return screen_now != SCREEN_NONE; }
 
 static void touch_step(uint32_t now)
 {
@@ -241,7 +571,7 @@ static void touch_step(uint32_t now)
                 ui_start_touch_calibration();
                 started_by_press = true;
             } else {
-                tap(last.x, last.y);
+                menu_tap(last.x, last.y, now);
             }
         }
         return;
@@ -271,6 +601,7 @@ void ui_poll(uint32_t now)
             plot_hold(false);
         }
     }
+    if (screen_now != SCREEN_NONE && now - menu_touched > MENU_IDLE_MS) close_menu();
     if (!ui_owns_screen()) own_step(now);
 }
 

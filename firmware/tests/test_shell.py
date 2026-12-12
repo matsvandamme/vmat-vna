@@ -608,7 +608,86 @@ class Image5(Image4):
         self.vna.command("dut idle 70")  # the message goes, the screen comes back
         self.assertEqual(self.vna.command("view"), ["sweep"])
         self.press(200, 150)
-        self.assertIn(white, self.colours(self.screen(), 192, 147, 209, 154), "the tap's mark")
+        self.assertEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "a tap now opens the menu")
+
+    def calibrate_touch(self):
+        self.vna.command("touch cal")
+        for x, y in self.CROSSES:
+            self.press(x, y)
+        self.vna.command("dut idle 70")
+
+    # ui.c: the panel's buttons and the keypad's keys.
+    @staticmethod
+    def button(i):
+        return 700, 8 + i * 62 + 28
+
+    @staticmethod
+    def key(row, col):
+        return 100 + col * 150 + 70, 120 + row * 68 + 29
+
+    def test_the_menus(self):
+        self.calibrate_touch()
+        self.vna.command("sweep 800000000 940000000 101")
+        self.vna.command("dut idle 110")  # a sweep by itself, on the screen
+        self.press(300, 200)  # opens the menu
+        px = self.screen()
+        self.assertEqual(px(600, 10), self.rgb565(100, 100, 100), "the first button's edge")
+        if SCREENSHOT:
+            self.save(px, SCREENSHOT.replace(".png", "-menu.png"))
+        # Points: 201.
+        self.press(*self.button(1))
+        self.press(*self.button(2))
+        self.assertEqual(self.vna.command("sweep"), ["800000000 940000000 201"])
+        self.assertEqual(self.screen()(620, self.button(2)[1]), self.rgb565(40, 70, 130), "201 chosen")
+        self.press(*self.button(4))  # back
+        # Average: 4. View: Smith.
+        self.press(*self.button(3))
+        self.press(*self.button(2))
+        self.assertEqual(self.vna.command("avg"), ["4"])
+        self.press(*self.button(5))
+        self.press(*self.button(2))
+        self.press(*self.button(1))
+        self.assertEqual(self.vna.command("view"), ["smith"])
+        self.press(*self.button(2))
+        # Range: start 850 MHz, then a span of 20 MHz round the centre.
+        self.press(*self.button(0))
+        self.press(*self.button(0))
+        if SCREENSHOT:
+            self.save(self.screen(), SCREENSHOT.replace(".png", "-keypad.png"))
+        for k in [(3, 0), (2, 0)]:  # "0" then "1": a typo, rubbed out below
+            self.press(*self.key(*k))
+        self.press(*self.key(3, 2))
+        self.press(*self.key(3, 2))
+        for k in [(0, 1), (1, 1), (3, 0)]:  # 8 5 0
+            self.press(*self.key(*k))
+        self.press(*self.key(1, 3))  # MHz
+        self.assertEqual(self.vna.command("sweep"), ["850000000 940000000 201"])
+        self.press(*self.button(3))  # span
+        for k in [(2, 1), (3, 0)]:  # 2 0
+            self.press(*self.key(*k))
+        self.press(*self.key(1, 3))
+        self.assertEqual(self.vna.command("sweep"), ["885000000 905000000 201"])
+        # A start above the stop is refused and stays on the keypad.
+        self.press(*self.button(0))
+        for k in [(0, 2), (0, 2), (3, 0)]:  # 990
+            self.press(*self.key(*k))
+        self.press(*self.key(1, 3))
+        self.assertEqual(self.vna.command("sweep"), ["885000000 905000000 201"])
+        self.assertIn(self.rgb565(255, 120, 90), self.colours(self.screen(), 100, 90, 700, 106), "the reason, in red")
+        self.press(*self.key(4, 0))  # cancel
+        # Pause from the menu; a tap beside the panel closes it.
+        self.press(*self.button(4))
+        self.press(*self.button(4))
+        self.press(300, 200)
+        self.vna.command("dut idle 30")
+        before = self.screen()
+        self.vna.command("dut idle 250")
+        after = self.screen()
+        self.assertTrue(all(before(x, y) == after(x, y) for y in range(0, 480, 5) for x in range(0, 800, 5)), "paused from the menu")
+        # Untouched for 30 s, a menu closes by itself.
+        self.press(300, 200)
+        self.vna.command("dut idle 1250")
+        self.assertNotEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "closed")
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")
