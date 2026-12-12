@@ -7,6 +7,7 @@
 **Run a SYSJOINT NanoVNA-F V2 from your Mac, and give it a faster open firmware.**
 
 [![Release](https://img.shields.io/github/v/release/matsvandamme/vmat-vna?style=flat-square)](https://github.com/matsvandamme/vmat-vna/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/matsvandamme/vmat-vna/build.yml?branch=main&style=flat-square&label=build)](https://github.com/matsvandamme/vmat-vna/actions/workflows/build.yml)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple&logoColor=white)](#getting-started)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](Sources)
 [![Python 3](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white)](vna.py)
@@ -58,6 +59,8 @@ To build it yourself you need only the Command Line Tools (`xcode-select --insta
 ./build.sh --no-install   # builds build/VMAT VNA.app
 ./test.sh                 # every test; none needs the analyser
 ```
+
+GitHub builds the app and the firmware and runs every test on each push to `main` and each pull request.
 
 ## The open firmware
 
