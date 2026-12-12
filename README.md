@@ -35,7 +35,7 @@ The app and the tools work with the stock firmware 0.6.0 as well as with the ope
 
 ## Features
 
-- **Charts that answer the question**: return loss, SWR, S21 gain and phase, resistance, reactance and group delay beside a Smith chart, with the lowest SWR and the bandwidth below SWR 2 and 1.5 worked out for you.
+- **Charts that answer the question**: return loss, SWR, S21 gain and phase, group delay, resistance and reactance, |Z| and phase, Q, series L and C, conductance and susceptance, mismatch loss and power delivered, beside a Smith chart (with resistance, reactance, admittance, SWR, return-loss and Q circles to switch on) or a polar chart, with the lowest SWR and the bandwidth below SWR 2 and 1.5 worked out for you.
 - **Markers** by click or drag, up to eight, with large read-outs; one keystroke marks the lowest SWR or the edges of SWR 2.
 - **Calibration** on the Mac (open, short, load and a through, checked as you go) or in the analyser itself, kept in its seven save slots.
 - **Tune** an antenna: a fast, narrow sweep around your band, again and again, telling you which way the dip moves as you trim.
