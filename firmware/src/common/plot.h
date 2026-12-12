@@ -62,6 +62,9 @@ enum plot_marker_mode { PLOT_MARK_FIXED, PLOT_MARK_LOWEST_SWR, PLOT_MARK_PEAK_S2
 /* Marker n: on, how it moves, its frequency, and its point on the sweep shown (-1: none). */
 void plot_marker(int n, bool *on, enum plot_marker_mode *mode, uint32_t *hz, int *index);
 int plot_marker_active(void);
+/* What marker n reads: its frequency and the reflection there, between points where it falls
+ * between (as the screen shows it, electrical delay included); false when off or outside. */
+bool plot_marker_value(int n, double *f, struct cplx *g);
 /* Sets marker n; when the active one is switched off, the first still on becomes active. */
 void plot_marker_set(int n, bool on, enum plot_marker_mode mode, uint32_t hz);
 /* Makes marker n active, and on (in the middle of the sweep) if it was off. */

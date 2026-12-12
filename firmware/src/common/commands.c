@@ -617,12 +617,34 @@ static void cmd_marker(int argc, char **argv)
         }
         return;
     }
+    if (argc == 3 && strcmp(argv[1], "freq") == 0 && number(argv[0], 1, PLOT_MARKERS, &n) &&
+        number(argv[2], ENGINE_MIN_HZ, ENGINE_MAX_HZ, &hz)) {
+        /* Exactly on that frequency, read between points where it falls between. */
+        plot_marker_set((int)n - 1, true, PLOT_MARK_FIXED, hz);
+        return;
+    }
     if (argc > 2 || !number(argv[0], 1, PLOT_MARKERS, &n)) {
-        out_line("usage: marker [1-4] [on|off|swr|peak|dip|{index}]");
+        out_line("usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]");
         return;
     }
     int k = (int)n - 1;
     plot_marker(k, &on, &mode, &hz, &at);
+    if (argc == 2 && strcmp(argv[1], "value") == 0) {
+        /* "frequency re im": the reflection at the marker, read between points where it falls between. */
+        double f;
+        struct cplx g;
+        if (!plot_marker_value(k, &f, &g)) {
+            out_line("marker: off, or outside the sweep shown");
+            return;
+        }
+        out_u32((uint32_t)(f + 0.5));
+        out_char(' ');
+        out_fixed(g.re, 6);
+        out_char(' ');
+        out_fixed(g.im, 6);
+        out_crlf();
+        return;
+    }
     if (argc == 1 || strcmp(argv[1], "on") == 0) {
         plot_marker_select(k);
     } else if (strcmp(argv[1], "off") == 0) {
@@ -639,7 +661,7 @@ static void cmd_marker(int argc, char **argv)
         }
         plot_marker_set(k, true, PLOT_MARK_FIXED, sweep_frequency(start, stop, points, (uint16_t)index));
     } else {
-        out_line("usage: marker [1-4] [on|off|swr|peak|dip|{index}]");
+        out_line("usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]");
     }
 }
 
@@ -798,7 +820,7 @@ const struct shell_cmd commands[] = {
     {"capture", "usage: capture", cmd_capture},
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
-    {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}]", cmd_marker},
+    {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]", cmd_marker},
     {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
     {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
     {"edelay", "usage: edelay {value} (picoseconds)", cmd_edelay},

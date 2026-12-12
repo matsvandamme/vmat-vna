@@ -258,7 +258,7 @@ enum action {
     DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP, DO_KEEP,
 };
 static int format_slot;  /* the plot whose format is being chosen */
-enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY };
+enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER };
 
 struct button {
     const char *label;
@@ -331,8 +331,8 @@ static void build(enum screen s)
             if (on) value_mhz(&button[buttons - 1], hz);
             else value_text(&button[buttons - 1], "off");
         }
-        add("Search", DO_OPEN, SCREEN_SEARCH, false);
-        add("Off", DO_MARKER_OFF, 0, false);
+        add("Frequency", DO_FIELD, FIELD_MARKER, false);  /* the active marker, typed exactly */
+        add("More", DO_OPEN, SCREEN_SEARCH, false);
         add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
     }
@@ -347,6 +347,7 @@ static void build(enum screen s)
         add("Lowest |S21|", DO_MARKER_MODE, PLOT_MARK_DIP_S21, on && mode == PLOT_MARK_DIP_S21);
         add("<- a point", DO_MARKER_STEP, 0, false);
         add("a point ->", DO_MARKER_STEP, 1, false);
+        add("Off", DO_MARKER_OFF, 0, false);
         add("Back", DO_OPEN, SCREEN_MARKERS, false);
         break;
     }
@@ -483,7 +484,18 @@ static const char *const keys[5][4] = {
 #define KEY_GAP 10
 #define KEY_TOP 120
 
-static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Electrical delay"};
+static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Electrical delay", "Marker"};
+
+/* The active marker's frequency (0 when it is off). */
+static uint32_t marker_hz(void)
+{
+    bool on;
+    enum plot_marker_mode mode;
+    uint32_t hz;
+    int index;
+    plot_marker(plot_marker_active(), &on, &mode, &hz, &index);
+    return on ? hz : 0;
+}
 static bool negative;  /* the delay's sign, the keypad's +/- key */
 
 /* The keypad's unit column: frequencies, or the delay's units and its sign. */
@@ -518,8 +530,8 @@ static void draw_entry(void)
         memcpy(b + k, " ps", 4);
     } else {
         uint32_t start = sweep_now.start, stop = sweep_now.stop;
-        uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start};
-        k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 3);
+        uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start, 0, marker_hz()};
+        k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 6);  /* to the hertz */
         memcpy(b + k, " MHz", 5);
     }
     plot_text(KEY_X, 90, b, DIM, PLOT_BG, 2);
@@ -596,6 +608,11 @@ static const char *apply_field(uint32_t hz)
         break;
     case FIELD_DELAY:
         break;
+    case FIELD_MARKER:
+        /* The active marker, on exactly this frequency (read between points where it falls between). */
+        if (hz < ENGINE_MIN_HZ || hz > ENGINE_MAX_HZ) return "the analyser covers 0.05 to 3000 MHz";
+        plot_marker_set(plot_marker_active(), true, PLOT_MARK_FIXED, hz);
+        return 0;
     }
     if (start < ENGINE_MIN_HZ || stop > ENGINE_MAX_HZ) return "the analyser covers 0.05 to 3000 MHz";
     if (start > stop) return "the start must be below the stop";
@@ -610,7 +627,7 @@ static void keypad_tap(int16_t x, int16_t y)
     if (r == 4) c = c <= 1 ? 0 : 9;
     if (c > 3 || !key_label(r, c)) return;
     const char *k = key_label(r, c);
-    enum screen back = field == FIELD_DELAY ? SCREEN_VIEW : SCREEN_RANGE;
+    enum screen back = field == FIELD_DELAY ? SCREEN_VIEW : field == FIELD_MARKER ? SCREEN_MARKERS : SCREEN_RANGE;
     entry_error = 0;
     if (r == 4) {
         open_menu(back);

@@ -178,6 +178,29 @@ static int resolve_marker(int n)
     return i;
 }
 
+/* What marker n reads: its frequency, the reflection there and |S21| in dB (NAN when not
+ * measured). A marker set to a frequency between two points reads between them (interpolated);
+ * false when it is off or outside the sweep. */
+static bool marker_reading(int n, double *f, struct cplx *g, double *db21)
+{
+    int i = mark_index[n];
+    if (i < 0) return false;
+    *f = frequency_of((uint16_t)i);
+    *g = gamma_at((uint16_t)i);
+    *db21 = s21_db[i] != S21_NONE ? s21_db[i] / 100.0 : NAN;
+    if (markers[n].mode != PLOT_MARK_FIXED || count < 2) return true;
+    double t = ((double)markers[n].hz - first_hz) / step_hz;
+    if (t < 0 || t > count - 1) return true;
+    int i0 = (int)t;
+    if (i0 > count - 2) i0 = count - 2;
+    double u = t - i0;
+    struct cplx a = gamma_at((uint16_t)i0), b = gamma_at((uint16_t)(i0 + 1));
+    *f = markers[n].hz;
+    *g = (struct cplx){a.re + (b.re - a.re) * u, a.im + (b.im - a.im) * u};
+    if (s21_db[i0] != S21_NONE && s21_db[i0 + 1] != S21_NONE) *db21 = (s21_db[i0] + (s21_db[i0 + 1] - s21_db[i0]) * u) / 100.0;
+    return true;
+}
+
 static void resolve_markers(void)
 {
     for (int n = 0; n < PLOT_MARKERS; n++) mark_index[n] = resolve_marker(n);
@@ -374,9 +397,9 @@ static void sweep_text(void)
     /* The frequency axis: start, centre and stop. */
     char b[64];
     engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    uint32_t f[3] = {first_hz, (uint32_t)lround((first_hz + (double)last_hz) / 2), last_hz};
+    uint32_t axis[3] = {first_hz, (uint32_t)lround((first_hz + (double)last_hz) / 2), last_hz};
     for (int i = 0; i < 3; i++) {
-        b[fmt_mhz(b, f[i])] = 0;
+        b[fmt_mhz(b, axis[i])] = 0;
         uint16_t w = text_width(b, 2);
         uint16_t x = (uint16_t)(PLOT_LEFT + i * (PLOT_WIDTH - 1) / 2);
         x = i == 0 ? x : i == 1 ? (uint16_t)(x - w / 2) : (uint16_t)(x - w + 1);
@@ -391,28 +414,28 @@ static void sweep_text(void)
     }
     /* The active marker: where, the SWR, the impedance, and |S21| when a plot shows it. */
     size_t k;
-    int i = mark_index[active];
-    if (i < 0) {
+    double f, db21;
+    struct cplx g;
+    if (!marker_reading(active, &f, &g, &db21)) {
         k = put(b, 0, "Marker ");
         b[k++] = (char)('1' + active);
         put(b, k, markers[active].on ? " is outside the sweep" : " is off");
     } else {
-        struct cplx g = gamma_at((uint16_t)i);
         double r, x, m = hypot(g.re, g.im);
         plot_impedance(g, &r, &x);
         b[0] = 'M';
         b[1] = (char)('1' + active);
         b[2] = ' ';
-        k = 3 + fmt_mhz(b + 3, frequency_of((uint16_t)i));
+        k = 3 + fmt_mhz(b + 3, (uint32_t)f);
         k = put(b, k, " MHz SWR ");
         k += fmt_fixed(b + k, m < 0.999 ? (1 + m) / (1 - m) : 999, 2);
         k = put(b, k, " ");
         k += fmt_fixed(b + k, r, 1);
         k = put(b, k, x < -0.05 ? "-j" : "+j");
         k += fmt_fixed(b + k, fabs(x), 1);
-        if (plot_needs_s21() && s21_db[i] != S21_NONE) {
+        if (plot_needs_s21() && !isnan(db21)) {
             k = put(b, k, " S21 ");
-            k += fmt_fixed(b + k, s21_db[i] / 100.0, 1);
+            k += fmt_fixed(b + k, db21, 1);
             put(b, k, "dB");
         } else {
             put(b, k, " ohm");
@@ -598,16 +621,15 @@ static void smith_text(void)
     put(b, 8, modes[markers[active].mode]);
     engine_screen_fill(PANEL_X, 72, SCREEN_WIDTH - PANEL_X, 16, PLOT_BG);
     plot_text(PANEL_X, 72, b, DIM_COLOR, PLOT_BG, 2);
-    int i = mark_index[active];
-    if (i < 0) {
+    double f, db21;
+    struct cplx g;
+    if (!marker_reading(active, &f, &g, &db21)) {
         for (int line = 0; line < 6; line++) panel_line(line, "", line ? "" : markers[active].on ? "outside the sweep" : "off");
         return;
     }
-    struct cplx g = gamma_at((uint16_t)i);
     double r, x, m = hypot(g.re, g.im);
     plot_impedance(g, &r, &x);
     double swr = m < 0.999 ? (1 + m) / (1 - m) : 999;
-    double f = frequency_of((uint16_t)i);
     put(b, fmt_mhz(b, (uint32_t)f), " MHz");
     panel_line(0, "", b);
     b[fmt_fixed(b, swr, 2)] = 0;
@@ -795,13 +817,19 @@ static void step(void)
         }
         resolve_markers();
         for (int n = 0; n < PLOT_MARKERS; n++) {
-            int i = mark_index[n];
-            if (i < 0) continue;
+            double f, db21;
+            struct cplx g;
+            if (!marker_reading(n, &f, &g, &db21)) continue;
             if (smith) {
-                mark_x[n] = (at_a[i] + Q / 2) >> 4;
-                mark_y[n] = (at_b[i] + Q / 2) >> 4;
+                double m = hypot(g.re, g.im);
+                if (m > 1) {
+                    g.re /= m;
+                    g.im /= m;
+                }
+                mark_x[n] = (int)lround(PLOT_SMITH_X + g.re * PLOT_SMITH_R);
+                mark_y[n] = (int)lround(PLOT_SMITH_Y - g.im * PLOT_SMITH_R);
             } else {
-                mark_x[n] = (int)lroundf((float)i * (PLOT_WIDTH - 1) / (float)(count - 1));
+                mark_x[n] = (int)lround((f - first_hz) / ((double)last_hz - first_hz) * (PLOT_WIDTH - 1));
             }
         }
         if (smith) nrings = rings(ring);
@@ -886,6 +914,14 @@ void plot_marker(int n, bool *on, enum plot_marker_mode *mode, uint32_t *hz, int
 }
 
 int plot_marker_active(void) { return active; }
+
+bool plot_marker_value(int n, double *f, struct cplx *g)
+{
+    if (n < 0 || n >= PLOT_MARKERS) return false;
+    mark_index[n] = resolve_marker(n);
+    double db21;
+    return marker_reading(n, f, g, &db21);
+}
 
 void plot_marker_set(int n, bool on, enum plot_marker_mode mode, uint32_t hz)
 {

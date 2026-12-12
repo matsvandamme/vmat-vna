@@ -818,15 +818,32 @@ class Image5(Image4):
         self.press(*self.button(3))  # Markers
         self.press(*self.button(2))  # marker 3
         self.assertEqual(self.markers()[3], (70, 870000000))
-        self.press(*self.button(4))  # Search
+        self.press(*self.button(5))  # More
         self.press(*self.button(0))  # lowest SWR
         self.assertEqual(self.markers()[3], (68, 868000000))
         self.press(*self.button(4))  # a point ->
         self.assertEqual(self.markers()[3], (69, 869000000))
-        self.press(*self.button(5))  # back
-        self.press(*self.button(5))  # off
+        self.press(*self.button(6))  # back
+        # Frequency: marker 3 exactly on 868.250 MHz, between points 68 and 69.
+        self.press(*self.button(4))
+        for k in [(0, 1), (1, 2), (0, 1), (3, 1), (2, 1), (1, 1), (3, 0)]:  # 8 6 8 . 2 5 0
+            self.press(*self.key(*k))
+        self.press(*self.key(1, 3))  # MHz
+        self.assertEqual(self.markers()[3], (68, 868250000))
+        # It reads between the points: nearer the antenna's own S11 there than either point.
+        f, re, im = self.vna.command("marker 3 value")[0].split()
+        self.assertEqual(int(f), 868250000)
+        g, truth = complex(float(re), float(im)), self.truth(868.25e6)[0]
+        s11 = self.vna.sweep(self.START, self.STOP, self.POINTS).s11
+        self.assertLess(abs(g - truth), min(abs(s11[68] - truth), abs(s11[69] - truth)), "interpolated")
+        # (After the keypad the Markers menu is still up.)
+        self.press(*self.button(5))  # More
+        self.press(*self.button(5))  # Off
         self.assertNotIn(3, self.markers())
         self.press(*self.MENU_TAP)  # closes
+        self.vna.command("marker 2 freq 900123456")
+        self.assertEqual(self.markers()[2], (100, 900123456))
+        self.assertIn("usage: marker", " ".join(self.vna.command("marker 2 freq 10")))
         # On the Smith chart a tap takes the point drawn nearest it.
         self.vna.command("view smith")
         self.vna.command(f"scan {self.START} {self.STOP} {self.POINTS} 7")
