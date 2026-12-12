@@ -276,7 +276,9 @@ FF: AA 55 25 01               FC: 16 A2 26
 |---|---|---|
 | Bus | SPI1 (shared with touch), chip select PE1 | Established |
 | Commands seen | `0x90` read ID, `0x03` read, `0x20` erase 4 KB sector; a fourth address byte is sent only if the ID is `0xEF18` | Established (`0x0801CCB4`, `0x0801CC40`, `0x0801CBE0`) |
-| Size | 16 MB: the app's disk driver reports 32 768 sectors of 512 bytes (`0x0801CB2C`); the bootloader's USB drive reports 32 767 blocks of 512 bytes (`0x080085FA`) | Established |
+| Size | **2 MB on this unit**: the chip answers ID `0xEF14` (Winbond W25Q16, 16 Mbit), and a read of all 16 MB (open firmware `drive read`, 2026-12-12) gives the same 2 MB eight times: the chip ignores address bits 21–23. The 16 MB is only what the software says: the boot sector's 32 768 sectors, the app's disk driver (`0x0801CB2C`), the bootloader's USB drive with 32 767 blocks (`0x080085FA`). A write to sector *n* ≥ 4096 lands on sector *n* mod 4096, over the boot sector, the FAT or the root | Established |
+| Volume, as formatted | FAT16, 1 sector a cluster, 1 reserved sector, **one** FAT of 135 sectors (sectors 1–135), 512 root entries (sectors 136–167), data from sector 168: cluster *c* is sector 166 + *c*, so only clusters 2–3929 exist. The 4 KB erase block 0 holds the boot sector and FAT sectors 1–7 (clusters 0–1791) | Established (copy in `build/drive/`) |
+| After an update | The bootloader deletes `update.bin` and frees its clusters: every cluster in use is reachable from a file or folder | Established |
 | Layout | **One FAT volume starting at flash offset 0.** Sector *n* is at byte `n × 512`. Writes go through a 4 KB read-erase-write buffer | Established |
 | Update mode | The bootloader's USB drive maps blocks straight onto the flash (`0x08008638`, `0x08008666`) without mounting anything. A damaged filesystem can therefore be reformatted from a computer | Established |
 
@@ -292,6 +294,7 @@ Files the stock firmware uses: `update.bin` and `update.all` (bootloader), `lcd.
 ### What a new firmware must leave alone
 
 - **Never write `0x08000000`–`0x0800FFFF` or the option bytes.** This is the bootloader; there is no way back without opening the case.
+- **Never copy a file over about 1.9 MB to the drive**: macOS believes the 16 MB and would write past the chip's end, onto its start.
 - **Keep the FAT volume on the SPI flash mountable.** The bootloader will not start any app if the mount fails. Reading it is safe. If it is ever damaged, update mode still works and the drive can be reformatted from the computer.
 - **To be able to return to stock with saved calibrations intact:** stay below 229 376 bytes of image and do not write `0x08048000`–`0x0807CFFF`. If that does not matter, the stock firmware simply starts with defaults after `clearconfig`-style erasure.
 
