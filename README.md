@@ -3,7 +3,7 @@
 Run a **SYSJOINT NanoVNA-F V2** vector network analyser (50 kHz – 3 GHz) from a Mac over USB.
 
 > [!NOTE]
-> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration on the Mac or in the analyser, tuning, kept sweeps to compare against, limit lines, logging over time, and filter, cable and component read-outs), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API. A new open firmware is being written; see [docs/spec.md](docs/spec.md).
+> Work in progress. What exists today is the Mac app (sweeps, charts, markers, calibration on the Mac or in the analyser, tuning, kept sweeps to compare against, limit lines, logging over time, filter, cable and component read-outs, and firmware updates: over USB with the open firmware, through the analyser's drive with any other), the command-line tool with its Python library, an MCP server for AI assistants and a local JSON API. A new open firmware is being written; see [docs/spec.md](docs/spec.md).
 
 ## Which analyser
 

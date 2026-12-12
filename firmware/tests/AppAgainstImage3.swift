@@ -138,5 +138,65 @@ struct AppAgainstImage3 {
             let worst = zip(again.freqs, again.s11).map { ($1 - truth($0)).magnitude }.max() ?? 1
             check(worst < 1e-4, "corrected through the recalled calibration: \(worst)")
         }
+        if image >= 5 { try update(vna, shell) }
+    }
+
+    /// The app's firmware update (Device.swift) into image 5's simulated drive: a volume laid out
+    /// as the analyser's (FAT16, one sector a cluster, one FAT of 135 sectors, the root at 136,
+    /// data from 168), the real image 5 update.bin, read back from the drive afterwards.
+    static func update(_ vna: NanoVNAF2, _ shell: SerialShell) throws {
+        check(vna.identity.kind.canUpdateOverUSB, "0.5.1 takes a firmware over USB")
+        var drive = [UInt8](repeating: 0xFF, count: 4096 * 512)
+        var boot = [UInt8](repeating: 0, count: 512)
+        boot.replaceSubrange(0..<11, with: [0xEB, 0x3C, 0x90] + Array("MSDOS5.0".utf8))
+        func put16(_ b: inout [UInt8], _ at: Int, _ v: Int) { b[at] = UInt8(v & 0xFF); b[at + 1] = UInt8(v >> 8) }
+        put16(&boot, 11, 512); boot[13] = 1; put16(&boot, 14, 1); boot[16] = 1; put16(&boot, 17, 512)
+        put16(&boot, 19, 32768); boot[21] = 0xF8; put16(&boot, 22, 135)
+        boot[510] = 0x55; boot[511] = 0xAA
+        drive.replaceSubrange(0..<512, with: boot)
+        drive.replaceSubrange(512..<(4096 * 512), with: [UInt8](repeating: 0, count: 4095 * 512))
+        drive.replaceSubrange(512..<516, with: [0xF8, 0xFF, 0xFF, 0xFF])
+        let dir = FileManager.default.temporaryDirectory
+        let drivePath = dir.appendingPathComponent("app-vs-image5-drive.img"), outPath = dir.appendingPathComponent("app-vs-image5-out.img")
+        try Data(drive).write(to: drivePath)
+        defer { try? FileManager.default.removeItem(at: drivePath); try? FileManager.default.removeItem(at: outPath) }
+        _ = try shell.command("dut drive load \(drivePath.path)", timeout: 3)
+
+        let binary = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
+            .appendingPathComponent("../image5/update.bin").standardized
+        let firmware = [UInt8](try Data(contentsOf: binary))
+        equal(FirmwareFile.problem(firmware), nil, "image 5's update.bin passes the app's checks")
+        equal(FirmwareFile.version(in: firmware), "open-0.5.1-i5")
+        var seen: [Double] = []
+        try vna.updateFirmware(firmware) { seen.append($0) }
+        equal(seen.last, 1.0, "the progress ends at 1")
+        check(seen.count == (firmware.count + 255) / 256, "a step a piece: \(seen.count)")
+        check(try shell.command("drive", timeout: 5).contains("UPDATE.BIN \(firmware.count)"), "the drive lists it")
+        _ = try shell.command("dut drive save \(outPath.path)", timeout: 5)
+        let out = [UInt8](try Data(contentsOf: outPath))
+        // The root entry's first cluster, and the bytes there: the file as sent.
+        let root = 136 * 512
+        guard let e = stride(from: root, to: root + 512 * 32, by: 32).first(where: { Array(out[$0..<($0 + 11)]) == Array("UPDATE  BIN".utf8) }) else {
+            return check(false, "no UPDATE.BIN entry in the root")
+        }
+        let first = Int(out[e + 26]) | Int(out[e + 27]) << 8
+        let at = (168 + first - 2) * 512
+        check(Array(out[at..<(at + firmware.count)]) == firmware, "the bytes on the drive are the file")
+
+        // A second one is refused (the first installs at the next start); a damaged file never goes.
+        do {
+            try vna.updateFirmware(firmware) { _ in }
+            check(false, "a second update.bin")
+        } catch VNAError.refused(let why) {
+            check(why.contains("already there"), why)
+        }
+        equal(try shell.command("version", timeout: 3), ["open-0.5.1-i5"], "the shell in step after the refusal")
+        do {
+            try vna.updateFirmware(Array(firmware.prefix(512))) { _ in }
+            check(false, "a file too small")
+        } catch VNAError.refused {}
+        try vna.restart()
+        try shell.skipToPrompt(timeout: 3)
+        equal(try shell.command("dut drive restarts", timeout: 3), ["1"], "restarted")
     }
 }

@@ -8,6 +8,7 @@ enum Shared {
     static let hover = ChartHover()
     static let zoom = ZoomSelection()
     static let wizard = CalWizard(model)
+    static let updater = FirmwareUpdater(model)
     static let logSetup = LogSetup()
     static let cableSetup = CableSetup()
     static let api: APIServer = {
@@ -85,6 +86,9 @@ struct AnalyserMenu: View {
         Button("New Calibration…") { Shared.wizard.open() }
             .keyboardShortcut("k", modifiers: [.command, .shift])
             .disabled(!m.connected || m.calibrating)
+        Divider()
+        Button("Update Firmware…") { Shared.updater.open() }
+            .disabled(m.demo || m.calibrating)
         Divider()
         // A simulated analyser, for trying the app without one. Not offered while a real one
         // is connected.
@@ -196,7 +200,7 @@ struct VMATVNAApp: App {
 
     var body: some Scene {
         Window("VMAT VNA", id: "main") {
-            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard)
+            ContentView(m: Shared.model, ui: Shared.ui, wizard: Shared.wizard, updater: Shared.updater)
                 .background(EnvironmentCapture())
         }
         .defaultSize(width: 1380, height: 800)
@@ -299,6 +303,13 @@ enum Snapshot {
         if Prefs.testCopy, let mode = ProcessInfo.processInfo.environment["VMATVNA_WIZARD"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Shared.wizard.autoRun(stopEarly: mode == "show") }
         }
+        // VMATVNA_FIRMWARE=/path/update.bin, in a test copy: the firmware sheet, with that file chosen.
+        if Prefs.testCopy, let file = ProcessInfo.processInfo.environment["VMATVNA_FIRMWARE"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                Shared.updater.open()
+                Shared.updater.take(URL(fileURLWithPath: file))
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { take(to: path) }
     }
 
@@ -315,6 +326,7 @@ enum Snapshot {
         if ProcessInfo.processInfo.environment["VMATVNA_SNAPSHOT_QUIT"] == "1" {
             // An open sheet holds the app back from quitting: close it first.
             if Shared.wizard.showing { Shared.wizard.cancel() }
+            if Shared.updater.showing { Shared.updater.close() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
         }
     }

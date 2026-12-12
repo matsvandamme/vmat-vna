@@ -91,6 +91,15 @@ enum Manual {
             - **File › Export Touchstone…** (⌘E) saves the sweep on the charts as .s1p, or .s2p with S21. S12 and S22 are written as zeros: the analyser doesn't measure them.
             - **Calibration sets**, **kept sweeps** and **logs** are in ~/Library/Application Support/VMAT VNA, in the folders calibrations, sweeps and logs. Show in Finder in each tool opens them.
             """),
+        ManualTopic(id: "firmware", title: "Updating the firmware", symbol: "arrow.down.circle", body: """
+            **Analyser › Update Firmware…** installs an update.bin on the analyser. Choose the file; the sheet says which version is in it.
+
+            **Over USB.** With the open firmware from 0.5.1 the file goes over the USB cable and the analyser restarts to install it: no button to hold, about 15 seconds. The analyser's screen shows the progress; don't switch it off until it has started again. Sweeping stops meanwhile.
+
+            **Through the analyser's drive.** Any other firmware (the stock one included) installs from the analyser's own drive. Switch it off, hold the middle button and switch it on until it shows "Bootloader V2.0": its drive, NO NAME, appears on the Mac. The app recognises it, copies the file, checks it and ejects the drive; then switch the analyser off and on again without the button. This is also the way back to any firmware, whatever is on the analyser.
+
+            Either way the sheet shows the version the analyser comes back with. Never copy a file larger than about 1.9 MB to the analyser's drive: its chip holds 2 MB, though the drive says 16.
+            """),
         ManualTopic(id: "integrations", title: "Command line, API and AI assistants", symbol: "terminal", body: """
             **Command line.** vna.py (inside the app, or in the project's folder) sweeps, saves Touchstone, makes calibrations, recalls and saves the analyser's slots, and takes screenshots of its screen. While the app runs it goes through the app.
 

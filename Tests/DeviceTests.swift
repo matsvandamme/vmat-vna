@@ -338,6 +338,36 @@ final class FakeShell: Shell {
             check(FirmwareKind(version: version).canStopScan == can, "\(version) stops a scan: \(can)")
         }
         equal(FirmwareKind(version: "open-0.4.1-i4").openVersion, [0, 4, 1])
+        // A firmware over USB: the open firmware from 0.5.1, image 5.
+        for (version, can) in [("0.6.0", false), ("open-0.5.0-i5", false), ("open-0.5.1-i5", true), ("open-0.5.1-i4", false),
+                               ("open-0.6.0-i5", true), ("open-0.5.10-i6", true)] {
+            check(FirmwareKind(version: version).canUpdateOverUSB == can, "\(version) updates over USB: \(can)")
+        }
+        // The file: what the analyser would refuse is refused here first; the version inside it.
+        equal(CRC32.of(Array("123456789".utf8)), 0xCBF4_3926)
+        var image = [UInt8](repeating: 0, count: 4096)
+        image.replaceSubrange(0..<8, with: [0xF8, 0xFF, 0x00, 0x20, 0x4D, 0xC0, 0x01, 0x08])  // SP 0x2000FFF8, start 0x0801C04D
+        check(FirmwareFile.problem(image)?.contains("start isn't inside") == true, "a start past the file's end")
+        image += [UInt8](repeating: 0, count: 0x10000)
+        check(FirmwareFile.problem(image) == nil, "a firmware: \(FirmwareFile.problem(image) ?? "")")
+        check(FirmwareFile.problem(Array(image.prefix(512))) != nil, "too small")
+        check(FirmwareFile.problem([UInt8](repeating: 0, count: 300_000)) != nil, "too big")
+        var noStack = image
+        noStack[3] = 0x08
+        check(FirmwareFile.problem(noStack)?.contains("stack") == true, "the stack outside RAM")
+        check(FirmwareFile.version(in: image) == nil, "no version in it")
+        image.replaceSubrange(9000..<9014, with: Array("open-0.5.1-i5\0".utf8))
+        equal(FirmwareFile.version(in: image), "open-0.5.1-i5")
+        // Where the firmware can't, the device says so and sends nothing.
+        let stockShell = FakeShell()
+        let stockVNA = try NanoVNAF2(shell: stockShell)
+        do {
+            try stockVNA.updateFirmware(image) { _ in }
+            check(false, "the stock firmware takes no update over USB")
+        } catch VNAError.refused(let why) {
+            check(why.contains("drive"), "it says to use the drive: \(why)")
+        }
+        check(!stockShell.log.contains { $0.hasPrefix("update") }, "nothing sent")
 
         // The simulator plays the firmware it is told: as the open firmware 0.4.1 a stop asked for
         // during a scan ends it, one asked for before it began doesn't.

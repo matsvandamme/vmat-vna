@@ -95,6 +95,7 @@ struct ContentView: View {
     @ObservedObject var m: VNAModel
     @ObservedObject var ui: UIState
     @ObservedObject var wizard: CalWizard
+    @ObservedObject var updater: FirmwareUpdater
 
     static let controlsWidth: CGFloat = 370
 
@@ -125,6 +126,7 @@ struct ContentView: View {
         .toolbar { MainToolbar(m: m, ui: ui, prefs: Shared.chartPrefs) }
         .modifier(NoTitleInToolbar())
         .sheet(isPresented: $wizard.showing) { CalibrationWizardView(w: wizard, m: m).tint(Brand.accent) }
+        .sheet(isPresented: $updater.showing) { FirmwareUpdateView(u: updater, m: m).tint(Brand.accent) }
         .overlayPreferenceValue(TourAnchors.self) { anchors in
             TourOverlay(m: m, ui: ui, anchors: anchors)
         }

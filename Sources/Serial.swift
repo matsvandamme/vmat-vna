@@ -72,9 +72,25 @@ final class SerialPort {
     }
 
     func write(_ s: String) throws {
-        let bytes = Array(s.utf8)
-        let n = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-        if n != bytes.count { throw VNAError.io("write failed (\(errno))") }
+        try write(bytes: Array(s.utf8))
+    }
+
+    func write(bytes: [UInt8]) throws {
+        var done = 0
+        while done < bytes.count {
+            let n = bytes[done...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            if n < 0 {
+                if errno == EAGAIN { usleep(1000); continue }
+                throw VNAError.io("write failed (\(errno))")
+            }
+            done += n
+        }
+    }
+
+    /// Whatever has arrived within `timeout` seconds: one read's worth, or nothing.
+    func readSome(timeout: Double) throws -> [UInt8] {
+        guard try readable(timeout) else { return [] }
+        return try readChunk()
     }
 
     /// Reads until the input ends with `suffix`, or until `count` bytes have arrived when that
@@ -100,10 +116,20 @@ protocol Shell: AnyObject {
     /// Asks the command in progress to stop, from any thread: a Ctrl-C. Only the open firmware
     /// listens for it during a scan; at the prompt it is ignored.
     func interrupt()
+
+    /// For a command that goes back and forth (the open firmware's `update`): text or bytes
+    /// written as they are, the next reply line without its line end, and everything up to the
+    /// prompt, thrown away.
+    func send(_ bytes: [UInt8]) throws
+    func line(timeout: Double) throws -> String
+    func skipToPrompt(timeout: Double) throws
 }
 
 extension Shell {
     func interrupt() {}
+    func send(_ bytes: [UInt8]) throws { throw VNAError.refused("This connection can't send bytes") }
+    func line(timeout: Double) throws -> String { throw VNAError.refused("This connection can't read lines") }
+    func skipToPrompt(timeout: Double) throws {}
 }
 
 final class SerialShell: Shell {
@@ -127,6 +153,35 @@ final class SerialShell: Shell {
     }
 
     func interrupt() { try? port.write("\u{3}") }
+
+    /// What `line` read past the line it returned.
+    private var pending: [UInt8] = []
+
+    func send(_ bytes: [UInt8]) throws { try port.write(bytes: bytes) }
+
+    func line(timeout: Double) throws -> String {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if let lf = pending.firstIndex(of: 0x0A) {
+                let text = String(decoding: pending[..<lf], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                pending.removeSubrange(...lf)
+                return text
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { throw VNAError.timeout("a reply line") }
+            pending += try port.readSome(timeout: remaining)
+        }
+    }
+
+    func skipToPrompt(timeout: Double) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !pending.suffix(Self.prompt.count).elementsEqual(Self.prompt) {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { pending = []; throw VNAError.timeout("the prompt") }
+            pending += try port.readSome(timeout: remaining)
+        }
+        pending = []
+    }
 
     func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8] {
         try port.write(cmd + "\r")

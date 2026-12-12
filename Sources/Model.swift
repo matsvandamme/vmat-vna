@@ -116,6 +116,8 @@ final class VNAModel: ObservableObject {
 
     /// A calibration is being made: ordinary sweeps wait, the analyser belongs to the wizard.
     @Published private(set) var calibrating = false
+    /// A new firmware is going over USB: nothing else uses the analyser meanwhile.
+    @Published private(set) var updatingFirmware = false
     @Published private(set) var calProgress = 0.0
 
     // Markers
@@ -289,7 +291,7 @@ final class VNAModel: ObservableObject {
             if demo { open("") } else if analyserFound { open(selectedPort) }
         }
         if connected, !demo, !ports.contains(selectedPort) { dropConnection("The analyser was unplugged") }
-        if connected, !sweeping, Date() >= nextBattery { readBattery() }
+        if connected, !sweeping, !updatingFirmware, Date() >= nextBattery { readBattery() }
         // A log with an interval sweeps when its next reading is due.
         if logging, connected, !continuous, !sweeping, !calibrating, Date() >= nextLogDue { runSweep() }
     }
@@ -353,6 +355,48 @@ final class VNAModel: ObservableObject {
         answerWaiters(.failure(VNAError.io(why)))
     }
 
+
+    /// Writes a new firmware as update.bin on the analyser's drive over USB and restarts the
+    /// analyser, whose bootloader installs it; the connection drops and comes back by itself with
+    /// the new firmware. Where the firmware can (FirmwareKind.canUpdateOverUSB): the others take it
+    /// from the drive in update mode (FirmwareUpdater). progress: 0 to 1, on the main queue;
+    /// completion: nil once the analyser is restarting, or why not (nothing installed then).
+    func updateFirmware(_ data: [UInt8], progress: @escaping (Double) -> Void, completion: @escaping (String?) -> Void) {
+        guard connected, !demo, let kind = identity?.kind else { return completion("No analyser is connected") }
+        guard kind.canUpdateOverUSB else { return completion("This firmware can't take an update over USB") }
+        guard !calibrating, !updatingFirmware else { return completion("The analyser is busy: finish the calibration first") }
+        if let problem = FirmwareFile.problem(data) { return completion(problem) }
+        if tuning { stopTuning() }
+        if logging { stopLogging() }
+        continuous = false
+        dropSweep()
+        updatingFirmware = true
+        let epoch = deviceEpoch
+        // After the sweep that was stopped: the queue runs one thing at a time.
+        queue.async {
+            var why: String?
+            do {
+                guard let device = self.device else { throw VNAError.io("The analyser was disconnected") }
+                var shown = -1
+                try device.updateFirmware(data) { p in
+                    let percent = Int(p * 100)
+                    guard percent != shown else { return }
+                    shown = percent
+                    DispatchQueue.main.async { progress(p) }
+                }
+                try device.restart()
+            } catch {
+                why = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                self.updatingFirmware = false
+                if why == nil, epoch == self.deviceEpoch {
+                    self.dropConnection("The analyser is restarting to install the new firmware")
+                }
+                completion(why)
+            }
+        }
+    }
 
     private func readBattery() {
         nextBattery = Date().addingTimeInterval(30)
@@ -555,7 +599,7 @@ final class VNAModel: ObservableObject {
 
     /// Runs one sweep with the current range, points and calibration.
     func runSweep() {
-        guard connected, !sweeping, !calibrating else { return }
+        guard connected, !sweeping, !calibrating, !updatingFirmware else { return }
         if let problem = SweepPlan.problem(start: start, stop: stop, points: points) {
             refuse(problem)
             return

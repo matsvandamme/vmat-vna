@@ -45,6 +45,9 @@ struct FirmwareKind: Equatable {
     /// A scan stops part-way on a Ctrl-C: the open firmware from 0.4.1. The stock firmware
     /// finishes every scan it starts.
     var canStopScan: Bool { isOpen && !openVersion.lexicographicallyPrecedes([0, 4, 1]) }
+    /// A new firmware over USB, no button (`update` and `restart`): the open firmware from 0.5.1,
+    /// image 5. The others take one from the analyser's drive in update mode.
+    var canUpdateOverUSB: Bool { (openImage ?? 0) >= 5 && !openVersion.lexicographicallyPrecedes([0, 5, 1]) }
 
     /// Why this firmware can't make the analyser's own calibration, or keep it in a slot; nil
     /// when it can. The open firmware's image 2 has no calibration, image 3 no slots.
@@ -54,6 +57,46 @@ struct FirmwareKind: Equatable {
         }
         if slot != nil, !hasSlots {
             return "This firmware (open image \(openImage ?? 0)) has no save slots: choose “No slot”. Its calibration stays until the analyser is switched off."
+        }
+        return nil
+    }
+}
+
+/// A firmware for the analyser (an update.bin), checked as the open firmware and vna.py check it
+/// before anything is written: the size the bootloader takes, the stack pointer in RAM, the start
+/// inside the image.
+enum FirmwareFile {
+    /// The largest update.bin the bootloader takes.
+    static let maxSize = 229_376
+    /// What the analyser acknowledges at a time: its receive buffer holds 512 bytes.
+    static let piece = 256
+
+    static func problem(_ data: [UInt8]) -> String? {
+        guard (1024...maxSize).contains(data.count) else {
+            return "\(data.count) bytes: a firmware for this analyser is 1 KB to \(maxSize) bytes"
+        }
+        func word(_ at: Int) -> UInt32 { (0..<4).reduce(0) { $0 | UInt32(data[at + $1]) << (8 * $1) } }
+        let sp = word(0), pc = word(4)
+        if !(0x2000_0400...0x2001_0000).contains(sp) { return "Not a firmware for this analyser: its stack isn't in RAM" }
+        if pc & 1 == 0 || pc < 0x0801_0000 || pc >= 0x0801_0000 + UInt32(data.count) {
+            return "Not a firmware for this analyser: its start isn't inside it"
+        }
+        return nil
+    }
+
+    /// The open firmware's version inside the file ("open-0.5.1-i5"), or nil (the stock firmware's
+    /// doesn't carry one this can find).
+    static func version(in data: [UInt8]) -> String? {
+        let head = Array("open-".utf8)
+        var i = 0
+        while i + head.count < data.count {
+            if data[i] == head[0], Array(data[i..<(i + head.count)]) == head {
+                var j = i + head.count
+                while j < data.count, j - i < 24, data[j] >= 0x2D, data[j] <= 0x7A, data[j] != 0x2F { j += 1 }
+                let text = String(decoding: data[i..<j], as: UTF8.self)
+                if FirmwareKind(version: text).isOpen { return text }
+            }
+            i += 1
         }
         return nil
     }
@@ -134,6 +177,20 @@ protocol VNADevice: AnyObject {
     /// How many times the analyser measures each point and averages it (1 to 16), where the
     /// firmware can (the open firmware from image 3); refused elsewhere.
     func setPointAveraging(_ n: Int) throws
+
+    /// Writes a new firmware as update.bin on the analyser's drive, where the firmware can
+    /// (FirmwareKind.canUpdateOverUSB); progress from 0 to 1 as it goes. Nothing is installed yet.
+    func updateFirmware(_ data: [UInt8], progress: (Double) -> Void) throws
+    /// Starts the analyser again through its bootloader, which installs update.bin. The port goes
+    /// away; the connection is finished.
+    func restart() throws
+}
+
+extension VNADevice {
+    func updateFirmware(_ data: [UInt8], progress: (Double) -> Void) throws {
+        throw VNAError.refused("This analyser can't take a firmware over USB")
+    }
+    func restart() throws { throw VNAError.refused("This analyser can't be restarted from here") }
 }
 
 final class NanoVNAF2: VNADevice {
@@ -282,6 +339,43 @@ final class NanoVNAF2: VNADevice {
         try checked("save \(slot)", timeout: 10)
     }
 
+    func updateFirmware(_ data: [UInt8], progress: (Double) -> Void) throws {
+        if let problem = FirmwareFile.problem(data) { throw VNAError.refused(problem) }
+        guard identity.kind.canUpdateOverUSB else {
+            throw VNAError.refused("This firmware can't take an update over USB: use the analyser's drive (the middle button)")
+        }
+        try restore()  // before: afterwards the analyser restarts
+        // docs/device-protocol.md: "ready", then each piece answered with "ok" before the next.
+        let crc = String(CRC32.of(data), radix: 16)
+        try shell.send(Array("update \(data.count) \(crc)\r".utf8))
+        func refused(_ reply: String) throws -> Never {
+            try? shell.skipToPrompt(timeout: 3)
+            throw VNAError.refused(reply.hasPrefix("update: ") ? String(reply.dropFirst(8)) : reply)
+        }
+        _ = try shell.line(timeout: 3)  // the echo
+        let ready = try shell.line(timeout: 5)
+        if ready != "ready" { try refused(ready) }
+        var done = 0
+        while done < data.count {
+            let n = min(FirmwareFile.piece, data.count - done)
+            try shell.send(Array(data[done..<(done + n)]))
+            // A piece can wait for a 4 KB block's erase and write.
+            let reply = try shell.line(timeout: 10)
+            if reply != "ok" { try refused(reply) }
+            done += n
+            progress(Double(done) / Double(data.count))
+        }
+        let end = try shell.line(timeout: 20)
+        try? shell.skipToPrompt(timeout: 3)
+        if !end.hasPrefix("update: written") { try refused(end) }
+    }
+
+    func restart() throws {
+        guard identity.kind.canUpdateOverUSB else { throw VNAError.refused("This firmware has no restart command") }
+        try restore()
+        try shell.send(Array("restart\r".utf8))
+    }
+
     /// The analyser's own sweep now.
     private func current() -> (start: Int, stop: Int, points: Int) {
         let words = ((try? shell.command("sweep", timeout: 3))?.first ?? "").split(separator: " ").compactMap { Int($0) }
@@ -297,5 +391,16 @@ final class NanoVNAF2: VNADevice {
             _ = try shell.command("cal on", timeout: 3)
             correctionOff = false
         }
+    }
+}
+
+/// CRC-32 as zlib's (and the open firmware's storage_crc32).
+enum CRC32 {
+    private static let table: [UInt32] = (0..<256).map { n in
+        (0..<8).reduce(UInt32(n)) { c, _ in c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+    }
+
+    static func of(_ data: [UInt8]) -> UInt32 {
+        ~data.reduce(~UInt32(0)) { c, b in table[Int((c ^ UInt32(b)) & 0xFF)] ^ (c >> 8) }
     }
 }

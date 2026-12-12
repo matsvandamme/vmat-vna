@@ -1,0 +1,336 @@
+// Installing a firmware on the analyser: a sheet that takes an update.bin and puts it where the
+// bootloader installs it from. Over USB where the firmware can (the open firmware from 0.5.1:
+// `update`, then `restart`); otherwise through the analyser's drive in update mode, which the app
+// finds, copies the file to, checks and ejects. Either way the bootloader installs it at the next
+// start, and the app shows the firmware the analyser comes back with.
+
+import AppKit
+import Combine
+import SwiftUI
+import UniformTypeIdentifiers
+
+final class FirmwareUpdater: ObservableObject {
+    enum Phase: Equatable {
+        case choosing
+        /// Going over USB.
+        case sending
+        /// Written over USB; the analyser restarts and installs it.
+        case restarting
+        /// Copied to the drive in update mode; installs when the analyser is switched off and on.
+        case copied
+        /// Back, with this firmware.
+        case installed(String)
+    }
+
+    @Published var showing = false
+    @Published private(set) var phase = Phase.choosing
+    @Published private(set) var progress = 0.0
+    @Published private(set) var file: URL?
+    @Published private(set) var fileVersion: String?
+    @Published private(set) var problem: String?
+    /// The analyser's drive in update mode, where it is mounted; nil when there is none.
+    @Published private(set) var drive: String?
+    /// The firmware the analyser had when the sheet opened.
+    @Published private(set) var before: String?
+
+    private var data: [UInt8] = []
+    private let m: VNAModel
+    private var watch: AnyCancellable?
+    private var timer: Timer?
+    private var lookingForDrive = false
+
+    init(_ m: VNAModel) { self.m = m }
+
+    var fileOK: Bool { file != nil && problem == nil && !data.isEmpty }
+    /// Over USB, without the button: the analyser is connected with a firmware that can.
+    var overUSB: Bool { m.connected && !m.demo && m.identity?.kind.canUpdateOverUSB == true }
+    var busy: Bool { phase == .sending }
+
+    func open() {
+        guard !showing, !m.demo else { return }
+        phase = .choosing
+        progress = 0
+        problem = nil
+        before = m.identity?.firmware
+        drive = nil
+        showing = true
+        // The drive comes and goes as the analyser goes into update mode and out: look for it.
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.findDrive() }
+        findDrive()
+        // The analyser coming back after the install: its firmware is the answer.
+        watch = m.$identity.receive(on: DispatchQueue.main).sink { [weak self] identity in
+            guard let self, let identity else { return }
+            if self.phase == .restarting || self.phase == .copied { self.phase = .installed(identity.firmware) }
+            if self.before == nil, self.phase == .choosing { self.before = identity.firmware }
+        }
+    }
+
+    func close() {
+        guard !busy else { return }
+        timer?.invalidate()
+        timer = nil
+        watch = nil
+        showing = false
+    }
+
+    func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Firmware (update.bin)"
+        panel.allowedContentTypes = [.data]
+        panel.allowsMultipleSelection = false
+        if let dir = UserDefaults.standard.string(forKey: "firmwareFolder") { panel.directoryURL = URL(fileURLWithPath: dir) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        UserDefaults.standard.set(url.deletingLastPathComponent().path, forKey: "firmwareFolder")
+        take(url)
+    }
+
+    /// The file to install: read and checked at once.
+    func take(_ url: URL) {
+        file = url
+        phase = .choosing
+        guard let bytes = try? Data(contentsOf: url) else {
+            data = []
+            fileVersion = nil
+            problem = "Can't read \(url.lastPathComponent)"
+            return
+        }
+        data = [UInt8](bytes)
+        fileVersion = FirmwareFile.version(in: data)
+        problem = FirmwareFile.problem(data)
+    }
+
+    // MARK: Over USB
+
+    func sendOverUSB() {
+        guard fileOK, overUSB, !busy else { return }
+        phase = .sending
+        progress = 0
+        problem = nil
+        m.updateFirmware(data, progress: { [weak self] p in self?.progress = p }) { [weak self] why in
+            guard let self else { return }
+            if let why {
+                self.problem = why
+                self.phase = .choosing
+            } else {
+                self.phase = .restarting
+            }
+        }
+    }
+
+    // MARK: Through the drive
+
+    /// The analyser's drive in update mode: a USB volume named NO NAME, FAT, of exactly 32 767
+    /// blocks of 512 bytes (what its bootloader says it has). A USB stick of that name doesn't pass.
+    static let driveBytes = 32_767 * 512
+
+    private func findDrive() {
+        guard !lookingForDrive else { return }
+        lookingForDrive = true
+        DispatchQueue.global().async {
+            let found = Self.analyserDrive()
+            DispatchQueue.main.async {
+                self.lookingForDrive = false
+                if found != self.drive { self.drive = found }
+            }
+        }
+    }
+
+    static func analyserDrive() -> String? {
+        let mount = "/Volumes/NO NAME"
+        guard FileManager.default.fileExists(atPath: mount),
+              let info = run("/usr/sbin/diskutil", ["info", "-plist", mount]),
+              let plist = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any]
+        else { return nil }
+        guard plist["TotalSize"] as? Int == driveBytes, plist["FilesystemType"] as? String == "msdos",
+              plist["BusProtocol"] as? String == "USB", plist["MountPoint"] as? String == mount
+        else { return nil }
+        return mount
+    }
+
+    /// Copies the file to the drive as update.bin, reads it back, and ejects the drive.
+    func copyToDrive() {
+        guard fileOK, let mount = drive, !busy else { return }
+        phase = .sending
+        progress = 0
+        problem = nil
+        let data = Data(self.data)
+        DispatchQueue.global().async {
+            var why: String?
+            let target = URL(fileURLWithPath: mount).appendingPathComponent("update.bin")
+            do {
+                try data.write(to: target)
+                guard (try? Data(contentsOf: target)) == data else { throw VNAError.io("update.bin didn't read back from the drive as written") }
+                if Self.run("/usr/sbin/diskutil", ["eject", mount]) == nil {
+                    why = "Copied and checked, but the drive didn't eject: eject “NO NAME” in the Finder"
+                }
+            } catch {
+                why = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                if let why, !why.hasPrefix("Copied") {
+                    self.problem = why
+                    self.phase = .choosing
+                } else {
+                    self.problem = why
+                    self.phase = .copied
+                    self.drive = nil
+                }
+            }
+        }
+    }
+
+    /// A command's output, or nil when it fails.
+    private static func run(_ tool: String, _ args: [String]) -> Data? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationStatus == 0 ? data : nil
+    }
+}
+
+struct FirmwareUpdateView: View {
+    @ObservedObject var u: FirmwareUpdater
+    @ObservedObject var m: VNAModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Update the Analyser’s Firmware").font(.title2.weight(.semibold))
+            switch u.phase {
+            case .choosing: choosing
+            case .sending: sending
+            case .restarting: waiting("Written. The analyser is restarting: its bootloader installs the new firmware, then it starts again (about 10 seconds).")
+            case .copied: waiting("Copied to the analyser’s drive, checked, and the drive is ejected. Switch the analyser off, then on again without holding a button: its bootloader installs the new firmware, then it starts.")
+            case let .installed(now): installed(now)
+            }
+            if let problem = u.problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            HStack {
+                Spacer()
+                if u.phase == .choosing {
+                    Button("Cancel") { u.close() }.keyboardShortcut(.cancelAction)
+                    if u.overUSB {
+                        Button("Install over USB") { u.sendOverUSB() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!u.fileOK)
+                    } else {
+                        Button("Copy to the Drive") { u.copyToDrive() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!u.fileOK || u.drive == nil)
+                    }
+                } else {
+                    Button(u.busy ? "Working…" : "Close") { u.close() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(u.busy)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .interactiveDismissDisabled()
+    }
+
+    private var choosing: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("Now")
+                    Text(m.connected ? (m.identity?.firmware ?? "") : u.before.map { "\($0) (not connected)" } ?? "Not connected")
+                        .foregroundStyle(.secondary)
+                }
+                GridRow {
+                    Text("Install")
+                    HStack(spacing: 10) {
+                        Text(u.file.map { "\($0.lastPathComponent), \($0.fileSizeText)" } ?? "No file chosen")
+                            .foregroundStyle(u.file == nil ? .secondary : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Choose…") { u.chooseFile() }
+                    }
+                }
+                if u.file != nil, u.problem == nil {
+                    GridRow {
+                        Text("Version")
+                        Text(u.fileVersion ?? "Not the open firmware (no version found in it)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if u.overUSB {
+                Text("The file goes to the analyser over USB and the analyser restarts to install it: no button to hold. Its screen shows the progress; don’t switch it off until it has started again. Sweeping stops meanwhile.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                driveSteps
+            }
+        }
+    }
+
+    private var driveSteps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(m.connected
+                 ? "This firmware (\(m.identity?.firmware ?? "")) can’t take an update over USB. Install it through the analyser’s drive:"
+                 : "Install it through the analyser’s drive:")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1. Switch the analyser off.")
+                Text("2. Hold the middle button and switch it on, until it shows “Bootloader V2.0”.")
+                Text("3. Its drive, “NO NAME”, appears on this Mac; then Copy to the Drive.")
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            Label(u.drive == nil ? "Waiting for the analyser’s drive…" : "The analyser’s drive is there",
+                  systemImage: u.drive == nil ? "hourglass" : "checkmark.circle.fill")
+                .font(.callout)
+                .foregroundStyle(u.drive == nil ? Color.secondary : Color.green)
+        }
+    }
+
+    private var sending: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(u.overUSB || m.updatingFirmware ? "Sending the firmware to the analyser. Don’t switch it off." : "Copying to the analyser’s drive…")
+                .font(.callout)
+            ProgressView(value: u.progress)
+        }
+    }
+
+    private func waiting(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func installed(_ now: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("The analyser is back with \(now)", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            if let before = u.before {
+                Text(before == now ? "The same version as before (\(before)): the file was installed again." : "Before: \(before)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private extension URL {
+    var fileSizeText: String {
+        let bytes = (try? resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}
