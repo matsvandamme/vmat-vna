@@ -1134,7 +1134,14 @@ def main(argv=None):
             elif args.cmd == "update":
                 data = open(args.file, "rb").read()
                 before = vna.identity["firmware"]
-                vna.update(data, progress=lambda done, total: print(f"\r{done * 100 // total:3d}% sent", end="", flush=True))
+                shown = [-1]
+
+                def progress(done, total):
+                    if done * 100 // total != shown[0]:
+                        shown[0] = done * 100 // total
+                        print(f"\r{shown[0]:3d}% sent", end="", flush=True)
+
+                vna.update(data, progress=progress)
                 print(f"\rWrote {len(data)} bytes as update.bin on the analyser's drive")
                 if args.no_restart:
                     print("It installs at the next power-on")
