@@ -84,6 +84,9 @@ const char *cal_done(void);
 void cal_enable(bool on);
 
 uint8_t cal_taken(void);   /* bit n: standard n taken */
+/* Counts the changes of the calibration (a step begun, reset, worked out, restored), so whoever
+ * noted where it came from can tell whether it is still the same one. */
+uint32_t cal_generation(void);
 bool cal_is_done(void);
 bool cal_is_on(void);
 struct sweep_settings cal_range(void);

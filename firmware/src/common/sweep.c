@@ -132,8 +132,12 @@ uint16_t sweep_data(int array, uint16_t i, struct cplx *v)
     return sweep_now.points;
 }
 
+static uint32_t changes;  /* raised by every change of the calibration in use */
+uint32_t cal_generation(void) { return changes; }
+
 void cal_reset(void)
 {
+    changes++;
     taken = 0;
     done = on = false;
 }
@@ -144,6 +148,7 @@ static uint16_t take_point;
 void cal_begin(enum cal_standard which)
 {
     if (which >= CAL_STANDARDS) return;
+    changes++;
     if (taken && !same(cal_sweep, sweep_now)) taken = 0;  /* a new range: a new set */
     cal_sweep = sweep_now;
     done = on = false;
@@ -206,6 +211,7 @@ const char *cal_done(void)
     for (uint16_t i = 0; i < cal_sweep.points; i++) {
         if (!terms_at(i, &t)) return "cal done: open, short and load read alike; check the standards";
     }
+    changes++;
     done = on = true;
     return 0;
 }
@@ -221,6 +227,7 @@ struct fcplx *cal_standard(enum cal_standard which) { return standard[which]; }
 
 const char *cal_restore(struct sweep_settings range, uint8_t taken_mask)
 {
+    changes++;
     cal_sweep = range;
     taken = taken_mask;
     done = on = false;

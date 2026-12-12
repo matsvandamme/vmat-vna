@@ -763,6 +763,20 @@ static void cmd_saveconfig(int argc, char **argv)
     }
 }
 
+/* `beep on|off`, as in the stock firmware: the click on each touch; without a word it prints it. */
+static void cmd_beep(int argc, char **argv)
+{
+    if (argc == 1 && (strcmp(argv[0], "on") == 0 || strcmp(argv[0], "off") == 0)) {
+        ui_set_beep(argv[0][1] == 'n');
+        return;
+    }
+    if (argc == 0) {
+        out_line(ui_beep() ? "on" : "off");
+        return;
+    }
+    out_line("usage: beep on/off");
+}
+
 /* `cwfreq {Hz}`: one frequency, measured over and over (a sweep that starts and stops there). */
 static void cmd_cwfreq(int argc, char **argv)
 {
@@ -823,6 +837,7 @@ const struct shell_cmd commands[] = {
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]", cmd_marker},
     {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
     {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
+    {"beep", "usage: beep on/off", cmd_beep},
     {"edelay", "usage: edelay {value} (picoseconds)", cmd_edelay},
     {"saveconfig", "usage: saveconfig: keep the settings for the next power-on", cmd_saveconfig},
     {"pause", "usage: pause: stop sweeping by itself", cmd_pause},

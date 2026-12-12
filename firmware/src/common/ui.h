@@ -29,6 +29,12 @@ extern uint32_t ui_host_measured;
  * in the settings page, loaded at power-on. Returns NULL, or why not. */
 const char *ui_save_settings(void);
 
+/* The screen's brightness in percent (10 to 100), and the click on each touch (`beep on|off`). */
+void ui_set_brightness(int percent);
+int ui_brightness(void);
+void ui_set_beep(bool on);
+bool ui_beep(void);
+
 /* The touch calibration: start it; whether there is one, and its coefficients. */
 void ui_start_touch_calibration(void);
 bool ui_touch_calibrated(int32_t a[6]);

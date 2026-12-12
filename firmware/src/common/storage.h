@@ -37,6 +37,8 @@ struct stored_settings {
     uint8_t view, format_top, format_bottom, averaging;
     uint16_t settle_us;
     int32_t edelay_ps;
+    uint8_t brightness;  /* percent; 0: not set (a page from before it was kept) */
+    uint8_t beep;        /* 1 on, 2 off; 0: not set */
 };
 const char *storage_save_settings(const struct stored_settings *s);
 void storage_load_settings(struct stored_settings *s);
@@ -44,6 +46,9 @@ void storage_load_settings(struct stored_settings *s);
 /* What a slot holds, from its header, for choosing one: 0 one of this firmware's calibrations (its
  * sweep and standards), 1 empty, 2 the stock firmware's, -1 damaged or another version. */
 int storage_slot_info(int slot, uint32_t *start, uint32_t *stop, uint16_t *points, uint8_t *taken);
+
+/* The slot the calibration in use was saved in or loaded from, or -1 (none, or it has changed since). */
+int storage_slot_in_use(void);
 
 /* CRC-32 (the zlib one), for the tests too. */
 uint32_t storage_crc32(uint32_t crc, const uint8_t *p, uint32_t n);

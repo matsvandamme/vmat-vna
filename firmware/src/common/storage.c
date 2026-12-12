@@ -42,6 +42,18 @@ static int standards_in(uint8_t taken, int which[CAL_STANDARDS])
 
 static uint8_t page[FLASH_PAGE];
 
+/* The slot the calibration in use was saved in or loaded from, while it is still that one. */
+static int slot_used = -1;
+static uint32_t slot_generation;
+
+int storage_slot_in_use(void) { return slot_used >= 0 && slot_generation == cal_generation() ? slot_used : -1; }
+
+static void note_slot(int slot)
+{
+    slot_used = slot;
+    slot_generation = cal_generation();
+}
+
 const char *storage_save(int slot)
 {
     if (slot < 0 || slot >= STORAGE_SLOTS) return "slots are 0 to 6";
@@ -83,6 +95,7 @@ const char *storage_save(int slot)
     const uint8_t *stored = engine_flash_map(base);
     if (!stored || memcmp(stored, &h, sizeof h) != 0 || storage_crc32(0, stored + sizeof h, length) != h.crc)
         return "the slot didn't read back as written";
+    note_slot(slot);
     return 0;
 }
 
@@ -119,7 +132,9 @@ int storage_recall(int slot, const char **why)
     for (int k = 0; k < n; k++) memcpy(cal_standard((enum cal_standard)which[k]), p + sizeof h + (uint32_t)k * per, per);
     struct sweep_settings range = {h.start, h.stop, h.points};
     *why = cal_restore(range, h.taken);
-    return *why ? -1 : 0;
+    if (*why) return -1;
+    note_slot(slot);
+    return 0;
 }
 
 int storage_slot_info(int slot, uint32_t *start, uint32_t *stop, uint16_t *points, uint8_t *taken)
@@ -153,7 +168,7 @@ struct page_v1 {
 struct page_v2 {
     uint32_t magic, version;
     int32_t touch[6];
-    uint8_t has_touch, view, format_top, format_bottom, averaging, reserved[3];
+    uint8_t has_touch, view, format_top, format_bottom, averaging, brightness, beep, reserved;
     uint16_t settle_us, reserved2;
     int32_t edelay_ps;
     uint32_t crc;  /* over the bytes before it */
@@ -173,6 +188,8 @@ const char *storage_save_settings(const struct stored_settings *in)
     p.averaging = in->averaging;
     p.settle_us = in->settle_us;
     p.edelay_ps = in->edelay_ps;
+    p.brightness = in->brightness;
+    p.beep = in->beep;
     p.crc = storage_crc32(0, (const uint8_t *)&p, offsetof(struct page_v2, crc));
     memset(page, 0xFF, sizeof page);
     memcpy(page, &p, sizeof p);
@@ -210,5 +227,7 @@ void storage_load_settings(struct stored_settings *out)
         out->averaging = v.averaging;
         out->settle_us = v.settle_us;
         out->edelay_ps = v.edelay_ps;
+        out->brightness = v.brightness;
+        out->beep = v.beep;
     }
 }

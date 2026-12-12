@@ -96,6 +96,17 @@ static void cmd_dut(int argc, char **argv)
         ui_init();
         return;
     }
+    /* `dut beeps`: how often the beeper was switched on; `dut backlight`: its duty in percent. */
+    if (argc == 1 && strcmp(argv[0], "beeps") == 0) {
+        out_u32((uint32_t)stub_beeps);
+        out_crlf();
+        return;
+    }
+    if (argc == 1 && strcmp(argv[0], "backlight") == 0) {
+        out_u32((uint32_t)(engine_backlight_duty() * 100 + 0.5));
+        out_crlf();
+        return;
+    }
 #endif
     if (argc == 2 && strcmp(argv[0], "slow") == 0) {
         stub_slow_us = atoi(argv[1]);

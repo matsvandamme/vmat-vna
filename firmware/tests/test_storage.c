@@ -137,7 +137,7 @@ int main(void)
     /* Image 5's settings page: the touch calibration, after slot 6, under its own magic. */
     check(flash_page_allowed(FLASH_SETTINGS_PAGE) && FLASH_SETTINGS_PAGE >= STORAGE_BASE + STORAGE_SLOTS * STORAGE_SLOT_SPACING,
           "the settings page is inside the window, past the last slot");
-    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200}, back;
+    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2}, back;
     stub_flash_reset();  /* erases the simulated flash */
     check(storage_save(6) == 0, "a calibration in slot 6 beside it");
     storage_load_settings(&back);
@@ -150,7 +150,7 @@ int main(void)
           "in one page, the settings page");
     storage_load_settings(&back);
     check(back.touch_ok && back.rest_ok && memcmp(back.touch, kept.touch, sizeof kept.touch) == 0 && back.view == 1 &&
-              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200,
+              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2,
           "and come back");
     stub_flash_at(FLASH_SETTINGS_PAGE)[10] ^= 1;
     storage_load_settings(&back);
@@ -163,6 +163,14 @@ int main(void)
     storage_load_settings(&back);
     check(back.touch_ok && !back.rest_ok && back.touch[0] == 11 && back.touch[5] == 66, "a version-1 page gives its touch calibration");
     check(storage_recall(6, &why) == 0, "and the slots don't notice any of it");
+
+    /* The slot the calibration in use came from, while it is still that one. */
+    check(storage_slot_in_use() == 6, "loaded from slot 6");
+    cal_enable(false);
+    check(storage_slot_in_use() == 6, "switched off and on is still slot 6's");
+    cal_reset();
+    check(storage_slot_in_use() == -1, "reset: from no slot");
+    check(storage_recall(6, &why) == 0 && storage_slot_in_use() == 6, "loaded again");
 
     printf("%s test_storage: %d checks%s\n", failed ? "FAIL" : "ok  ", checks, failed ? ", some failed" : "");
     return failed ? 1 : 0;

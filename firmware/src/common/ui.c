@@ -18,6 +18,23 @@
 
 uint32_t ui_host_measured;
 
+/* The screen's brightness (percent) and the click on each touch. */
+static int brightness = 50;
+static bool beeping = true;
+static uint32_t beep_until;
+
+void ui_set_brightness(int percent)
+{
+    if (percent < 10) percent = 10;
+    if (percent > 100) percent = 100;
+    brightness = percent;
+    engine_backlight(percent / 100.0);
+}
+
+int ui_brightness(void) { return brightness; }
+void ui_set_beep(bool on) { beeping = on; }
+bool ui_beep(void) { return beeping; }
+
 /* ---- sweeping by itself ---- */
 
 static bool running = true;
@@ -97,12 +114,15 @@ void ui_init(void)
     if (s.averaging >= 1 && s.averaging <= SWEEP_MAX_AVERAGING) sweep_set_averaging(s.averaging);
     if (s.settle_us >= 100 && s.settle_us <= 5000) engine_settle_us(s.settle_us);
     plot_set_edelay(s.edelay_ps);
+    if (s.brightness) ui_set_brightness(s.brightness);
+    if (s.beep) beeping = s.beep == 1;
 }
 
 const char *ui_save_settings(void)
 {
     struct stored_settings s = {calibrated, true, {0}, (uint8_t)plot_view(), (uint8_t)plot_format(0), (uint8_t)plot_format(1),
-                                sweep_averaging(), (uint16_t)engine_settle_us(0), plot_edelay()};
+                                sweep_averaging(), (uint16_t)engine_settle_us(0), plot_edelay(), (uint8_t)brightness,
+                                (uint8_t)(beeping ? 1 : 2)};
     if (calibrated) memcpy(s.touch, coef, sizeof coef);
     return storage_save_settings(&s);
 }
@@ -249,13 +269,14 @@ static void finish_calibration(uint32_t now)
 
 /* The panel's menus, then the screens that take the whole screen. */
 enum screen {
-    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_MARKERS, SCREEN_SEARCH,
+    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_SCREEN, SCREEN_MARKERS, SCREEN_SEARCH,
     SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
     SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
 };
 enum action {
     DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
     DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP, DO_KEEP,
+    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP,
 };
 static int format_slot;  /* the plot whose format is being chosen */
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER };
@@ -394,8 +415,8 @@ static void build(enum screen s)
         break;
     }
     case SCREEN_VIEW:
-        add("Sweep", DO_VIEW, PLOT_VIEW_SWEEP, plot_view() == PLOT_VIEW_SWEEP);
-        add("Smith chart", DO_VIEW, PLOT_VIEW_SMITH, plot_view() == PLOT_VIEW_SMITH);
+        add("View", DO_TOGGLE_VIEW, 0, false);
+        value_text(&button[buttons - 1], plot_view() == PLOT_VIEW_SMITH ? "Smith chart" : "sweep");
         add("Top plot", DO_SLOT_FORMAT, 0, false);
         value_text(&button[buttons - 1], plot_format_labels[plot_format(0)]);
         add("Bottom plot", DO_SLOT_FORMAT, 1, false);
@@ -409,9 +430,18 @@ static void build(enum screen s)
             k += fmt_u32(v + k, (uint32_t)(ps < 0 ? -ps : ps));
             memcpy(v + k, " ps", 4);
         }
+        add("Screen, sound", DO_OPEN, SCREEN_SCREEN, false);
         add("Keep settings", DO_KEEP, 0, false);
         add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
+    case SCREEN_SCREEN: {
+        static const char *const names[] = {"20 %", "40 %", "60 %", "80 %", "100 %"};
+        for (int k = 0; k < 5; k++) add(names[k], DO_BRIGHTNESS, (uint32_t)(20 * (k + 1)), brightness == 20 * (k + 1));
+        add("Beep", DO_BEEP, 0, beeping);
+        value_text(&button[buttons - 1], beeping ? "on" : "off");
+        add("Back", DO_OPEN, SCREEN_VIEW, false);
+        break;
+    }
     case SCREEN_FORMAT:
         /* Seven formats and no Back: choosing one goes back. */
         for (int f = 0; f < PLOT_FORMATS; f++) add(plot_format_labels[f], DO_FORMAT, (uint32_t)f, (int)plot_format(format_slot) == f);
@@ -624,7 +654,9 @@ static void keypad_tap(int16_t x, int16_t y)
 {
     int c = (x - KEY_X) / (KEY_W + KEY_GAP), r = (y - KEY_TOP) / (KEY_H + KEY_GAP);
     if (x < KEY_X || y < KEY_TOP || r > 4 || c > 3) return;
-    if (r == 4) c = c <= 1 ? 0 : 9;
+    if ((y - KEY_TOP) % (KEY_H + KEY_GAP) >= KEY_H) return;  /* between rows */
+    if (r == 4) c = x < KEY_X + 2 * KEY_W + KEY_GAP ? 0 : 9;   /* Cancel is two keys wide */
+    else if ((x - KEY_X) % (KEY_W + KEY_GAP) >= KEY_W) return;  /* between columns */
     if (c > 3 || !key_label(r, c)) return;
     const char *k = key_label(r, c);
     enum screen back = field == FIELD_DELAY ? SCREEN_VIEW : field == FIELD_MARKER ? SCREEN_MARKERS : SCREEN_RANGE;
@@ -980,9 +1012,18 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
         case DO_MARKER_STEP:
             plot_marker_step(b->arg ? 1 : -1);
             break;
+        case DO_TOGGLE_VIEW:
+            plot_set_view(plot_view() == PLOT_VIEW_SMITH ? PLOT_VIEW_SWEEP : PLOT_VIEW_SMITH);
+            break;
+        case DO_BRIGHTNESS:
+            ui_set_brightness((int)b->arg);
+            break;
+        case DO_BEEP:
+            beeping = !beeping;
+            break;
         case DO_KEEP: {
             const char *why = ui_save_settings();
-            note(why ? "Not kept" : "Settings kept", why ? why : "view, plots, averaging, settling, delay", why ? 0 : "loaded at power-on",
+            note(why ? "Not kept" : "Settings kept", why ? why : "view, plots, averaging, delay, screen, sound", why ? 0 : "loaded at power-on",
                  SCREEN_VIEW);
             return;
         }
@@ -1024,8 +1065,13 @@ static void touch_step(uint32_t now)
         last.ry = ry;
         if (calibrated) map(rx, ry, &last.x, &last.y);
         if (++downs == 2 && !pressed) {
-            /* Pressed: two readings in a row. */
+            /* Pressed: two readings in a row; a short click says so. */
             pressed = true;
+            if (beeping) {
+                engine_beep(true);
+                beep_until = now + 25;
+                if (!beep_until) beep_until = 1;
+            }
             if (cross_step >= 0) {
                 started_by_press = false;
                 cal_raw[cross_step][0] = rx;
@@ -1057,6 +1103,10 @@ static void touch_step(uint32_t now)
 
 void ui_poll(uint32_t now)
 {
+    if (beep_until && (int32_t)(now - beep_until) >= 0) {
+        engine_beep(false);
+        beep_until = 0;
+    }
     touch_step(now);
     if (message_until && (int32_t)(now - message_until) >= 0) {
         message_until = 0;

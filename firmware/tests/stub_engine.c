@@ -37,6 +37,9 @@ bool engine_touch(uint16_t *rx, uint16_t *ry)
 
 bool engine_host_connected(void) { return true; }
 
+int stub_beeps;
+void engine_beep(bool on) { stub_beeps += on; }
+
 void engine_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
     for (uint32_t r = y; r < (uint32_t)y + h && r < 480; r++)

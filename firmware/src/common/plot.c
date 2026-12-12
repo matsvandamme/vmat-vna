@@ -67,6 +67,7 @@ static uint16_t count;
 static uint32_t first_hz, last_hz;
 static double step_hz;
 static bool shown_raw;
+static bool outside_cal;  /* a corrected sweep with points outside the calibration (read as zeros) */
 static uint16_t best;
 static double best_g;
 static struct cplx best_gamma;
@@ -694,6 +695,7 @@ static void take(bool raw)
         step_hz = step;
         shown_raw = raw;
         best_g = 2;
+        outside_cal = false;
     }
     for (uint16_t i = 0; i < n; i++, count++) {
         double f = sweep_frequency(sweep_now.start, sweep_now.stop, n, i);
@@ -715,6 +717,10 @@ static void take(bool raw)
             s21_deg[count] = 0;
         }
         double g = hypot(v.re, v.im);
+        if (!raw && v.re == 0 && v.im == 0) {
+            outside_cal = true;  /* no correction there: not a perfect match */
+            continue;
+        }
         if (g < best_g) {
             best_g = g;
             best = count;
@@ -765,8 +771,8 @@ static void header(void)
     put(b, k, " points");
     engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_S11_TOP - TITLE_ABOVE - 4, PLOT_BG);
     plot_text(8, HEADER_Y, b, TEXT_COLOR, PLOT_BG, 2);
-    const char *state = shown_raw ? "RAW" : "CORRECTED";
-    text_right(SCREEN_WIDTH - 8, HEADER_Y, state, shown_raw ? RAW_COLOR : CORRECTED_COLOR);
+    const char *state = shown_raw ? "RAW" : outside_cal ? "OUTSIDE CAL" : "CORRECTED";
+    text_right(SCREEN_WIDTH - 8, HEADER_Y, state, shown_raw || outside_cal ? RAW_COLOR : CORRECTED_COLOR);
 }
 
 static void step(void)

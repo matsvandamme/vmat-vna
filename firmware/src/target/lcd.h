@@ -2,6 +2,7 @@
 #ifndef LCD_H
 #define LCD_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,6 +24,10 @@ uint16_t lcd_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t b
 
 /* The `lcd` shell command: bus and panel by hand (bring-up). */
 void lcd_probe(int argc, char **argv);
+
+/* The beeper on PA10: TIM1 channel 3, 1 kHz; beeper(true) sounds it until beeper(false). */
+void beeper_init(void);
+void beeper(bool on);
 
 /* Backlight on PA2: TIM2 channel 3, 500 Hz, duty 0 to 1. */
 void backlight_init(void);

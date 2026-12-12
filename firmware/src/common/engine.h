@@ -57,6 +57,8 @@ bool engine_touch(uint16_t *rx, uint16_t *ry);
 bool engine_host_connected(void);
 /* Milliseconds since start. */
 uint32_t engine_millis(void);
+/* The beeper, on until switched off (image 5). */
+void engine_beep(bool on);
 /* Backlight duty 0..1. */
 void engine_backlight(double duty);
 double engine_backlight_duty(void);

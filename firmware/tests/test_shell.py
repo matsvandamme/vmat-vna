@@ -659,7 +659,7 @@ class Image5(Image4):
         self.assertEqual(self.vna.command("avg"), ["4"])
         self.press(*self.button(5))
         self.press(*self.button(2))  # Display
-        self.press(*self.button(1))
+        self.press(*self.button(0))  # View: sweep -> Smith chart
         self.assertEqual(self.vna.command("view"), ["smith"])
         self.press(*self.button(6))  # back
         # Range: start 850 MHz, then a span of 20 MHz round the centre.
@@ -782,8 +782,8 @@ class Image5(Image4):
         # Through the menu: Display, Top plot, R; the analyser's own sweep then draws R.
         self.calibrate_touch()
         self.press(*self.MENU_TAP)
-        self.press(*self.button(2))
-        self.press(*self.button(2))
+        self.press(*self.button(2))  # Display
+        self.press(*self.button(1))  # Top plot
         self.press(*self.button(3))  # R
         self.assertEqual(self.vna.command("traces"), ["r s11phase"])
         self.press(*self.MENU_TAP)  # close
@@ -903,7 +903,7 @@ class Image5(Image4):
         self.calibrate_touch()
         self.press(*self.MENU_TAP)
         self.press(*self.button(2))  # Display
-        self.press(*self.button(4))  # Delay
+        self.press(*self.button(3))  # Delay
         for k in [(2, 0), (3, 1), (1, 1)]:  # 1 . 5
             self.press(*self.key(*k))
         self.press(*self.key(2, 3))  # +/-
@@ -929,6 +929,38 @@ class Image5(Image4):
         self.assertEqual(self.vna.command("edelay"), ["-1500"])
         self.assertTrue(self.vna.command("touch")[0].startswith("calibrated"), "the touch calibration kept with them")
         self.assertEqual(self.vna.command("saveconfig"), [])
+
+    def test_screen_and_sound(self):
+        self.assertEqual(self.vna.command("beep"), ["on"])
+        self.calibrate_touch()
+        before = int(self.vna.command("dut beeps")[0])
+        self.press(*self.MENU_TAP)
+        self.assertEqual(int(self.vna.command("dut beeps")[0]), before + 1, "a click on the press")
+        self.press(*self.button(2))  # Display
+        self.press(*self.button(4))  # Screen, sound
+        self.press(*self.button(1))  # 40 %
+        self.assertEqual(self.vna.command("dut backlight"), ["40"])
+        self.press(*self.button(5))  # beep: off
+        self.assertEqual(self.vna.command("beep"), ["off"])
+        clicks = int(self.vna.command("dut beeps")[0])
+        self.press(*self.button(6))  # back, without a click now
+        self.assertEqual(int(self.vna.command("dut beeps")[0]), clicks)
+        self.press(*self.button(5))  # Keep settings
+        self.press(*self.OK)
+        self.vna.command("beep on")
+        self.vna.command("pwm 0.9")
+        self.vna.command("dut boot")
+        self.assertEqual(self.vna.command("beep"), ["off"])
+        self.assertEqual(self.vna.command("dut backlight"), ["40"])
+        self.assertIn("usage: beep", " ".join(self.vna.command("beep loud")))
+
+    def test_outside_the_calibration_says_so(self):
+        self.calibrate()  # over 800-940 MHz
+        self.vna.command("scan 700000000 900000000 101 7")  # corrected: zeros below 800 MHz
+        px = self.screen()
+        self.assertIn(self.rgb565(255, 120, 90), self.colours(px, 600, 0, 800, 24), "OUTSIDE CAL in the header")
+        n, i, f = self.vna.command("marker")[0].split()
+        self.assertGreaterEqual(int(f), 800000000, "the lowest SWR isn't taken from the zeros outside")
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

@@ -57,13 +57,30 @@ static void footer(void)
     const char *cal = cal_is_on() ? "  cal on" : cal_is_done() ? "  cal off" : "  no cal";
     memcpy(b + n, cal, strlen(cal));
     n += strlen(cal);
+    int slot = storage_slot_in_use();
+    if (slot >= 0 && cal_is_done()) {
+        memcpy(b + n, " (slot ", 7);
+        n += 7;
+        b[n++] = (char)('0' + slot);
+        b[n++] = ')';
+    }
     memcpy(b + n, "  avg ", 6);
     n += 6;
     n += fmt_u32(b + n, sweep_averaging());
-    memcpy(b + n, "  drawn in ", 11);
-    n += 11;
-    n += fmt_u32(b + n, plot_draw_ms());
-    memcpy(b + n, " ms", 4);
+    /* The battery, read every 5 s (100 conversions). */
+    static uint32_t mv, next_mv;
+    if (millis() >= next_mv) {
+        next_mv = millis() + 5000;
+        mv = engine_battery_mv();
+    }
+    if (mv) {
+        memcpy(b + n, "  ", 2);
+        n += 2;
+        n += fmt_fixed(b + n, mv / 1000.0, 2);
+        memcpy(b + n, " V", 3);
+    } else {
+        b[n] = 0;
+    }
     struct ui_touch t = ui_last_touch();
     if (t.down) {
         /* While touched: the touch controller's raw reading, and where that is on the screen. */
@@ -190,6 +207,7 @@ int main(void)
 #endif
 #if IMAGE >= 5
     touch_init();
+    beeper_init();
     ui_init();
 #endif
 #endif

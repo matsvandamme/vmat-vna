@@ -233,6 +233,23 @@ void backlight_init(void)
     TIM_CR1(TIM2) = TIM_CR1_ARPE | TIM_CR1_CEN;
 }
 
+void beeper_init(void)
+{
+    /* PA10, TIM1 channel 3 at 1 kHz, half duty when sounding (docs/firmware-hardware.md, section 8). */
+    rcc_periph_clock_enable(RCC_TIM1);
+    gpio_set_mode(GPIOA, GPIO_MODE_OUTPUT_2_MHZ, GPIO_CNF_OUTPUT_ALTFN_PUSHPULL, GPIO10);
+    TIM_PSC(TIM1) = 71;
+    TIM_ARR(TIM1) = 999;
+    TIM_CCMR2(TIM1) = TIM_CCMR2_OC3M_PWM1 | TIM_CCMR2_OC3PE;
+    TIM_CCR3(TIM1) = 0;
+    TIM_CCER(TIM1) = TIM_CCER_CC3E;
+    TIM_BDTR(TIM1) = TIM_BDTR_MOE;  /* TIM1's outputs need the main output enable */
+    TIM_EGR(TIM1) = TIM_EGR_UG;
+    TIM_CR1(TIM1) = TIM_CR1_ARPE | TIM_CR1_CEN;
+}
+
+void beeper(bool on) { TIM_CCR3(TIM1) = on ? 499 : 0; }
+
 void backlight_set(double duty)
 {
     if (duty < 0) duty = 0;

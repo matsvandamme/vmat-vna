@@ -49,6 +49,8 @@ bool engine_touch(uint16_t *rx, uint16_t *ry) { return touch_read(rx, ry); }
 
 void engine_backlight(double duty) { backlight_set(duty); }
 
+void engine_beep(bool on) { beeper(on); }
+
 double engine_backlight_duty(void) { return backlight_duty(); }
 
 #if IMAGE >= 4
