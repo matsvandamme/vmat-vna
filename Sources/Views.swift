@@ -231,9 +231,11 @@ struct SweepSettings: View {
     /// Roughly how long a sweep takes, as measured on the analyser.
     private var duration: String {
         // Measured: about 19 ms a point on the stock firmware; on the open one about 12 ms, plus
-        // 8.5 ms for every extra measurement averaged on the analyser.
+        // 8.5 ms for every extra measurement averaged on the analyser; on the NanoVNA-H about
+        // 10.5 ms (401 points in 4.2 s).
         let open = m.identity?.kind.isOpen == true
-        let perPoint = m.demo ? 0.004 : open ? 0.012 + 0.0085 * Double(m.pointAveraging - 1) : 0.019
+        let perPoint = m.demo ? 0.004 : m.identity?.analyser == .h ? 0.0105
+            : open ? 0.012 + 0.0085 * Double(m.pointAveraging - 1) : 0.019
         let seconds = Double(m.points) * perPoint
         return seconds < 1 ? "well under a second" : String(format: "about %.0f s a sweep", seconds)
     }
