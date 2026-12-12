@@ -20,8 +20,14 @@ struct ChartPane: View {
                         // charts need the width. (42 points more for its title and legend.)
                         let side = max(min(geo.size.width * 0.44, geo.size.height - 42), 200)
                         VStack(alignment: .leading, spacing: 14) {
-                            SmithChart(m: m, prefs: prefs, hover: hover)
-                                .frame(width: side, height: side + 42)
+                            Group {
+                                if prefs.roundChart == .smith {
+                                    SmithChart(m: m, prefs: prefs, hover: hover, side: side)
+                                } else {
+                                    PolarChart(m: m, prefs: prefs, hover: hover, side: side)
+                                }
+                            }
+                            .frame(width: side)
                             SweepSummary(m: m)
                                 .frame(width: side, alignment: .leading)
                         }

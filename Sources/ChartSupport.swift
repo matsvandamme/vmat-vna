@@ -6,9 +6,9 @@ import SwiftUI
 extension TraceKind {
     var color: Color {
         switch self {
-        case .s11dB, .phase: return Brand.accent
-        case .swr, .resistance: return Brand.swr
-        case .s21dB, .reactance, .s21Phase, .groupDelay: return Brand.gain
+        case .s11dB, .phase, .impedance, .conductance, .mismatchLoss: return Brand.accent
+        case .swr, .resistance, .impedancePhase, .q, .powerDelivered: return Brand.swr
+        case .s21dB, .reactance, .s21Phase, .groupDelay, .inductance, .capacitance, .susceptance: return Brand.gain
         }
     }
 }
@@ -157,6 +157,8 @@ final class ChartPrefs: ObservableObject {
 
     @Published private(set) var kinds: [TraceKind]
     @Published var showSmith: Bool { didSet { Prefs.store.set(showSmith, forKey: "showSmith") } }
+    /// What the round chart shows: the Smith chart, or S11 or S21 on polar axes.
+    @Published var roundChart: RoundChart { didSet { Prefs.store.set(roundChart.rawValue, forKey: "roundChart") } }
     /// The Smith chart's layers that show (its legend switches them).
     @Published var smithLayers: Set<SmithLayer> {
         didSet { Prefs.store.set(smithLayers.map(\.rawValue).sorted(), forKey: "smithLayers") }
@@ -169,7 +171,8 @@ final class ChartPrefs: ObservableObject {
         let saved = (Prefs.store.stringArray(forKey: "chartKinds") ?? []).compactMap(TraceKind.init(rawValue:))
         kinds = saved.count == 3 ? saved : Self.defaults
         showSmith = Prefs.store.object(forKey: "showSmith") as? Bool ?? true
-        smithLayers = (Prefs.store.stringArray(forKey: "smithLayers")).map { Set($0.compactMap(SmithLayer.init(rawValue:))) }
+        roundChart = Prefs.store.string(forKey: "roundChart").flatMap(RoundChart.init(rawValue:)) ?? .smith
+        smithLayers = (Prefs.store.stringArray(forKey: "smithLayers")).map { Set($0.flatMap(SmithLayer.stored)) }
             ?? SmithLayer.standard
         let stored = Prefs.store.stringArray(forKey: "chartScales") ?? []
         scales = (0..<3).map { i in

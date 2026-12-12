@@ -187,10 +187,26 @@ struct ViewMenu: View {
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
         }
         Divider()
-        Toggle("Show Smith Chart", isOn: $prefs.showSmith)
+        Toggle("Show Round Chart", isOn: $prefs.showSmith)
+        Picker("Round Chart", selection: $prefs.roundChart) {
+            ForEach(RoundChart.allCases) { Text($0.title).tag($0) }
+        }
+        Menu("Smith Chart Layers") {
+            ForEach(SmithLayer.allCases) { layer in
+                Toggle(layer.title, isOn: Binding(get: { prefs.smithLayers.contains(layer) },
+                                                 set: { if $0 { prefs.smithLayers.insert(layer) } else { prefs.smithLayers.remove(layer) } }))
+            }
+            Divider()
+            Button("Show All") { prefs.smithLayers = Set(SmithLayer.allCases) }
+            Button("Standard Layers") { prefs.smithLayers = SmithLayer.standard }
+            Button("Hide All") { prefs.smithLayers = [] }
+        }
         ForEach(0..<3, id: \.self) { slot in
             Picker(["Top", "Middle", "Bottom"][slot] + " Chart", selection: Binding(get: { prefs.kinds[slot] }, set: { prefs.setKind($0, slot: slot) })) {
-                ForEach(TraceKind.allCases) { Text($0.title).tag($0) }
+                ForEach(Array(TraceKind.groups.enumerated()), id: \.offset) { k, group in
+                    if k > 0 { Divider() }
+                    ForEach(group.kinds) { Text($0.title).tag($0) }
+                }
             }
         }
         Divider()

@@ -309,10 +309,15 @@ private struct TraceHeader: View {
         let kind = prefs.kinds[slot]
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Menu {
-                Picker("Show", selection: Binding(get: { kind }, set: { prefs.setKind($0, slot: slot) })) {
-                    ForEach(TraceKind.allCases) { Text($0.title).tag($0) }
+                ForEach(TraceKind.groups, id: \.title) { group in
+                    Section(group.title) {
+                        Picker(group.title, selection: Binding(get: { kind }, set: { prefs.setKind($0, slot: slot) })) {
+                            ForEach(group.kinds) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
                 }
-                .pickerStyle(.inline)
             } label: {
                 Text(kind.title).font(.caption.weight(.semibold))
             }

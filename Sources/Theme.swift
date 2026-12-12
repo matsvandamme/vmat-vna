@@ -30,6 +30,8 @@ enum Brand {
     static let smithXText = Color.dynamic(light: 0x23704F, dark: 0x7ED0AE)
     static let smithG = Color.dynamic(light: 0xC2B4E6, dark: 0x4A4170)
     static let smithGText = Color.dynamic(light: 0x5F4AAE, dark: 0xBBAEF2)
+    static let smithQ = Color.dynamic(light: 0xD9C08A, dark: 0x6B5A2E)
+    static let smithQText = Color.dynamic(light: 0x8A6A12, dark: 0xE0C36E)
     /// The inductive (upper) and capacitive (lower) halves, barely tinted: warm and cool.
     static let inductiveTint = Color.dynamic(light: 0xFFF6EC, dark: 0x221F1B)
     static let capacitiveTint = Color.dynamic(light: 0xEFF4FF, dark: 0x1A1F2B)

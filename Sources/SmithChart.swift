@@ -34,20 +34,30 @@ struct SmithGeometry {
     }
 }
 
-/// The layers of the Smith chart's background, each switched on and off from its legend.
+/// The layers of the Smith chart's background, each switched on and off from its legend and from
+/// View › Smith Chart Layers.
 enum SmithLayer: String, CaseIterable, Identifiable {
-    case halves, resistance, reactance, swr, admittance
+    case halves, resistance, reactance, conductance, susceptance, swr, returnLoss, q
 
     var id: String { rawValue }
     static let standard: Set<SmithLayer> = [.halves, .resistance, .reactance, .swr]
+
+    /// Layers kept under names that have since changed: "admittance" was conductance and
+    /// susceptance together.
+    static func stored(_ name: String) -> [SmithLayer] {
+        name == "admittance" ? [.conductance, .susceptance] : SmithLayer(rawValue: name).map { [$0] } ?? []
+    }
 
     var title: String {
         switch self {
         case .halves: return "Inductive / capacitive"
         case .resistance: return "Resistance"
         case .reactance: return "Reactance"
+        case .conductance: return "Conductance"
+        case .susceptance: return "Susceptance"
         case .swr: return "SWR"
-        case .admittance: return "Admittance"
+        case .returnLoss: return "Return loss"
+        case .q: return "Q"
         }
     }
 
@@ -61,8 +71,14 @@ enum SmithLayer: String, CaseIterable, Identifiable {
             return "Green arcs of constant reactance, in ohms at the rim: +j above the line (inductive), −j below (capacitive)."
         case .swr:
             return "Dashed circles of constant SWR round the centre: 1.5, 2 and 3. Inside the SWR 2 circle a match counts as acceptable."
-        case .admittance:
-            return "Violet circles of constant conductance and susceptance: the grid a part connected across the line (in shunt) moves along. A series part moves along the red and green grid."
+        case .conductance:
+            return "Violet dashed circles of constant conductance, in millisiemens: the admittance grid's resistance circles. A resistor in shunt (across the line) moves a point along these."
+        case .susceptance:
+            return "Violet dashed arcs of constant susceptance: the admittance grid's reactance arcs. A coil or capacitor in shunt moves a point along these; a series part moves along the red and green grid."
+        case .returnLoss:
+            return "Dotted circles of constant return loss round the centre: 6, 10, 15 and 20 dB. 20 dB means 1 % of the power comes back."
+        case .q:
+            return "Arcs of constant Q (|X| / R): 0.5, 1, 2 and 5. A matching network that stays inside a low-Q arc works over a wide band; a high Q means a narrow one."
         }
     }
 
@@ -71,8 +87,9 @@ enum SmithLayer: String, CaseIterable, Identifiable {
         case .halves: return Brand.gain
         case .resistance: return Brand.smithRText
         case .reactance: return Brand.smithXText
-        case .swr: return Color.secondary
-        case .admittance: return Brand.smithGText
+        case .swr, .returnLoss: return Color.secondary
+        case .conductance, .susceptance: return Brand.smithGText
+        case .q: return Brand.smithQText
         }
     }
 }
@@ -81,6 +98,8 @@ struct SmithChart: View {
     @ObservedObject var m: VNAModel
     @ObservedObject var prefs: ChartPrefs
     let hover: ChartHover
+    /// The chart's side: square, whatever room the legend above it takes.
+    var side: CGFloat?
 
     /// The labelled circles of constant resistance and reactance, as multiples of 50 ohm, and
     /// the finer ones between them.
@@ -88,11 +107,15 @@ struct SmithChart: View {
     private static let minor: [Double] = [0.1, 0.3, 0.7, 1.5, 3, 10]
     /// SWR circles: |Γ| = (SWR − 1) / (SWR + 1).
     private static let swrCircles: [Double] = [1.5, 2, 3]
+    /// Return-loss circles: |Γ| = 10^(−RL / 20).
+    private static let returnLossCircles: [Double] = [6, 10, 15, 20]
+    /// Q arcs: |X| / R = Q, the circle through ±1 with its centre at (0, ±1/Q).
+    private static let qArcs: [Double] = [0.5, 1, 2, 5]
 
     var body: some View {
         let sweep = m.sweep.flatMap { $0.allZero ? nil : $0 }
         VStack(alignment: .leading, spacing: 2) {
-            SmithHeader(m: m, hover: hover)
+            SmithHeader(m: m, prefs: prefs, hover: hover)
             SmithLegend(prefs: prefs)
             GeometryReader { geo in
                 let g = SmithGeometry(size: geo.size)
@@ -109,6 +132,7 @@ struct SmithChart: View {
                     }
                     if let sweep { SmithHover(m: m, hover: hover, sweep: sweep, geometry: g, size: geo.size) }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
                     switch phase {
@@ -123,6 +147,7 @@ struct SmithChart: View {
                 })
             }
             .frame(minWidth: 200, minHeight: 200)
+            .frame(width: side, height: side)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Smith chart")
@@ -148,13 +173,21 @@ struct SmithChart: View {
             inner.fill(Path(top.offsetBy(dx: 0, dy: g.radius)), with: .color(Brand.capacitiveTint))
         }
         // Admittance: constant conductance g (centre −g/(1+g)) and susceptance b (centre (−1, ±1/b)).
-        if layers.contains(.admittance) {
-            var adm = Path()
-            for v in Self.circles {
-                adm.addPath(ring(g, Complex(-v / (1 + v)), 1 / (1 + v)))
-                for sign in [1.0, -1.0] { adm.addPath(ring(g, Complex(-1, sign / v), 1 / v)) }
-            }
-            inner.stroke(adm, with: .color(Brand.smithG), style: StrokeStyle(lineWidth: 0.8, dash: [4, 3]))
+        if layers.contains(.conductance) {
+            var cond = Path()
+            for v in Self.circles { cond.addPath(ring(g, Complex(-v / (1 + v)), 1 / (1 + v))) }
+            inner.stroke(cond, with: .color(Brand.smithG), style: StrokeStyle(lineWidth: 0.8, dash: [4, 3]))
+        }
+        if layers.contains(.susceptance) {
+            var sus = Path()
+            for v in Self.circles { for sign in [1.0, -1.0] { sus.addPath(ring(g, Complex(-1, sign / v), 1 / v)) } }
+            inner.stroke(sus, with: .color(Brand.smithG), style: StrokeStyle(lineWidth: 0.8, dash: [4, 3]))
+        }
+        // Q: |X| / R = Q is the circle through ±1 centred at (0, ±1/Q), radius √(1 + 1/Q²).
+        if layers.contains(.q) {
+            var arcs = Path()
+            for q in Self.qArcs { for sign in [1.0, -1.0] { arcs.addPath(ring(g, Complex(0, sign / q), (1 + 1 / (q * q)).squareRoot())) } }
+            inner.stroke(arcs, with: .color(Brand.smithQ), style: StrokeStyle(lineWidth: 0.9, dash: [7, 3]))
         }
         // Constant resistance: centre r/(1+r) on the line, radius 1/(1+r). Constant reactance ±x:
         // centre (1, ±1/x), radius 1/x; only the part inside the chart shows.
@@ -188,6 +221,17 @@ struct SmithChart: View {
                              at: CGPoint(x: p.x - 2, y: p.y - 6), anchor: .bottomTrailing)
             }
         }
+        // Return loss: circles round the centre, labelled on the right, where the SWR labels aren't.
+        if layers.contains(.returnLoss) {
+            for rl in Self.returnLossCircles {
+                let m = pow(10, -rl / 20)
+                context.stroke(ring(g, Complex(0), m), with: .color(.secondary.opacity(0.6)), style: StrokeStyle(lineWidth: 0.8, dash: [1.5, 3]))
+                // Lower right, where no other layer labels anything.
+                let p = g.point(Complex.polar(m, -0.22 * .pi))
+                context.draw(Text("\(Fmt.field(rl, maxDecimals: 0)) dB").font(.caption2.weight(.medium)).foregroundStyle(.secondary),
+                             at: CGPoint(x: p.x + 3, y: p.y + 2), anchor: .topLeading)
+            }
+        }
         context.stroke(unit, with: .color(.primary.opacity(0.55)), lineWidth: 1.2)
 
         // Labels: resistance where each circle crosses the line, reactance where each arc meets the rim.
@@ -211,11 +255,22 @@ struct SmithChart: View {
                 }
             }
         }
-        if layers.contains(.admittance) {
+        if layers.contains(.conductance) {
             for v in Self.circles {
                 let p = g.point(Complex(-(v - 1) / (v + 1)))
                 context.draw(Text("\(Fmt.field(v / RF.z0 * 1000, maxDecimals: 0)) mS").font(.caption2.monospacedDigit()).foregroundStyle(Brand.smithGText),
                              at: CGPoint(x: p.x - 2, y: p.y - 7), anchor: .trailing)
+            }
+        }
+        if layers.contains(.q) {
+            // Where each arc is highest inside the chart: on the unit circle's top, at x = 0's left.
+            for q in Self.qArcs {
+                let c = Complex(0, 1 / q), r = (1 + 1 / (q * q)).squareRoot()
+                // The arc's top point inside the chart: straight up from its centre, if that is inside; else near the rim.
+                let top = Complex(0, c.im - r)  // the lower crossing of x = 0 (inside the unit circle)
+                let p = g.point(Complex(top.re + 0.04, -top.im))
+                context.draw(Text("Q \(Fmt.field(q, maxDecimals: 1))").font(.caption2.weight(.medium)).foregroundStyle(Brand.smithQText),
+                             at: CGPoint(x: p.x, y: p.y + 2), anchor: .topLeading)
             }
         }
         // The landmarks: short at the left, open at the right.
@@ -293,7 +348,7 @@ private struct SmithLegend: View {
     @ObservedObject var prefs: ChartPrefs
 
     var body: some View {
-        HStack(spacing: 6) {
+        WrappingRow(spacing: 6, lineSpacing: 4) {
             ForEach(SmithLayer.allCases) { layer in
                 let on = prefs.smithLayers.contains(layer)
                 Button {
@@ -313,7 +368,6 @@ private struct SmithLegend: View {
             }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
     }
 
     @ViewBuilder private func swatch(_ layer: SmithLayer) -> some View {
@@ -324,7 +378,7 @@ private struct SmithLegend: View {
                 Rectangle().fill(Brand.accent.opacity(0.45))
             }
             .frame(width: 10, height: 10).clipShape(Circle())
-        case .swr, .admittance:
+        case .swr, .returnLoss, .conductance, .susceptance, .q:
             HStack(spacing: 2) {
                 ForEach(0..<3, id: \.self) { _ in Rectangle().fill(layer.color).frame(width: 3, height: 2) }
             }
@@ -336,11 +390,12 @@ private struct SmithLegend: View {
 
 private struct SmithHeader: View {
     @ObservedObject var m: VNAModel
+    let prefs: ChartPrefs
     @ObservedObject var hover: ChartHover
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("Smith chart").font(.caption.weight(.semibold))
+            RoundChartTitle(prefs: prefs)
             if let r = hover.index.flatMap(m.reading(at:)) ?? m.focus?.reading {
                 Text(Fmt.impedance(r.impedance) + " Ω")
                     .font(.caption.monospacedDigit())
@@ -375,5 +430,47 @@ private struct SmithHover: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+    }
+}
+
+/// Its children in rows, as many to a row as fit, the next row below.
+struct WrappingRow: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: min(width, proposal.width ?? width), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            let extra = rows[rows.count - 1].items.isEmpty ? size.width : spacing + size.width
+            if !rows[rows.count - 1].items.isEmpty && rows[rows.count - 1].width + extra > width { rows.append(Row()) }
+            let k = rows.count - 1
+            rows[k].width += rows[k].items.isEmpty ? size.width : spacing + size.width
+            rows[k].height = max(rows[k].height, size.height)
+            rows[k].items.append(i)
+        }
+        return rows
     }
 }
