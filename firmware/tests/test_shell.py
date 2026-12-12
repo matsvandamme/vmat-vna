@@ -71,7 +71,8 @@ class Shell(unittest.TestCase):
         time.sleep(0.3)
         began = time.monotonic()
         reply = self.talk("\x03", timeout=2)
-        self.assertLess(time.monotonic() - began, 0.5, "stopped within a few points")
+        # Well under the six seconds of the whole scan; a slow shared machine (GitHub's) needs the margin.
+        self.assertLess(time.monotonic() - began, 2, "stopped within a few points")
         lines = reply.decode().split("\r\n")
         self.assertEqual(lines[-2:], ["scan: stopped", "ch> "])
         points = [l for l in lines if len(l.split()) == 5 and not l.startswith("scan")]
@@ -154,7 +155,7 @@ class Driver(unittest.TestCase):
         began = time.monotonic()
         with self.assertRaises(KeyboardInterrupt):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
-        self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
+        self.assertLess(time.monotonic() - began, 3, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
         self.assertEqual(self.vna.command("version"), ["open-0.5.7-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)

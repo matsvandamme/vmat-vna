@@ -48,8 +48,13 @@ $CC $CFLAGS -UIMAGE -DIMAGE=1 -o "$OUT/host_shell_1" tests/host_shell.c $COMMON 
 $CC $CFLAGS -UIMAGE -DIMAGE=3 -o "$OUT/host_shell_3" tests/host_shell.c $COMMON tests/stub_engine.c -lm
 $CC $CFLAGS -UIMAGE -DIMAGE=4 -o "$OUT/host_shell_4" tests/host_shell.c $COMMON tests/stub_engine.c -lm
 $CC $CFLAGS -UIMAGE -DIMAGE=5 -o "$OUT/host_shell_5" tests/host_shell.c $COMMON tests/stub_engine.c -lm
-python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" "$OUT/host_shell_3" "$OUT/host_shell_4" "$OUT/host_shell_5" \
-    "$OUT/screen5.png" 2>/dev/null || status=1
+# Its unittest report goes to a file; on a failure, what failed is shown (a build log, on GitHub
+# say, has nothing else to go by).
+if ! python3 tests/test_shell.py "$OUT/host_shell" "$OUT/host_shell_1" "$OUT/host_shell_3" "$OUT/host_shell_4" "$OUT/host_shell_5" \
+    "$OUT/screen5.png" 2>"$OUT/test_shell.log"; then
+    status=1
+    grep -A 30 -E "^(FAIL|ERROR):" "$OUT/test_shell.log" | head -80
+fi
 
 # The app's own device code against image 3 (needs swiftc, as the app's tests do).
 if command -v swiftc >/dev/null; then
