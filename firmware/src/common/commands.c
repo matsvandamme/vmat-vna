@@ -515,7 +515,7 @@ static void cmd_view(int argc, char **argv)
             return;
         }
     }
-    out_line("usage: view [sweep|smith]");
+    out_line("usage: view [sweep|smith|tdr]");
 }
 
 /* `pause` and `resume`, as in the stock firmware: the analyser stops or starts sweeping by itself
@@ -780,6 +780,39 @@ static void cmd_avgsweeps(int argc, char **argv)
     out_crlf();
 }
 
+/* `vf [percent]`: the TDR view's velocity factor (10 to 100); without a number it prints it. `tdr`:
+ * the TDR view's largest reflection, "metres size" (1 is a short at the port). */
+static void cmd_vf(int argc, char **argv)
+{
+    uint32_t p;
+    if (argc == 1 && number(argv[0], 10, 100, &p)) {
+        plot_set_vf((uint8_t)p);
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: vf [10-100] (percent)");
+        return;
+    }
+    out_u32(plot_vf());
+    out_crlf();
+}
+
+static void cmd_tdr(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    double m, size;
+    plot_flush();
+    if (!plot_tdr_peak(&m, &size)) {
+        out_line("tdr: the TDR view isn't shown (view tdr)");
+        return;
+    }
+    out_fixed(m, 3);
+    out_char(' ');
+    out_fixed(size, 3);
+    out_crlf();
+}
+
 /* `beep on|off`, as in the stock firmware: the click on each touch; without a word it prints it. */
 static void cmd_beep(int argc, char **argv)
 {
@@ -849,12 +882,14 @@ const struct shell_cmd commands[] = {
 #endif
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
-    {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
+    {"view", "usage: view [sweep|smith|tdr]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]", cmd_marker},
     {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
     {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
     {"beep", "usage: beep on/off", cmd_beep},
+    {"vf", "usage: vf [10-100]: the TDR view's velocity factor, percent", cmd_vf},
+    {"tdr", "usage: tdr: the TDR view's largest reflection, metres and size", cmd_tdr},
     {"avgsweeps", "usage: avgsweeps [1|2|4|8|16]: the screen's average over sweeps", cmd_avgsweeps},
     {"edelay", "usage: edelay {value} (picoseconds)", cmd_edelay},
     {"saveconfig", "usage: saveconfig: keep the settings for the next power-on", cmd_saveconfig},

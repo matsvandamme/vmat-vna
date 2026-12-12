@@ -174,12 +174,21 @@ struct page_v2 {
     uint32_t crc;  /* over the bytes before it */
 };
 
+/* Version 3: version 2's fields, then the TDR's velocity factor. */
+struct page_v3 {
+    struct page_v2 v2;  /* its crc field unused: the CRC is at the end */
+    uint8_t vf_percent, reserved[3];
+    uint32_t crc;       /* over the bytes before it */
+};
+
 const char *storage_save_settings(const struct stored_settings *in)
 {
+    struct page_v3 page3;
+    memset(&page3, 0, sizeof page3);
     struct page_v2 p;
     memset(&p, 0, sizeof p);
     p.magic = STORAGE_SETTINGS_MAGIC;
-    p.version = 2;
+    p.version = 3;
     memcpy(p.touch, in->touch, sizeof p.touch);
     p.has_touch = in->touch_ok;
     p.view = in->view;
@@ -191,14 +200,32 @@ const char *storage_save_settings(const struct stored_settings *in)
     p.brightness = in->brightness;
     p.beep = in->beep;
     p.avg_sweeps = in->avg_sweeps;
-    p.crc = storage_crc32(0, (const uint8_t *)&p, offsetof(struct page_v2, crc));
+    page3.v2 = p;
+    page3.vf_percent = in->vf_percent;
+    page3.crc = storage_crc32(0, (const uint8_t *)&page3, offsetof(struct page_v3, crc));
     memset(page, 0xFF, sizeof page);
-    memcpy(page, &p, sizeof p);
+    memcpy(page, &page3, sizeof page3);
     const char *why = engine_flash_write_page(FLASH_SETTINGS_PAGE, page);
     if (why) return why;
     const uint8_t *stored = engine_flash_map(FLASH_SETTINGS_PAGE);
-    if (!stored || memcmp(stored, &p, sizeof p) != 0) return "the settings didn't read back as written";
+    if (!stored || memcmp(stored, &page3, sizeof page3) != 0) return "the settings didn't read back as written";
     return 0;
+}
+
+static void from_v2(const struct page_v2 *v, struct stored_settings *out)
+{
+    memcpy(out->touch, v->touch, sizeof v->touch);
+    out->touch_ok = v->has_touch != 0;
+    out->rest_ok = true;
+    out->view = v->view;
+    out->format_top = v->format_top;
+    out->format_bottom = v->format_bottom;
+    out->averaging = v->averaging;
+    out->settle_us = v->settle_us;
+    out->edelay_ps = v->edelay_ps;
+    out->brightness = v->brightness;
+    out->beep = v->beep;
+    out->avg_sweeps = v->avg_sweeps;
 }
 
 void storage_load_settings(struct stored_settings *out)
@@ -219,17 +246,12 @@ void storage_load_settings(struct stored_settings *out)
         struct page_v2 v;
         memcpy(&v, p, sizeof v);
         if (storage_crc32(0, (const uint8_t *)&v, offsetof(struct page_v2, crc)) != v.crc) return;
-        memcpy(out->touch, v.touch, sizeof v.touch);
-        out->touch_ok = v.has_touch != 0;
-        out->rest_ok = true;
-        out->view = v.view;
-        out->format_top = v.format_top;
-        out->format_bottom = v.format_bottom;
-        out->averaging = v.averaging;
-        out->settle_us = v.settle_us;
-        out->edelay_ps = v.edelay_ps;
-        out->brightness = v.brightness;
-        out->beep = v.beep;
-        out->avg_sweeps = v.avg_sweeps;
+        from_v2(&v, out);
+    } else if (head[1] == 3) {
+        struct page_v3 v;
+        memcpy(&v, p, sizeof v);
+        if (storage_crc32(0, (const uint8_t *)&v, offsetof(struct page_v3, crc)) != v.crc) return;
+        from_v2(&v.v2, out);
+        out->vf_percent = v.vf_percent;
     }
 }

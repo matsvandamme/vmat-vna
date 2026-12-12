@@ -137,7 +137,7 @@ int main(void)
     /* Image 5's settings page: the touch calibration, after slot 6, under its own magic. */
     check(flash_page_allowed(FLASH_SETTINGS_PAGE) && FLASH_SETTINGS_PAGE >= STORAGE_BASE + STORAGE_SLOTS * STORAGE_SLOT_SPACING,
           "the settings page is inside the window, past the last slot");
-    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2, 8}, back;
+    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2, 8, 75}, back;
     stub_flash_reset();  /* erases the simulated flash */
     check(storage_save(6) == 0, "a calibration in slot 6 beside it");
     storage_load_settings(&back);
@@ -150,7 +150,7 @@ int main(void)
           "in one page, the settings page");
     storage_load_settings(&back);
     check(back.touch_ok && back.rest_ok && memcmp(back.touch, kept.touch, sizeof kept.touch) == 0 && back.view == 1 &&
-              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2 && back.avg_sweeps == 8,
+              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2 && back.avg_sweeps == 8 && back.vf_percent == 75,
           "and come back");
     stub_flash_at(FLASH_SETTINGS_PAGE)[10] ^= 1;
     storage_load_settings(&back);
@@ -162,6 +162,27 @@ int main(void)
     memcpy(stub_flash_at(FLASH_SETTINGS_PAGE), v1, sizeof v1);
     storage_load_settings(&back);
     check(back.touch_ok && !back.rest_ok && back.touch[0] == 11 && back.touch[5] == 66, "a version-1 page gives its touch calibration");
+    /* A version-2 page (52 bytes, the CRC over the first 48), as image 5 wrote it before the TDR. */
+    uint8_t v2[52] = {0};
+    uint32_t w[2] = {STORAGE_SETTINGS_MAGIC, 2};
+    int32_t touch2[6] = {1, 2, 3, 4, 5, 6};
+    memcpy(v2, w, 8);
+    memcpy(v2 + 8, touch2, 24);
+    uint8_t bytes[8] = {1, 2, 3, 4, 8, 40, 1, 4};  /* has_touch view formats averaging brightness beep avg_sweeps */
+    memcpy(v2 + 32, bytes, 8);
+    uint16_t settle = 750;
+    int32_t edelay = -500;
+    memcpy(v2 + 40, &settle, 2);
+    memcpy(v2 + 44, &edelay, 4);
+    uint32_t crc2 = storage_crc32(0, v2, 48);
+    memcpy(v2 + 48, &crc2, 4);
+    memset(stub_flash_at(FLASH_SETTINGS_PAGE), 0xFF, FLASH_PAGE);
+    memcpy(stub_flash_at(FLASH_SETTINGS_PAGE), v2, sizeof v2);
+    storage_load_settings(&back);
+    check(back.touch_ok && back.rest_ok && back.touch[5] == 6 && back.view == 2 && back.format_bottom == 4 && back.averaging == 8 &&
+              back.brightness == 40 && back.beep == 1 && back.avg_sweeps == 4 && back.settle_us == 750 && back.edelay_ps == -500 &&
+              back.vf_percent == 0,
+          "a version-2 page gives all it held, the velocity factor not set");
     check(storage_recall(6, &why) == 0, "and the slots don't notice any of it");
 
     /* The slot the calibration in use came from, while it is still that one. */

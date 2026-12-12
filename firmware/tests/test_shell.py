@@ -910,7 +910,8 @@ class Image5(Image4):
         self.calibrate_touch()
         self.press(*self.MENU_TAP)
         self.press(*self.button(2))  # Display
-        self.press(*self.button(3))  # Delay
+        self.press(*self.button(3))  # Cable
+        self.press(*self.button(0))  # Delay
         for k in [(2, 0), (3, 1), (1, 1)]:  # 1 . 5
             self.press(*self.key(*k))
         self.press(*self.key(2, 3))  # +/-
@@ -921,6 +922,7 @@ class Image5(Image4):
         self.vna.command("avg 4")
         self.vna.command("settle 750")
         self.vna.command("view smith")
+        self.press(*self.button(2))  # back to Display
         self.press(*self.button(5))  # Keep settings
         self.press(*self.OK)
         self.vna.command("traces s11db swr")
@@ -996,6 +998,43 @@ class Image5(Image4):
         self.vna.command(f"scan {self.START} {self.STOP} {self.POINTS} 7")
         g = complex(*map(float, self.vna.command("data 0")[68].split()))
         self.assertLess(abs(g - self.truth(868e6)[0]), 1e-4, "data unaveraged")
+
+    def test_tdr_and_cw(self):
+        self.vna.command("dut errors off")
+        self.vna.command("dut short")
+        self.assertIn("isn't shown", " ".join(self.vna.command("tdr")))
+        self.vna.command("view tdr")
+        self.vna.command("scan 50000000 2950000000 291 7")  # 10 MHz steps: 100 ns, 9.9 m at vf 0.66
+        m, size = map(float, self.vna.command("tdr")[0].split())
+        self.assertLess(m, 0.06, "a short on the port: at 0 m")
+        self.assertGreater(size, 0.9)
+        # The same short 10 ns (round trip) down the line: at 10 ns x c x 0.66 / 2 = 0.99 m.
+        self.vna.command("edelay -10000")
+        m, size = map(float, self.vna.command("tdr")[0].split())
+        self.assertLess(abs(m - 0.99), 0.06, f"at {m} m")
+        self.assertGreater(size, 0.8)
+        self.vna.command("vf 80")
+        m80, _ = map(float, self.vna.command("tdr")[0].split())
+        self.assertLess(abs(m80 - 1.2), 0.07, f"vf 0.80: at {m80} m")
+        self.assertEqual(self.vna.command("vf"), ["80"])
+        self.assertIn("usage: vf", " ".join(self.vna.command("vf 5")))
+        px = self.screen()
+        self.assertIn(self.rgb565(255, 214, 10), self.colours(px, self.LEFT, 48, self.LEFT + 721, 48 + 353), "the response drawn")
+        # The readout ends where its text ends ("Largest 0.98 at 1.19 m, vf 0.80": 31 characters).
+        self.assertEqual(self.colours(px, 8 + 32 * 16, 428, 800, 444), {0}, "nothing after the readout")
+        if SCREENSHOT:
+            self.save(px, SCREENSHOT.replace(".png", "-tdr.png"))
+        # A tap on the TDR opens the menu (no markers there); Range, CW, 868 MHz.
+        self.vna.command("edelay 0")
+        self.calibrate_touch()
+        self.press(300, 200)
+        self.assertEqual(self.screen()(600, 10), self.rgb565(100, 100, 100), "the menu")
+        self.press(*self.button(0))  # Range
+        self.press(*self.button(4))  # CW
+        for k in [(0, 1), (1, 2), (0, 1)]:  # 8 6 8
+            self.press(*self.key(*k))
+        self.press(*self.key(1, 3))  # MHz
+        self.assertEqual(self.vna.command("sweep")[0].split()[:2], ["868000000", "868000000"])
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

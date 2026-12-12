@@ -40,6 +40,7 @@ struct stored_settings {
     uint8_t brightness;  /* percent; 0: not set (a page from before it was kept) */
     uint8_t beep;        /* 1 on, 2 off; 0: not set */
     uint8_t avg_sweeps;  /* the screen's average over sweeps, 1 to 16; 0: not set */
+    uint8_t vf_percent;  /* the TDR's velocity factor, percent; 0: not set (version 3) */
 };
 const char *storage_save_settings(const struct stored_settings *s);
 void storage_load_settings(struct stored_settings *s);
