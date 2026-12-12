@@ -9,6 +9,10 @@ calibration made through the driver can be checked against the true values.
 Its own calibration and slots too: `cal reset` empties the list, a step copies the
 last scan, `cal done` moves the calibrated range to the current sweep, and seven slots
 of which an empty one loads nothing and a word that isn't a number means slot 0.
+
+With `firmware` set to the open firmware from 0.5.3 ("open-0.5.3-i5") it keeps files on its
+drive as that firmware does: `files`, `file read` (the bytes alone, framed as `capture`) and
+`file delete`.
 """
 
 import cmath
@@ -37,8 +41,14 @@ def transmission_terms(f):
 class FakeDevice:
     model = "NanoVNA-F_V2"
     cal_range = (700_000_000, 1_000_000_000)
+    # What `version` answers: the stock firmware, or the open one as "open-0.5.3-i5".
+    firmware = "0.6.0"
 
     def __init__(self):
+        # The files on the drive, for the open firmware from 0.5.3 (`files`, `file read`,
+        # `file delete`), and the room it says is left.
+        self.files = {}
+        self.free = 200_000
         self.master, self.slave = os.openpty()
         self.port = os.ttyname(self.slave)
         self.sweep = (700_000_000, 1_000_000_000, 101)
@@ -114,7 +124,9 @@ class FakeDevice:
         if name == "info":
             text = f"Model:        {self.model}\r\nFrequency:    50k ~ 3GHz\r\nBuild time:   Jun 18 2025 - 13:48:38 CST\r\n"
         elif name == "version":
-            text = "0.6.0\r\n"
+            text = f"{self.firmware}\r\n"
+        elif name in ("files", "file") and self._has_files():
+            return self._file_reply(name, args)
         elif name == "SN":
             text = "573638384510488E\r\n"
         elif name == "vbat":
@@ -177,3 +189,26 @@ class FakeDevice:
         else:
             text = f"{name}?\r\n"
         return text.encode("ascii")
+
+    def _has_files(self):
+        if not self.firmware.startswith("open-") or "-i" not in self.firmware:
+            return False
+        version, image = self.firmware[len("open-"):].rsplit("-i", 1)
+        return int(image) >= 5 and [int(v) for v in version.split(".")] >= [0, 5, 3]
+
+    def _file_reply(self, name, args):
+        """As the open firmware's cmd_files and cmd_file: a read is the bytes alone, framed as
+        `capture`; the drive's names ignore case."""
+        if name == "files":
+            return "".join(f"{n} {len(b)}\r\n" for n, b in self.files.items()).encode() + f"free {self.free}\r\n".encode()
+        found = next((n for n in self.files if len(args) == 2 and n.upper() == args[1].upper()), None)
+        if len(args) == 2 and args[0] == "read":
+            return self.files[found] if found else b"file read: no such file\r\n"
+        if len(args) == 2 and args[0] == "delete":
+            if not found:
+                return b"file delete: no such file\r\n"
+            if found.upper() == "SYSTEM.CFG":  # a file below the firmware's writable part
+                return b"file delete: a file this firmware didn't write: delete it on the Mac\r\n"
+            del self.files[found]
+            return b""
+        return b"usage: file read|delete {NAME} | file save\r\n"

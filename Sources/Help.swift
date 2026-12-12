@@ -102,7 +102,7 @@ enum Manual {
             Either way the sheet shows the version the analyser comes back with. Never copy a file larger than about 1.9 MB to the analyser's drive: its chip holds 2 MB, though the drive says 16.
             """),
         ManualTopic(id: "integrations", title: "Command line, API and AI assistants", symbol: "terminal", body: """
-            **Command line.** vna.py (inside the app, or in the project's folder) sweeps, saves Touchstone, makes calibrations, recalls and saves the analyser's slots, and takes screenshots of its screen. While the app runs it goes through the app.
+            **Command line.** vna.py (inside the app, or in the project's folder) sweeps, saves Touchstone, makes calibrations, recalls and saves the analyser's slots, takes screenshots of its screen, and lists, copies and deletes the sweeps the analyser saved on its drive. While the app runs it goes through the app.
 
             **Local API.** While it runs, the app serves JSON on http://127.0.0.1:53006, reachable from this Mac only. Settings › Integrations lists the endpoints; the README says what each takes.
 

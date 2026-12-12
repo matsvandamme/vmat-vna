@@ -79,6 +79,9 @@ python3 vna.py watch --freq 868M --cal bench                           # live re
 python3 vna.py capture screen.png                                      # screenshot of the device
 python3 vna.py cal device --start 860M --stop 876M --points 101 --save 2  # the device's own calibration, kept in slot 2
 python3 vna.py recall 2                                                # load save slot 2 (0 to 6)
+python3 vna.py files                                                   # the sweeps the analyser saved on its drive
+python3 vna.py get SWEEP001.S1P                                        # copy one here, as sweep001.s1p (-o to name it)
+python3 vna.py delete SWEEP001.S1P
 ```
 
 - **More than 301 points.** The device takes at most 301 points per scan; longer sweeps are stitched from several scans.
@@ -86,10 +89,11 @@ python3 vna.py recall 2                                                # load sa
 - **The device is left as it was.** A sweep changes the device's own sweep range, and raw readings need its correction switched off; both are put back when the tool finishes.
 - **All zeros.** Outside the range of its own calibration the device answers zero for every point. The tool says so; use `--raw` or `--cal`.
 - **S21 only one way.** The analyser measures S11 and S21. `.s2p` files carry zeros for S12 and S22.
+- **Sweeps saved on the analyser.** The open firmware from 0.5.3 saves the sweep on its screen as a Touchstone file on its own drive (Menu › More › Save sweep). `files`, `get` and `delete` reach them over USB; other firmware is refused.
 
 It finds the analyser by its USB identity and opens no other port. Set `VNA_PORT=/dev/…` or pass `--port` to choose one yourself.
 
-**While the app is running** it holds the analyser's serial port, and `vna.py` goes through the app instead: `status`, `sweep`, `capture` and `cal measure` work the same, the sweep shows on the app's charts, and it uses the calibration the app has in use (`--cal NAME` switches the app to that set). Raw sweeps and `watch` need the analyser to themselves: quit the app first. `--direct` never goes through the app.
+**While the app is running** it holds the analyser's serial port, and `vna.py` goes through the app instead: `status`, `sweep`, `capture`, `cal measure`, `files`, `get` and `delete` work the same, the sweep shows on the app's charts, and it uses the calibration the app has in use (`--cal NAME` switches the app to that set). Raw sweeps and `watch` need the analyser to themselves: quit the app first. `--direct` never goes through the app.
 
 As a library:
 

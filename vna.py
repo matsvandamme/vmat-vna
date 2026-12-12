@@ -11,6 +11,8 @@ Standard library only (termios), so no pyserial needed. macOS/Linux.
     python3 vna.py cal measure bench --start 50k --stop 3G --points 401
     python3 vna.py capture screen.png
     python3 vna.py update build/firmware/image5/update.bin
+    python3 vna.py files
+    python3 vna.py get SWEEP001.S1P
 
 As a library:
 
@@ -43,6 +45,7 @@ import termios
 import time
 import tty
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 
@@ -647,6 +650,70 @@ class NanoVNA:
         os.close(self.fd)
         self.fd = None
 
+    # Sweeps the analyser saved as files on its own drive (the open firmware from 0.5.3: `files`,
+    # `file read`, `file delete`)
+
+    @property
+    def has_files(self):
+        """The open firmware from 0.5.3: files on the analyser's drive, listed, read and deleted over USB."""
+        image = self.open_firmware_image
+        if image is None or image < 5:
+            return False
+        version = self.identity["firmware"][len("open-"):].rsplit("-i", 1)[0].split(".")
+        return all(v.isdigit() for v in version) and [int(v) for v in version] >= [0, 5, 3]
+
+    def _need_files(self):
+        if not self.has_files:
+            raise DeviceRefused("this firmware keeps no files on the analyser's drive (the open firmware does, from 0.5.3)")
+
+    def list_files(self):
+        """The plain files in the root of the analyser's drive as (name, size) pairs, and the bytes
+        saved sweeps can still take there."""
+        self._need_files()
+        files, free = [], 0
+        for line in self.checked("files", timeout=5):
+            words = line.split()
+            if len(words) != 2 or not words[1].isdigit():
+                raise OSError(f"unexpected reply to files: {line!r}")
+            if words[0] == "free":
+                free = int(words[1])
+            else:
+                files.append((words[0], int(words[1])))
+        return files, free
+
+    def read_file(self, name, size):
+        """A file's bytes, exactly `size` of them: the size `list_files` gives."""
+        self._need_files()
+        check_file_name(name)
+        echo = f"file read {name}\r\n".encode("ascii")
+        os.write(self.fd, echo[:-1])
+        # Framed as `capture`; about 20 KB a second.
+        return self._read_framed(echo, int(size), 5 + size / 10_000, "file read")
+
+    def delete_file(self, name):
+        """Deletes a file from the analyser's drive. The firmware refuses one it didn't write."""
+        self._need_files()
+        check_file_name(name)
+        self.checked(f"file delete {name}", timeout=10)
+
+    def _read_framed(self, echo, size, timeout, what):
+        """The echoed command line, exactly `size` bytes, then the prompt: read by length, because the
+        bytes can contain the prompt's. A refusal ("what: why") instead is raised as DeviceRefused."""
+        want = len(echo) + size + len(PROMPT)
+        buf = b""
+        deadline = time.monotonic() + timeout
+        refusal = echo + what.encode("ascii") + b": "
+        while len(buf) < want:
+            if buf.startswith(refusal) and buf.endswith(PROMPT):
+                raise DeviceRefused(buf[len(echo):-len(PROMPT)].decode("ascii", "replace").strip())
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
+                # Whatever is left of the reply goes, so the next command finds a prompt.
+                self._read_reply(1, required=False)
+                raise TimeoutError(f"{what} stopped at {len(buf)} of {want} bytes")
+            buf += os.read(self.fd, 65536)
+        return buf[len(echo):len(echo) + size]
+
     def capture(self):
         """A screenshot of the device as PNG bytes."""
         width, height = SCREEN
@@ -665,6 +732,22 @@ class NanoVNA:
         for (v,) in struct.iter_unpack("<H", pixels):  # RGB565, little-endian
             rgb += bytes(((v >> 11) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31))
         return png(width, height, bytes(rgb))
+
+
+def check_file_name(name):
+    """A name for the analyser's shell: one word of printable characters, as an 8.3 name is. Anything
+    else would be read as more words, or as a second command after a line end."""
+    if not name or len(name) > 12 or any(not "!" <= c <= "~" for c in name):
+        raise ValueError(f"{name!r} isn't a file name on the analyser's drive (8.3, like SWEEP001.S1P)")
+
+
+def find_file(files, name):
+    """(name, size) of the file of that name in a listing, matched regardless of case as the
+    analyser's drive does; ValueError when there is none."""
+    for listed in files:
+        if listed[0].upper() == name.upper():
+            return listed
+    raise ValueError(f"no file named {name!r} on the analyser; see 'vna.py files'")
 
 
 class DeviceRefused(OSError):
@@ -743,6 +826,21 @@ class AppClient:
     def capture(self):
         """A screenshot of the device as PNG bytes."""
         return base64.b64decode(self.call("GET", "/screenshot", timeout=70)["png_base64"])
+
+    # The analyser's files, as NanoVNA has them; the app refuses when its firmware keeps none.
+
+    def list_files(self):
+        reply = self.call("GET", "/device/files", timeout=30)
+        return [(f["name"], f["size"]) for f in reply["files"]], reply["free_bytes"]
+
+    def read_file(self, name, size=None):
+        """A file's bytes; the app finds its size itself."""
+        check_file_name(name)
+        return base64.b64decode(self.call("GET", "/device/files/" + urllib.parse.quote(name, safe=""), timeout=100)["base64"])
+
+    def delete_file(self, name):
+        check_file_name(name)
+        self.call("DELETE", "/device/files/" + urllib.parse.quote(name, safe=""), timeout=30)
 
 
 def app_status(url=None):
@@ -967,10 +1065,32 @@ def wait_for_analyser(port, seconds):
     return None
 
 
+def files_command(vna, args):
+    """`files`, `get` and `delete`: the same on the analyser's port and through the app."""
+    if args.cmd == "files":
+        files, free = vna.list_files()
+        for name, size in files:
+            print(f"{name:12}  {size:7d} bytes")
+        print(f"{len(files)} file{'' if len(files) == 1 else 's'}; room for {free // 1024} KB more")
+    elif args.cmd == "get":
+        name, size = find_file(vna.list_files()[0], args.name)
+        data = vna.read_file(name, size)
+        path = args.output or name.lower()
+        with open(path, "wb") as f:
+            f.write(data)
+        print(f"Wrote {path} ({len(data)} bytes)")
+    elif args.cmd == "delete":
+        vna.delete_file(args.name)
+        print(f"Deleted {args.name} from the analyser's drive")
+
+
 def main_through_app(app, args):
     """The commands while VMAT VNA.app is running and holds the analyser."""
     if args.cmd == "update":
         raise AppError("an update needs the analyser to itself: quit VMAT VNA.app first")
+    if args.cmd in ("files", "get", "delete"):
+        files_command(app, args)
+        return 0
     if args.cmd in ("recall", "save"):
         print(app.call("POST", f"/device/{args.cmd}", {"slot": args.slot})["done"])
         return 0
@@ -1071,6 +1191,12 @@ def main(argv=None):
 
     for name, what in (("recall", "load one of the device's save slots"), ("save", "keep the device's own calibration in a save slot")):
         sub.add_parser(name, help=what).add_argument("slot", type=int, choices=SLOTS, help="0 to 6")
+
+    sub.add_parser("files", help="the files on the analyser's drive: sweeps it saved (the open firmware from 0.5.3)")
+    p = sub.add_parser("get", help="copy a file from the analyser's drive")
+    p.add_argument("name", help="as 'files' lists it, e.g. SWEEP001.S1P")
+    p.add_argument("--output", "-o", metavar="FILE", help="where to write it (default: the name in lower case, here)")
+    sub.add_parser("delete", help="delete a file from the analyser's drive").add_argument("name")
     args = ap.parse_args(argv)
 
     try:
@@ -1158,6 +1284,8 @@ def main(argv=None):
             elif args.cmd == "save":
                 vna.save(args.slot)
                 print(f"Saved the device's own calibration in slot {args.slot}")
+            elif args.cmd in ("files", "get", "delete"):
+                files_command(vna, args)
             elif args.cmd == "cal" and args.action == "device":
                 unsaved = measure_device_calibration(vna, args.start, args.stop, args.points, args.through, args.save)
                 if unsaved:

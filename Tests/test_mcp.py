@@ -1,5 +1,7 @@
 import base64
+import contextlib
 import http.server
+import io
 import json
 import os
 import sys
@@ -287,6 +289,9 @@ class StubApp(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self._answer(json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}"))
 
+    def do_DELETE(self):
+        self._answer()
+
 
 class ThroughTheApp(unittest.TestCase):
     """With the app running, every tool goes to its API, and none opens a serial port."""
@@ -415,6 +420,28 @@ class ThroughTheApp(unittest.TestCase):
         # --direct never asks the app: it looks for the analyser's own port.
         with self.assertRaisesRegex(OSError, "never look for a real analyser"):
             vna.open_vna(direct=True)
+
+    def test_files_from_the_command_line_go_through_the_app(self):
+        data = b"! VMAT VNA\n# HZ S RI R 50\n868000000 0.1 0.2\n"
+        StubApp.replies.update({
+            ("GET", "/device/files"): (200, {"files": [{"name": "SWEEP001.S1P", "size": len(data)}], "free_bytes": 200_000}),
+            ("GET", "/device/files/SWEEP001.S1P"): (200, {"name": "SWEEP001.S1P", "size": len(data), "text": data.decode(),
+                                                         "base64": base64.b64encode(data).decode()}),
+            ("DELETE", "/device/files/SWEEP001.S1P"): (200, {"deleted": "SWEEP001.S1P", "files": [], "free_bytes": 250_000})})
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            os.chdir(d)
+            self.addCleanup(os.chdir, here)
+            self.assertEqual(vna.main(["files"]), 0)
+            self.assertIn("SWEEP001.S1P", out.getvalue())
+            self.assertEqual(vna.main(["get", "sweep001.s1p"]), 0)
+            with open("sweep001.s1p", "rb") as f:
+                self.assertEqual(f.read(), data)
+            self.assertEqual(vna.main(["delete", "SWEEP001.S1P"]), 0)
+        self.assertEqual(len(self.asked("DELETE", "/device/files/SWEEP001.S1P")), 1)
+        StubApp.replies[("GET", "/device/files")] = (409, {"error": "The analyser's firmware keeps no files the app can reach"})
+        with self.assertRaisesRegex(SystemExit, "keeps no files"):
+            vna.main(["files"])
 
 
 if __name__ == "__main__":

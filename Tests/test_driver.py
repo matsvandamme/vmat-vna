@@ -1,4 +1,6 @@
 import cmath
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -200,6 +202,81 @@ class Driver(unittest.TestCase):
         self.assertFalse(any(c.startswith(("recall 7", "save 7", "recall -1")) for c in self.device.log))
         v.close()
         self.assertEqual(self.device.sweep, (100_000_000, 200_000_000, 101), "left where the recalled slot put it")
+
+    def with_files(self, connect=True):
+        """The open firmware 0.5.3 with two saved sweeps, one whose bytes hold the prompt's, and a
+        file it didn't write."""
+        self.device.firmware = "open-0.5.3-i5"
+        sweep = b"! VMAT VNA\r\n# HZ S RI R 50\r\n868000000 0.1 0.2\r\n"
+        self.device.files = {"SWEEP001.S1P": sweep, "SWEEP002.S2P": b"ch> " + bytes(range(256)) + b"ch> \r\nch> ",
+                             "SYSTEM.CFG": b"x" * 10}
+        return self.open() if connect else None
+
+    def test_files_on_the_analysers_drive(self):
+        v = self.with_files()
+        self.assertTrue(v.has_files)
+        files, free = v.list_files()
+        self.assertEqual(files, [(name, len(data)) for name, data in self.device.files.items()])
+        self.assertEqual(free, 200_000)
+        for name, size in files:
+            self.assertEqual(v.read_file(name, size), self.device.files[name], "every byte, the prompt's among them")
+        self.assertEqual(v.battery_volts(), 3.73, "the next command finds its prompt")
+
+    def test_deleting_a_file(self):
+        v = self.with_files()
+        v.delete_file("sweep001.s1p")
+        self.assertEqual(self.device.log[-1], "file delete sweep001.s1p")
+        self.assertNotIn("SWEEP001.S1P", self.device.files)
+        with self.assertRaisesRegex(vna.DeviceRefused, "didn't write"):
+            v.delete_file("SYSTEM.CFG")
+        with self.assertRaisesRegex(vna.DeviceRefused, "no such file"):
+            v.delete_file("SWEEP001.S1P")
+
+    def test_reading_a_file_that_is_gone(self):
+        v = self.with_files()
+        with self.assertRaisesRegex(vna.DeviceRefused, "no such file"):
+            v.read_file("SWEEP009.S1P", 400)
+        self.assertEqual(v.battery_volts(), 3.73)
+
+    def test_a_name_is_one_word(self):
+        v = self.with_files()
+        for bad in ("", "SWEEP001.S1P\rrestart", "TWO WORDS", "LONGERTHAN8.S1P"):
+            with self.assertRaises(ValueError):
+                v.read_file(bad, 10)
+            with self.assertRaises(ValueError):
+                v.delete_file(bad)
+        self.assertFalse(any(c.startswith(("file", "restart")) for c in self.device.log))
+
+    def test_files_are_refused_without_the_firmware_for_them(self):
+        for firmware in ("0.6.0", "open-0.5.2-i5", "open-0.5.3-i4"):
+            self.device.firmware = firmware
+            v = self.open()
+            self.assertFalse(v.has_files, firmware)
+            for call in (v.list_files, lambda: v.read_file("SWEEP001.S1P", 51), lambda: v.delete_file("SWEEP001.S1P")):
+                with self.assertRaisesRegex(vna.DeviceRefused, "0.5.3"):
+                    call()
+            v.close()
+        self.assertFalse(any(c.startswith("file") for c in self.device.log), "nothing is asked of a firmware without files")
+
+    def test_files_from_the_command_line(self):
+        self.with_files(connect=False)  # the command line opens the port itself
+        os.environ["VNA_PORT"] = self.device.port  # never through an app that may be running
+        self.addCleanup(os.environ.pop, "VNA_PORT")
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            self.addCleanup(os.chdir, here)
+            self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(vna.main(["files"]), 0)
+            self.assertEqual(vna.main(["get", "sweep002.s2p"]), 0)
+            with open("sweep002.s2p", "rb") as f:
+                self.assertEqual(f.read(), self.device.files["SWEEP002.S2P"])
+            self.assertEqual(vna.main(["get", "SWEEP001.S1P", "-o", "antenna.s1p"]), 0)
+            self.assertTrue(os.path.exists("antenna.s1p"))
+            self.assertEqual(vna.main(["delete", "SWEEP001.S1P"]), 0)
+            self.assertNotIn("SWEEP001.S1P", self.device.files)
+            with self.assertRaises(SystemExit):
+                vna.main(["get", "SWEEP001.S1P"])
 
 
 class Helpers(unittest.TestCase):
