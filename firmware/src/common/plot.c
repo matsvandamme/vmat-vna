@@ -817,6 +817,7 @@ static void take(bool raw)
 
 enum stage { ST_IDLE, ST_PREP, ST_SCALES, ST_HEADER, ST_COLS_A, ST_COLS_B, ST_TEXT };
 static enum stage stage = ST_IDLE;
+bool plot_drawing(void) { return stage != ST_IDLE; }
 static void start(void);
 
 /* ---- drawing, a step at a time ----
@@ -1051,8 +1052,12 @@ void plot_marker_select(int n)
 
 void plot_marker_step(int by)
 {
-    int i = index_of_hz(markers[active].hz) + by;
-    if (count < 2 || !markers[active].on) return;
+    if (count < 2) return;
+    /* Off: the first step only switches it on (in the middle), so it can be seen before it moves. */
+    if (!markers[active].on) return plot_marker_select(active);
+    /* From where it is now: one that follows the lowest SWR or a peak starts at that point. */
+    int at = resolve_marker(active);
+    int i = (at >= 0 ? at : index_of_hz(markers[active].hz)) + by;
     if (i < 0) i = 0;
     if (i >= count) i = count - 1;
     markers[active] = (struct marker){true, PLOT_MARK_FIXED, frequency_of((uint16_t)i)};

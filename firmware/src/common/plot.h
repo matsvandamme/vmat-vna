@@ -108,6 +108,8 @@ void plot_release_panel(uint16_t x);
 void plot_impedance(struct cplx g, double *r, double *x);
 /* Whether the sweep screen is up, and how long its last drawing took. */
 bool plot_shown(void);
+/* True while a drawing of the screen is under way. */
+bool plot_drawing(void);
 uint32_t plot_draw_ms(void);
 /* Text in the 8 x 8 font, `scale` times larger (1 to 3), on a background; returns the x after it. */
 uint16_t plot_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale);

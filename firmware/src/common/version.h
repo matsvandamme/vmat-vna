@@ -5,7 +5,7 @@
 #define IMAGE 4
 #endif
 
-#define FW_VERSION "0.5.6"
+#define FW_VERSION "0.5.7"
 #if IMAGE == 1
 #define FW_VERSION_STRING "open-" FW_VERSION "-i1"
 #define FW_DESCRIPTION "VMAT open firmware, image 1: display and USB only, no measurement"

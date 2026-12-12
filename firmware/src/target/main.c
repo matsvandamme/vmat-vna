@@ -106,11 +106,20 @@ static void footer(void)
 #endif
 
 #if IMAGE >= 5
-/* The middle button steps through the views. A button counts once it reads the same twice,
- * 10 ms apart; it acts when pressed. */
+/* -1, 1 or 0 for the side buttons in `b`: left, right, neither or both. */
+static int side(uint8_t b)
+{
+    return ((b & BUTTON_RIGHT) ? 1 : 0) - ((b & BUTTON_LEFT) ? 1 : 0);
+}
+
+/* The middle button steps through the views; the side buttons step the active marker a point
+ * left or right. A button counts once it reads the same twice, 10 ms apart; it acts when pressed.
+ * A side button held steps again each time the screen has been drawn (a step redraws it: on a
+ * timer the drawing would start over and over and show nothing), by more points the longer it is
+ * held. */
 static void buttons(void)
 {
-    static uint32_t next;
+    static uint32_t next, held_since;
     static uint8_t last, stable;
     if (millis() < next) return;
     next = millis() + 10;
@@ -119,6 +128,13 @@ static void buttons(void)
         uint8_t pressed = (uint8_t)(now & ~stable);
         stable = now;
         if (pressed & BUTTON_MIDDLE) plot_set_view((enum plot_view)((plot_view() + 1) % PLOT_VIEWS));
+        if (side(pressed) && !ui_owns_screen()) {
+            plot_marker_step(side(pressed));
+            held_since = millis();
+        }
+    } else if (now == stable && side(stable) && !ui_owns_screen() && !plot_drawing() && millis() - held_since > 400) {
+        uint32_t held = millis() - held_since;
+        plot_marker_step(side(stable) * (held > 4000 ? 10 : held > 2500 ? 5 : held > 1200 ? 2 : 1));
     }
     last = now;
 }
