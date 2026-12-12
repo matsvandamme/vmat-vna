@@ -372,7 +372,10 @@ final class VNAModel: ObservableObject {
         Prefs.store.set(analyser.rawValue, forKey: "analyserModel")
         guard analyser != SweepPlan.analyser else { return }
         SweepPlan.analyser = analyser
-        if start < SweepPlan.minHz || stop > SweepPlan.maxHz {
+        if start >= SweepPlan.maxHz {
+            // Wholly above it (2.4 GHz on the H): its whole range rather than a sliver at the top.
+            applyRange(start: SweepPlan.minHz, stop: SweepPlan.maxHz, remember: false)
+        } else if start < SweepPlan.minHz || stop > SweepPlan.maxHz {
             applyRange(start: start, stop: stop, remember: false)
         }
     }
