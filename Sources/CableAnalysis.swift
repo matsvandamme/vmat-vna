@@ -161,3 +161,81 @@ extension Int {
         return p
     }
 }
+
+/// The line's impedance against distance: the low-pass step response of S11 (time-domain
+/// reflectometry in ohms). A good 50 Ω cable reads a flat 50; a 75 Ω piece steps up to 75; a
+/// connector shows as a short bump, up if inductive, down if capacitive; an open end climbs, a short
+/// falls to zero. Unlike the reflections (band-pass), it needs the sweep to start near 0 Hz: the
+/// spectrum is taken on whole multiples of one frequency step, from DC (worked out from the lowest
+/// points) up.
+struct ImpedanceProfile: Equatable {
+    var distances: [Double]
+    var ohms: [Double]
+    /// How far along it sees, and the distance between its samples, in metres.
+    var range: Double
+    var resolution: Double
+
+    /// Why a sweep can't give a profile; nil when it can.
+    static func problem(_ sweep: Sweep) -> String? {
+        let n = sweep.count
+        guard n >= 16, let first = sweep.freqs.first, let last = sweep.freqs.last, last > first else {
+            return "It needs a sweep of at least 16 points."
+        }
+        let step = (last - first) / Double(n - 1)
+        if first > 2 * step {
+            return "It needs a sweep that starts near 0 Hz: from \(Fmt.hz(SweepPlan.minHz)), with steps of at least \(Fmt.hz(first / 2, maxDecimals: 3))."
+        }
+        return nil
+    }
+
+    static func from(_ sweep: Sweep, velocityFactor vf: Double, beta: Double = 6, size: Int = 8192) -> ImpedanceProfile? {
+        guard problem(sweep) == nil, let last = sweep.freqs.last, let first = sweep.freqs.first else { return nil }
+        let step = (last - first) / Double(sweep.count - 1)
+        // The harmonic grid: k Δf for k = 1 … M, the top at the sweep's last frequency.
+        let m = max(Int((last / step).rounded(.down)), 2)
+        let df = last / Double(m)
+        var h = [Complex](repeating: Complex(0), count: m + 1)
+        var j = 0
+        for k in 1...m {
+            let f = Double(k) * df
+            while j + 1 < sweep.count - 1 && sweep.freqs[j + 1] < f { j += 1 }
+            let (f0, f1) = (sweep.freqs[j], sweep.freqs[min(j + 1, sweep.count - 1)])
+            let t = f1 > f0 ? min(max((f - f0) / (f1 - f0), 0), 1) : 0
+            h[k] = sweep.s11[j] + (sweep.s11[min(j + 1, sweep.count - 1)] - sweep.s11[j]) * t
+        }
+        // DC: real, from the two lowest points (a line at DC is a resistance), within ±1.
+        h[0] = Complex(min(max(2 * h[1].re - h[2].re, -1), 1))
+        // Half a Kaiser window: 1 at DC, falling to the top.
+        let window = Array(FFT.kaiser(2 * m + 1, beta: beta)[m...])
+        var size = size
+        while size < 4 * (m + 1) { size *= 2 }
+        var spectrum = [Complex](repeating: Complex(0), count: size)
+        for k in 0...m {
+            let v = h[k] * window[k]
+            spectrum[k] = v
+            if k > 0 { spectrum[size - k] = Complex(v.re, -v.im) }
+        }
+        let impulse = FFT.inverse(spectrum).map(\.re)
+        // The step: the impulse response summed up; Σ over a period is the DC reflection.
+        let dt = 1 / (Double(size) * df)
+        let metresPerSecond = TimeDomain.c * vf / 2
+        let shown = size / 2  // the second half is the first half's mirror (times before zero)
+        var rho = 0.0
+        var distances: [Double] = [], ohms: [Double] = []
+        distances.reserveCapacity(shown)
+        ohms.reserveCapacity(shown)
+        for i in 0..<shown {
+            rho += impulse[i]
+            let r = min(max(rho, -0.999), 0.999)
+            distances.append(Double(i) * dt * metresPerSecond)
+            ohms.append(RF.z0 * (1 + r) / (1 - r))
+        }
+        return ImpedanceProfile(distances: distances, ohms: ohms, range: metresPerSecond / df / 2, resolution: metresPerSecond / last)
+    }
+
+    /// The impedance at a distance along the line (the nearest sample).
+    func ohms(at d: Double) -> Double {
+        guard let i = distances.firstIndex(where: { $0 >= d }) else { return ohms.last ?? .nan }
+        return ohms[i]
+    }
+}

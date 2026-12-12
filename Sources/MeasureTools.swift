@@ -177,6 +177,22 @@ struct CableTool: View {
                         Text("The time domain needs at least 16 evenly spaced points.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                    Divider()
+                    Text("Impedance along it").font(.subheadline.weight(.semibold))
+                    if let p = ImpedanceProfile.from(sweep, velocityFactor: setup.velocityFactor) {
+                        ImpedanceProfileChart(p: p)
+                            .frame(height: 170)
+                        Text("50 Ω all along is a good 50 Ω line. A step up or down is a piece of another impedance; a short bump up is an inductive spot (a connector, a kink), a dip a capacitive one (a crushed spot). It sees up to \(Self.metres(p.range)), in steps of \(Self.metres(p.resolution)).")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(ImpedanceProfile.problem(sweep) ?? "")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Sweep from \(Fmt.hz(SweepPlan.minHz))") { m.setRange(start: SweepPlan.minHz, stop: max(m.stop, 500e6)) }
+                            .controlSize(.small)
+                            .help("The same top frequency, from the bottom of the analyser's range: what the impedance profile needs")
+                    }
                 } else {
                     Text("Connect the cable to port 1, open or shorted at its far end (or with what it feeds), and sweep. The wider the sweep, the finer the time domain; the more points, the further it sees.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -241,6 +257,61 @@ struct TimeDomainChart: View {
         .accessibilityElement()
         .accessibilityLabel("Reflections along the cable")
         .accessibilityValue(td.peaks.first.map { "Strongest at \(CableTool.metres($0.distance)), \(Fmt.db($0.level)) dB" } ?? "None")
+    }
+}
+
+/// The impedance along the cable: ohms against distance, with the 50 Ω a matched line reads.
+struct ImpedanceProfileChart: View {
+    let p: ImpedanceProfile
+
+    var body: some View {
+        let count = p.distances.count
+        let step = max(1, count / 1200)
+        let idx = Array(stride(from: 0, to: count, by: step))
+        // 0 to 150 Ω, or higher to show a high-impedance piece; an open end runs off the top.
+        let seen = p.ohms.filter(\.isFinite).sorted()
+        let typical = seen.isEmpty ? 100 : seen[min(seen.count - 1, seen.count * 9 / 10)]
+        let top = max(150, min(((typical * 1.2) / 50).rounded(.up) * 50, 500))
+        GeometryReader { geo in
+            let plot = CGRect(x: 0, y: 4, width: max(geo.size.width - 40, 1), height: max(geo.size.height - 20, 1))
+            let maxD = p.distances.last ?? 1
+            let x = { (d: Double) in plot.minX + CGFloat(d / max(maxD, 1e-9)) * plot.width }
+            let y = { (v: Double) in plot.maxY - CGFloat(min(max(v, 0), top) / top) * plot.height }
+            Canvas { context, _ in
+                var grid = Path()
+                let vStep = ChartMath.niceStep(top, target: 3)
+                for v in stride(from: 0, through: top, by: vStep) {
+                    grid.move(to: CGPoint(x: plot.minX, y: y(v)))
+                    grid.addLine(to: CGPoint(x: plot.maxX, y: y(v)))
+                    context.draw(Text("\(Fmt.field(v, maxDecimals: 0)) Ω").font(.caption2).foregroundStyle(.secondary),
+                                 at: CGPoint(x: plot.maxX + 4, y: y(v)), anchor: .leading)
+                }
+                let dStep = ChartMath.niceStep(maxD, target: 4)
+                for d in stride(from: 0, through: maxD, by: dStep) {
+                    grid.move(to: CGPoint(x: x(d), y: plot.minY))
+                    grid.addLine(to: CGPoint(x: x(d), y: plot.maxY))
+                    context.draw(Text(Fmt.field(d, maxDecimals: 2) + (d == 0 ? "" : " m")).font(.caption2.monospacedDigit()).foregroundStyle(.secondary),
+                                 at: CGPoint(x: x(d), y: plot.maxY + 9), anchor: d == 0 ? .leading : .center)
+                }
+                context.stroke(grid, with: .color(Brand.grid), style: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
+                context.stroke(Path(plot), with: .color(Brand.grid), lineWidth: 0.5)
+                var matched = Path()
+                matched.move(to: CGPoint(x: plot.minX, y: y(RF.z0)))
+                matched.addLine(to: CGPoint(x: plot.maxX, y: y(RF.z0)))
+                context.stroke(matched, with: .color(Brand.swr.opacity(0.6)), style: StrokeStyle(lineWidth: 0.8, dash: [5, 4]))
+                var line = Path()
+                for (k, i) in idx.enumerated() {
+                    let q = CGPoint(x: x(p.distances[i]), y: y(p.ohms[i]))
+                    if k == 0 { line.move(to: q) } else { line.addLine(to: q) }
+                }
+                var inner = context
+                inner.clip(to: Path(plot))
+                inner.stroke(line, with: .color(Brand.accent), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Impedance along the cable")
+        .accessibilityValue("\(Fmt.field(p.ohms(at: 0.05), maxDecimals: 0)) ohm at the start")
     }
 }
 
