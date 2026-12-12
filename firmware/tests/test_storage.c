@@ -137,7 +137,7 @@ int main(void)
     /* Image 5's settings page: the touch calibration, after slot 6, under its own magic. */
     check(flash_page_allowed(FLASH_SETTINGS_PAGE) && FLASH_SETTINGS_PAGE >= STORAGE_BASE + STORAGE_SLOTS * STORAGE_SLOT_SPACING,
           "the settings page is inside the window, past the last slot");
-    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2}, back;
+    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2, 8}, back;
     stub_flash_reset();  /* erases the simulated flash */
     check(storage_save(6) == 0, "a calibration in slot 6 beside it");
     storage_load_settings(&back);
@@ -150,7 +150,7 @@ int main(void)
           "in one page, the settings page");
     storage_load_settings(&back);
     check(back.touch_ok && back.rest_ok && memcmp(back.touch, kept.touch, sizeof kept.touch) == 0 && back.view == 1 &&
-              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2,
+              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2 && back.avg_sweeps == 8,
           "and come back");
     stub_flash_at(FLASH_SETTINGS_PAGE)[10] ^= 1;
     storage_load_settings(&back);

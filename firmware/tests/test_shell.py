@@ -657,11 +657,14 @@ class Image5(Image4):
         self.assertEqual(self.vna.command("sweep"), ["800000000 940000000 201"])
         self.assertEqual(self.screen()(620, self.button(2)[1]), self.rgb565(40, 70, 130), "201 chosen")
         self.press(*self.button(4))  # back
-        # Average: 4. View: Smith.
+        # Average: per point 4 (each tap doubles it). View: Smith.
         self.press(*self.button(5))
-        self.press(*self.button(2))
+        self.press(*self.button(0))
+        self.press(*self.button(0))
         self.assertEqual(self.vna.command("avg"), ["4"])
-        self.press(*self.button(5))
+        self.press(*self.button(1))  # over sweeps: 2
+        self.assertEqual(self.vna.command("avgsweeps"), ["2"])
+        self.press(*self.button(2))  # back
         self.press(*self.button(2))  # Display
         self.press(*self.button(0))  # View: sweep -> Smith chart
         self.assertEqual(self.vna.command("view"), ["smith"])
@@ -965,6 +968,34 @@ class Image5(Image4):
         self.assertIn(self.rgb565(255, 120, 90), self.colours(px, 600, 0, 800, 24), "OUTSIDE CAL in the header")
         n, i, f = self.vna.command("marker")[0].split()
         self.assertGreaterEqual(int(f), 800000000, "the lowest SWR isn't taken from the zeros outside")
+
+    def test_averaging_over_sweeps(self):
+        self.vna.command("dut errors off")
+        self.vna.command("dut noise 0.02")
+        self.assertEqual(self.vna.command("avgsweeps"), ["1"])
+        self.assertIn("usage: avgsweeps", " ".join(self.vna.command("avgsweeps 3")))
+        self.vna.command("marker 1 freq 868000000")
+
+        def spread(sweeps):
+            # The same sweep over and over: how much the screen's reading at the marker wanders.
+            self.vna.command(f"avgsweeps {sweeps}")
+            self.vna.command("scan 700000000 900000000 51 7")  # another range first: a fresh start
+            values = []
+            for k in range(24):
+                self.vna.command(f"scan {self.START} {self.STOP} {self.POINTS} 7")
+                if k >= 8:
+                    _, re, im = self.vna.command("marker 1 value")[0].split()
+                    values.append(complex(float(re), float(im)))
+            mean = sum(values) / len(values)
+            return (sum(abs(v - mean) ** 2 for v in values) / len(values)) ** 0.5
+
+        one, eight = spread(1), spread(8)
+        self.assertLess(eight, one / 2, f"averaging 8 sweeps: {eight:.4f}, none: {one:.4f}")
+        # `data` keeps answering as measured.
+        self.vna.command("dut noise 0")
+        self.vna.command(f"scan {self.START} {self.STOP} {self.POINTS} 7")
+        g = complex(*map(float, self.vna.command("data 0")[68].split()))
+        self.assertLess(abs(g - self.truth(868e6)[0]), 1e-4, "data unaveraged")
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")

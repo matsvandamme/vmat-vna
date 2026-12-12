@@ -698,53 +698,108 @@ static int16_t wrap_centidegrees(double deg100)
     return (int16_t)lround(deg100);
 }
 
+/* ---- averaging over sweeps ----
+ *
+ * The screen can show a running average of the last 1 to 16 sweeps of the same range: a new sweep
+ * (or its parts, as the app takes a long one) is blended into what is shown, the k-th with weight
+ * 1/k up to the number chosen. Slow drift between sweeps, which averaging each point can't take
+ * out, goes down this way. Only the screen: `scan` and `data` answer as measured. */
+
+static uint8_t avg_sweeps = 1;
+static uint16_t sweeps_seen;  /* sweeps blended into what is shown, at most avg_sweeps */
+static uint16_t write_end;    /* where the last scan taken in ended */
+
+uint8_t plot_avg_sweeps(void) { return avg_sweeps; }
+
+void plot_set_avg_sweeps(uint8_t n)
+{
+    if (n < 1) n = 1;
+    if (n > 16) n = 16;
+    avg_sweeps = n;
+    if (sweeps_seen > n) sweeps_seen = n;
+}
+
+static struct cplx s21_at(uint16_t i)
+{
+    double m = pow(10, s21_db[i] / 2000.0), a = s21_deg[i] / 100.0 * (TWO_PI / 360);
+    return (struct cplx){m * cos(a), m * sin(a)};
+}
+
+/* Takes in the scan just made: the next part of the sweep on the screen, the same sweep again
+ * (blended in when averaging), or a new sweep. */
 static void take(bool raw)
 {
     struct cplx v;
     uint16_t n = sweep_data(0, 0, &v);
     if (n > SWEEP_MAX_POINTS) n = SWEEP_MAX_POINTS;
     double step = (double)(sweep_now.stop - sweep_now.start) / (n - 1);
-    bool next = count > 0 && raw == shown_raw && count + n <= PLOT_MAX_POINTS && fabs(step - step_hz) <= 2 &&
-                fabs((double)sweep_now.start - ((double)last_hz + step_hz)) <= 2;
-    if (!next) {
+    bool same_kind = count > 0 && raw == shown_raw && fabs(step - step_hz) <= 2;
+    bool next = same_kind && write_end + n <= PLOT_MAX_POINTS && fabs((double)sweep_now.start - ((double)last_hz + step_hz)) <= 2;
+    bool again = !next && same_kind && n <= count && fabs((double)sweep_now.start - first_hz) <= 2;
+    uint16_t pos = 0;
+    if (next) {
+        pos = write_end;
+    } else if (again) {
+        if (sweeps_seen < avg_sweeps) sweeps_seen++;
+    } else {
         count = 0;
         first_hz = sweep_now.start;
         step_hz = step;
         shown_raw = raw;
-        best_g = 2;
-        outside_cal = false;
+        sweeps_seen = 1;
     }
-    for (uint16_t i = 0; i < n; i++, count++) {
+    double w = 1.0 / (sweeps_seen ? sweeps_seen : 1);  /* the new sweep's weight where one is shown already */
+    for (uint16_t i = 0; i < n; i++) {
+        uint16_t at = (uint16_t)(pos + i);
+        bool blend = at < count && w < 1;
         double f = sweep_frequency(sweep_now.start, sweep_now.stop, n, i);
         sweep_data(0, i, &v);
         if (edelay_ps) v = turned(v, f, edelay_ps);
+        if (blend) {
+            struct cplx old = {(double)gamma_re[at] / GAMMA_ONE, (double)gamma_im[at] / GAMMA_ONE};
+            v = (struct cplx){old.re + (v.re - old.re) * w, old.im + (v.im - old.im) * w};
+        }
         double re = v.re * GAMMA_ONE, im = v.im * GAMMA_ONE;
-        gamma_re[count] = (int16_t)(re > 32767 ? 32767 : re < -32767 ? -32767 : lround(re));
-        gamma_im[count] = (int16_t)(im > 32767 ? 32767 : im < -32767 ? -32767 : lround(im));
+        gamma_re[at] = (int16_t)(re > 32767 ? 32767 : re < -32767 ? -32767 : lround(re));
+        gamma_im[at] = (int16_t)(im > 32767 ? 32767 : im < -32767 ? -32767 : lround(im));
         struct cplx t;
         sweep_data(1, i, &t);
-        double m21 = hypot(t.re, t.im);
-        if (m21 > 0) {
+        if (hypot(t.re, t.im) > 0) {
             if (edelay_ps) t = turned(t, f, edelay_ps);
-            double db = 20 * log10(m21) * 100, deg = atan2(t.im, t.re) * (36000 / TWO_PI);
-            s21_db[count] = (int16_t)(db > 32000 ? 32000 : db < -31000 ? -31000 : lround(db));
-            s21_deg[count] = wrap_centidegrees(deg);
+            if (blend && s21_db[at] != S21_NONE) {
+                struct cplx old = s21_at(at);
+                t = (struct cplx){old.re + (t.re - old.re) * w, old.im + (t.im - old.im) * w};
+            }
+            double m21 = hypot(t.re, t.im);
+            double db = m21 > 0 ? 20 * log10(m21) * 100 : -31000, deg = atan2(t.im, t.re) * (36000 / TWO_PI);
+            s21_db[at] = (int16_t)(db > 32000 ? 32000 : db < -31000 ? -31000 : lround(db));
+            s21_deg[at] = wrap_centidegrees(deg);
         } else {
-            s21_db[count] = S21_NONE;
-            s21_deg[count] = 0;
-        }
-        double g = hypot(v.re, v.im);
-        if (!raw && v.re == 0 && v.im == 0) {
-            outside_cal = true;  /* no correction there: not a perfect match */
-            continue;
-        }
-        if (g < best_g) {
-            best_g = g;
-            best = count;
-            best_gamma = v;
+            s21_db[at] = S21_NONE;
+            s21_deg[at] = 0;
         }
     }
+    if (pos + n > count) count = (uint16_t)(pos + n);
+    write_end = (uint16_t)(pos + n);
     last_hz = sweep_now.stop;
+    /* The lowest SWR over all of it; a corrected point that reads exactly zero is outside the
+     * calibration (the stock firmware's answer there), not a perfect match. */
+    uint32_t least = 0xFFFFFFFFu;
+    outside_cal = false;
+    for (uint16_t i = 0; i < count; i++) {
+        int32_t a = gamma_re[i], b = gamma_im[i];
+        uint32_t m2 = (uint32_t)(a * a) + (uint32_t)(b * b);
+        if (!raw && m2 == 0) {
+            outside_cal = true;
+            continue;
+        }
+        if (m2 < least) {
+            least = m2;
+            best = i;
+        }
+    }
+    best_gamma = (struct cplx){(double)gamma_re[best] / GAMMA_ONE, (double)gamma_im[best] / GAMMA_ONE};
+    best_g = hypot(best_gamma.re, best_gamma.im);
 }
 
 /* ---- drawing, a step at a time ----

@@ -116,13 +116,14 @@ void ui_init(void)
     plot_set_edelay(s.edelay_ps);
     if (s.brightness) ui_set_brightness(s.brightness);
     if (s.beep) beeping = s.beep == 1;
+    if (s.avg_sweeps) plot_set_avg_sweeps(s.avg_sweeps);
 }
 
 const char *ui_save_settings(void)
 {
     struct stored_settings s = {calibrated, true, {0}, (uint8_t)plot_view(), (uint8_t)plot_format(0), (uint8_t)plot_format(1),
                                 sweep_averaging(), (uint16_t)engine_settle_us(0), plot_edelay(), (uint8_t)brightness,
-                                (uint8_t)(beeping ? 1 : 2)};
+                                (uint8_t)(beeping ? 1 : 2), plot_avg_sweeps()};
     if (calibrated) memcpy(s.touch, coef, sizeof coef);
     return storage_save_settings(&s);
 }
@@ -276,7 +277,7 @@ enum screen {
 enum action {
     DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
     DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP, DO_KEEP,
-    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP,
+    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP, DO_SWEEPS,
 };
 static int format_slot;  /* the plot whose format is being chosen */
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER };
@@ -337,7 +338,17 @@ static void build(enum screen s)
         add("Calibrate", DO_OPEN, SCREEN_CAL, false);
         value_text(&button[buttons - 1], cal_is_on() ? "on" : cal_is_done() ? "off" : "none");
         add("Average", DO_OPEN, SCREEN_AVG, false);
-        value_u32(&button[buttons - 1], sweep_averaging());
+        {
+            /* "4 x 8": per point, and over sweeps when that is on. */
+            char *v = button[buttons - 1].value;
+            size_t k = fmt_u32(v, sweep_averaging());
+            if (plot_avg_sweeps() > 1) {
+                memcpy(v + k, " x ", 3);
+                k += 3;
+                k += fmt_u32(v + k, plot_avg_sweeps());
+            }
+            v[k] = 0;
+        }
         add(running ? "Pause" : "Run", DO_RUN, 0, !running);  /* a tap beside the panel closes it */
         break;
     case SCREEN_MARKERS: {
@@ -446,12 +457,15 @@ static void build(enum screen s)
         /* Seven formats and no Back: choosing one goes back. */
         for (int f = 0; f < PLOT_FORMATS; f++) add(plot_format_labels[f], DO_FORMAT, (uint32_t)f, (int)plot_format(format_slot) == f);
         break;
-    case SCREEN_AVG: {
-        static const char *const names[] = {"1", "2", "4", "8", "16"};
-        for (int i = 0; i < 5; i++) add(names[i], DO_AVG, 1u << i, sweep_averaging() == (1u << i));
+    case SCREEN_AVG:
+        /* Each tap doubles it, from 16 back to 1. Per point: each point measured that often (the
+         * shell's `avg`); over sweeps: the screen's running average of that many sweeps. */
+        add("Per point", DO_AVG, 0, sweep_averaging() > 1);
+        value_u32(&button[buttons - 1], sweep_averaging());
+        add("Over sweeps", DO_SWEEPS, 0, plot_avg_sweeps() > 1);
+        value_u32(&button[buttons - 1], plot_avg_sweeps());
         add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
-    }
     default:
         break;
     }
@@ -968,7 +982,10 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
             plot_set_view((enum plot_view)b->arg);
             break;
         case DO_AVG:
-            sweep_set_averaging((uint8_t)b->arg);
+            sweep_set_averaging((uint8_t)(sweep_averaging() >= 16 ? 1 : sweep_averaging() * 2));
+            break;
+        case DO_SWEEPS:
+            plot_set_avg_sweeps((uint8_t)(plot_avg_sweeps() >= 16 ? 1 : plot_avg_sweeps() * 2));
             break;
         case DO_STANDARD:
             open_measure((enum cal_standard)b->arg);

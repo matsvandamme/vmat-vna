@@ -168,7 +168,7 @@ struct page_v1 {
 struct page_v2 {
     uint32_t magic, version;
     int32_t touch[6];
-    uint8_t has_touch, view, format_top, format_bottom, averaging, brightness, beep, reserved;
+    uint8_t has_touch, view, format_top, format_bottom, averaging, brightness, beep, avg_sweeps;
     uint16_t settle_us, reserved2;
     int32_t edelay_ps;
     uint32_t crc;  /* over the bytes before it */
@@ -190,6 +190,7 @@ const char *storage_save_settings(const struct stored_settings *in)
     p.edelay_ps = in->edelay_ps;
     p.brightness = in->brightness;
     p.beep = in->beep;
+    p.avg_sweeps = in->avg_sweeps;
     p.crc = storage_crc32(0, (const uint8_t *)&p, offsetof(struct page_v2, crc));
     memset(page, 0xFF, sizeof page);
     memcpy(page, &p, sizeof p);
@@ -229,5 +230,6 @@ void storage_load_settings(struct stored_settings *out)
         out->edelay_ps = v.edelay_ps;
         out->brightness = v.brightness;
         out->beep = v.beep;
+        out->avg_sweeps = v.avg_sweeps;
     }
 }

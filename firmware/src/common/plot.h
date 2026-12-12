@@ -51,6 +51,10 @@ void plot_set_format(int slot, enum plot_format f);
 /* Whether a plot shows S21 (then the analyser's own sweep measures it too). */
 bool plot_needs_s21(void);
 
+/* The screen's running average over the last 1 to 16 sweeps of the same range (only the screen). */
+uint8_t plot_avg_sweeps(void);
+void plot_set_avg_sweeps(uint8_t n);
+
 /* The electrical delay the screen takes out of S11 and S21, in picoseconds (only the screen). */
 int32_t plot_edelay(void);
 void plot_set_edelay(int32_t ps);

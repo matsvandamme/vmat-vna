@@ -763,6 +763,23 @@ static void cmd_saveconfig(int argc, char **argv)
     }
 }
 
+/* `avgsweeps [1|2|4|8|16]`: the screen's running average over that many sweeps (only the screen);
+ * without a number it prints it. */
+static void cmd_avgsweeps(int argc, char **argv)
+{
+    uint32_t n;
+    if (argc == 1 && number(argv[0], 1, 16, &n) && (n & (n - 1)) == 0) {
+        plot_set_avg_sweeps((uint8_t)n);
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: avgsweeps [1|2|4|8|16]");
+        return;
+    }
+    out_u32(plot_avg_sweeps());
+    out_crlf();
+}
+
 /* `beep on|off`, as in the stock firmware: the click on each touch; without a word it prints it. */
 static void cmd_beep(int argc, char **argv)
 {
@@ -838,6 +855,7 @@ const struct shell_cmd commands[] = {
     {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
     {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
     {"beep", "usage: beep on/off", cmd_beep},
+    {"avgsweeps", "usage: avgsweeps [1|2|4|8|16]: the screen's average over sweeps", cmd_avgsweeps},
     {"edelay", "usage: edelay {value} (picoseconds)", cmd_edelay},
     {"saveconfig", "usage: saveconfig: keep the settings for the next power-on", cmd_saveconfig},
     {"pause", "usage: pause: stop sweeping by itself", cmd_pause},
