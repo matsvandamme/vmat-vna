@@ -104,7 +104,9 @@ struct FrequencyField: View {
         TextField("", text: text)
             .textFieldStyle(.roundedBorder)
             .monospacedDigit()
-            .frame(minWidth: 96)
+            // At most 120: the range grid has to fit the control panel beside the analyser's own
+            // averaging row, or it spills past it.
+            .frame(minWidth: 96, maxWidth: 120)
             .accessibilityLabel(label)
             .foregroundStyle(invalid ? Color.red : Color.primary)
             .help("\(Fmt.hz(range.lowerBound)) – \(Fmt.hz(range.upperBound)). A number without a unit is megahertz; k, M and G work too.")

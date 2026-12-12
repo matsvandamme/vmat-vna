@@ -112,7 +112,8 @@ struct ContentView: View {
                         .accessibilityHidden(true)
                 }
                 .frame(width: Self.controlsWidth)
-                .background(Brand.canvas)
+                // Not up under the toolbar: it stays one bar across the window.
+                .background(Brand.canvas, ignoresSafeAreaEdges: .bottom)
                 Divider()
             }
             ChartPane(m: m, prefs: Shared.chartPrefs, ui: ui, hover: Shared.hover)
