@@ -425,6 +425,7 @@ Image 4 0.4.1 flashed through the update drive (checksum of the copy identical t
 - **Calibrating from the screen (step 3c)**: the owner measured open, short and load from the menu, worked the calibration out and kept it in a slot; the analyser then held load, open and short with the correction on.
 - **Items 3 to 8 of the review on the analyser** (2026-12-12): plot formats and markers placed by a tap worked as described; the settling waits measured as in `firmware/bench/2026-12-12/`; after the flash with the version-2 settings page the owner's touch calibration (kept in a version-1 page) was read without recalibrating, and settings kept from the menu (the lower plot as S11 phase) came back after a power cycle.
 - **Item 9 on the analyser** (2026-12-12): a tap clicks on the beeper (PA10, TIM1 channel 3), and the status line shows "cal on (slot 0)" and the battery voltage.
+- **SWR circles and averaging over sweeps** (2026-12-12): the circles show on the analyser's Smith chart, and Over sweeps steadies the trace.
 - **Drawing between commands**: VMAT VNA's 801-point sweep (four scans of up to 201 points) took 11.4 s at `avg 1` when each scan waited for its drawing, 10.6 s with the drawing done between commands.
 
 ## Open questions and what would settle them
