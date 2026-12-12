@@ -109,8 +109,8 @@ protocol VNADevice: AnyObject {
     /// One scan of 11 to 301 points. raw: without the analyser's own correction. Throws
     /// VNAError.stopped when `stopScan` stopped it.
     func scan(_ segment: SweepPlan.Segment, raw: Bool) throws -> Sweep
-    /// Asks the scan in progress to stop, from any thread. Where the firmware can't, the scan
-    /// runs to its end.
+    /// Asks the scan in progress to stop, from any thread; from open firmware 0.4.2 a calibration
+    /// step too, which then throws VNAError.stopped. Where the firmware can't, it runs to its end.
     func stopScan()
     /// Leaves the analyser as it was found: its own sweep range, its correction on.
     func restore() throws
@@ -222,6 +222,8 @@ final class NanoVNAF2: VNADevice {
         let words = command.split(separator: " ")
         let heads = [String(words[0]) + ":", words.prefix(2).joined(separator: " ") + ":"]
         if let refusal = lines.first(where: { line in heads.contains { line.hasPrefix($0) } }) {
+            // Stopped part-way by stopScan (a calibration step, from open firmware 0.4.2).
+            if refusal.hasSuffix(": stopped") { throw VNAError.stopped }
             throw VNAError.refused(refusal)
         }
         return lines

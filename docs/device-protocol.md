@@ -30,7 +30,7 @@ Measured on 2026-12-10 on one SYSJOINT NanoVNA-F V2 with stock firmware 0.6.0 (b
 - Points must be 11 to 301. Outside that the reply is `sweep points exceeds range 11 -201` (the message says 201; 301 is accepted).
 - `scan` leaves the device's own sweep range and point count changed to what was scanned.
 - `start == stop` is accepted and gives repeated readings at one frequency.
-- A scan can't be stopped on the stock firmware: it reads nothing until the scan is done. The open firmware from 0.4.1 stops a scan when a Ctrl-C (`0x03`) arrives: it prints the points measured so far, then `scan: stopped` and the prompt. At the prompt, or inside a line, a Ctrl-C is ignored, so one that arrives just after a scan ended does no harm. VMAT VNA sends it when Stop is pressed during a sweep (open firmware 0.4.1 or later only).
+- A scan can't be stopped on the stock firmware: it reads nothing until the scan is done. The open firmware from 0.4.1 stops a scan when a Ctrl-C (`0x03`) arrives: it prints the points measured so far, then `scan: stopped` and the prompt. At the prompt, or inside a line, a Ctrl-C is ignored, so one that arrives just after a scan ended does no harm. VMAT VNA sends it when Stop is pressed during a sweep (open firmware 0.4.1 or later only). From 0.4.2 a calibration step (`cal open` and the others) stops the same way, answering `cal: stopped`; that standard is then not taken, and the ones before it stay. VMAT VNA sends it when a measurement is cancelled, and `vna.py` on Ctrl-C, after which it reads up to the prompt.
 
 ### Timing
 

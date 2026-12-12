@@ -148,9 +148,10 @@ int cal_take(enum cal_standard which)
     for (uint16_t i = 0; i < cal_sweep.points; i++) {
         uint32_t f = sweep_frequency(cal_sweep.start, cal_sweep.stop, cal_sweep.points, i);
         struct cplx s11, s21;
-        if (sweep_measure(f, transmission, &s11, &s21) != 0) {
+        bool stopped = engine_stop_requested();
+        if (stopped || sweep_measure(f, transmission, &s11, &s21) != 0) {
             taken &= (uint8_t)~(1u << which);
-            return -1;
+            return stopped ? -2 : -1;
         }
         standard[which][i] = pack(transmission ? s21 : s11);
     }

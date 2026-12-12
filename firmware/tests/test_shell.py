@@ -7,6 +7,8 @@ pseudo-terminal (tests/host_shell.c): its framing is checked against what the st
 import os
 import re
 import select
+import signal
+import threading
 import subprocess
 import sys
 import termios
@@ -55,9 +57,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.4.1-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.4.2-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.4.1-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.4.2-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -74,7 +76,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.4.1-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.4.2-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -137,10 +139,23 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.4.1-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.4.2-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
+
+    def test_ctrl_c_stops_the_analyser_too(self):
+        # A Ctrl-C (SIGINT) during a slow scan: vna.py stops the analyser and reads to its prompt,
+        # so the next command finds the shell ready.
+        self.vna.command("dut slow 20000")
+        threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+        began = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            self.vna.command("scan 800000000 900000000 301 7", timeout=20)
+        self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
+        self.vna.command("dut slow 0")
+        self.assertEqual(self.vna.command("version"), ["open-0.4.2-i2"], "the shell is in step afterwards")
+        self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
         sweep = self.vna.sweep(800e6, 940e6, 141)
@@ -168,7 +183,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.4.1-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.4.2-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -224,7 +239,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.4.1-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.4.2-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -318,6 +333,20 @@ class Image3(unittest.TestCase):
         unsaved = self.vna.finish_device_calibration(self.START, self.STOP, 51, slot=1)
         self.assertTrue(unsaved.startswith("save: "), unsaved)
         self.assertIn("cal'ed", " ".join(self.vna.command("cal")))
+
+    def test_a_ctrl_c_stops_a_calibration_step(self):
+        self.vna.command("sweep 800000000 900000000 301")
+        self.vna.command("dut open")
+        self.vna.command("cal open")
+        self.vna.command("dut slow 20000")
+        self.addCleanup(self.vna.command, "dut slow 0")
+        os.write(self.vna.fd, b"cal short\r")
+        time.sleep(0.3)
+        os.write(self.vna.fd, b"\x03")
+        reply = self.vna._read_reply(2).decode()
+        self.assertIn("cal: stopped", reply)
+        self.vna.command("dut slow 0")
+        self.assertEqual(self.vna.device_calibration(), ["open"], "the stopped standard isn't taken; the one before stays")
 
     def test_averaging(self):
         count = lambda: int(self.vna.command("dut count")[0])

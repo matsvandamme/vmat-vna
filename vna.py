@@ -355,11 +355,32 @@ class NanoVNA:
     def command(self, cmd, timeout=None):
         """Send one shell command; return its reply lines."""
         os.write(self.fd, cmd.encode("ascii") + b"\r")
-        reply = self._read_reply(timeout or self.timeout)[:-len(PROMPT)]
+        try:
+            reply = self._read_reply(timeout or self.timeout)[:-len(PROMPT)]
+        except KeyboardInterrupt:
+            self._stop_command(timeout or self.timeout)
+            raise
         lines = reply.decode("ascii", "replace").replace("\r", "").split("\n")
         if lines and lines[0].strip() == cmd:
             lines = lines[1:]
         return [line.rstrip() for line in lines if line.strip()]
+
+    def _stop_command(self, timeout):
+        """Ctrl-C while the analyser is busy. The open firmware from 0.4.1 stops a scan (from
+        0.4.2 a calibration step too) at a Ctrl-C of its own; anything else runs to its end. Either
+        way it is read up to its prompt, so the next command, or the restore on close, finds one."""
+        if self.can_stop_scan:
+            os.write(self.fd, b"\x03")
+        self._read_reply(timeout, required=False)
+
+    @property
+    def can_stop_scan(self):
+        """The open firmware from 0.4.1: a Ctrl-C stops a scan part-way."""
+        fw = self.identity.get("firmware", "") if hasattr(self, "identity") else ""
+        if not fw.startswith("open-") or "-i" not in fw:
+            return False
+        version = fw[len("open-"):].rsplit("-i", 1)[0].split(".")
+        return all(v.isdigit() for v in version) and [int(v) for v in version] >= [0, 4, 1]
 
     def checked(self, cmd, timeout=None):
         """A command the stock firmware answers with nothing. The open firmware answers one it

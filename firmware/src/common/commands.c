@@ -272,7 +272,9 @@ static void cmd_cal(int argc, char **argv)
     if (argc == 1) {
         for (int k = 0; k < CAL_STANDARDS; k++) {
             if (strcmp(argv[0], cal_words[k]) == 0) {
-                if (cal_take((enum cal_standard)k) != 0) out_line("cal: the receiver failed");
+                int r = cal_take((enum cal_standard)k);
+                if (r == -2) out_line("cal: stopped");
+                else if (r != 0) out_line("cal: the receiver failed");
                 return;
             }
         }

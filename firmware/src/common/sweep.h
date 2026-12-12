@@ -65,8 +65,8 @@ void cal_reset(void);
 
 /* Measures one standard over the current sweep (S11 for open, short and load, S21 for through and
  * isolation). A standard taken over a different sweep than the ones before it starts a new set.
- * Taking a standard undoes a worked-out calibration until `cal done`. Returns 0, or -1 when the
- * receiver fails. */
+ * Taking a standard undoes a worked-out calibration until `cal done`. Returns 0, -1 when the
+ * receiver fails, or -2 when the host stopped it (a Ctrl-C): then the standard isn't taken. */
 int cal_take(enum cal_standard which);
 
 /* Works the calibration out from what was taken and switches it on. Returns NULL, or why not. */

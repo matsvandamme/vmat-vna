@@ -43,7 +43,7 @@ struct AppAgainstImage3 {
 
         let shell = try SerialShell(path: path)
         let vna = try NanoVNAF2(shell: shell)
-        equal(vna.identity.firmware, "open-0.4.1-i\(image)")
+        equal(vna.identity.firmware, "open-0.4.2-i\(image)")
         _ = try shell.command("dut errors on", timeout: 3)  // the simulated analyser's error terms
 
         // Stopping a scan part-way, from another thread, the way the app's Stop does: the scan
@@ -71,6 +71,20 @@ struct AppAgainstImage3 {
         }
         try vna.finishCalibration(range)
         equal(try vna.deviceCalibration().sorted(), ["load", "open", "short", "thru"])
+
+        // A calibration step stopped part-way, as the wizard's Cancel does: VNAError.stopped, and the
+        // standard isn't taken (0.4.2).
+        _ = try shell.command("sweep \(range.start) \(range.stop) \(range.points)", timeout: 3)  // the set's own range
+        _ = try shell.command("dut load", timeout: 3)
+        _ = try shell.command("dut slow 20000", timeout: 3)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { vna.stopScan() }
+        var stepStopped = false
+        do { try vna.takeStandard(.load) } catch VNAError.stopped { stepStopped = true }
+        check(stepStopped, "the calibration step was stopped")
+        _ = try shell.command("dut slow 0", timeout: 3)
+        check(!(try vna.deviceCalibration()).contains("load"), "a stopped standard isn't taken")
+        _ = try shell.command("cal load", timeout: 30)  // taken again, whole
+        try vna.finishCalibration(range)
 
         // Averaging on the analyser, as the app sends it on connecting and from the front panel.
         check(vna.identity.kind.hasPointAveraging, "images 3 and 4 average points")

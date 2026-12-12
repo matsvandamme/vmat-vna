@@ -715,10 +715,14 @@ final class VNAModel: ObservableObject {
         runSweep()
     }
 
+    /// Stops the measurement of a standard: between scans, and the analyser itself where its
+    /// firmware listens (a scan from open firmware 0.4.1, its own calibration step from 0.4.2).
     func cancelMeasurement() {
         cancelLock.lock()
         calCancelled = true
+        let device = scanning
         cancelLock.unlock()
+        device?.stopScan()
     }
 
     /// Measures one standard: `sweeps` raw sweeps over the run's points, averaged. In demo
@@ -742,8 +746,10 @@ final class VNAModel: ObservableObject {
             let sim = self.device as? SimulatedVNA
             sim?.standard = standard
             defer { sim?.standard = nil }
+            defer { self.setScanning(nil) }
             do {
                 guard let device = self.device else { throw VNAError.io("The analyser isn't connected") }
+                self.setScanning(device)
                 if startsOver { try device.resetCalibration() }
                 var taken: [Sweep] = []
                 for n in 0..<sweeps {
@@ -769,6 +775,9 @@ final class VNAModel: ObservableObject {
                     guard epoch == self.deviceEpoch else { return completion(.failure(VNAError.io("The analyser was disconnected"))) }
                     completion(result.map { .success($0) } ?? .failure(VNAError.io("The sweeps didn't cover the same points")))
                 }
+            } catch VNAError.stopped {
+                // Cancelled, and the analyser stopped part-way: the standard isn't taken.
+                DispatchQueue.main.async { completion(.success(nil)) }
             } catch {
                 DispatchQueue.main.async {
                     if epoch == self.deviceEpoch { self.dropConnection(error.localizedDescription) }
