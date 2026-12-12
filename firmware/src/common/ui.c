@@ -54,11 +54,12 @@ static void own_step(uint32_t now)
         own.cal = cal_is_on();
         own.measured = ui_host_measured;
     }
-    /* One point a turn, S11 only, so the shell answers in between. */
+    /* One point a turn, so the shell answers in between; S21 only when a plot shows it. */
     uint32_t f = sweep_frequency(own.start, own.stop, own.points, own_point);
     struct cplx s11 = {0, 0}, s21 = {0, 0};
-    if (sweep_measure(f, false, &s11, &s21) == 0 && own.cal) cal_correct(f, s11, s21, &s11, &s21);
-    sweep_store(own_point, own.points, s11, (struct cplx){0, 0});
+    bool with_s21 = plot_needs_s21();
+    if (sweep_measure(f, with_s21, &s11, &s21) == 0 && own.cal) cal_correct(f, s11, s21, &s11, &s21);
+    sweep_store(own_point, own.points, s11, with_s21 ? s21 : (struct cplx){0, 0});
     if (++own_point == own.points) {
         own_point = 0;
         plot_sweep(!own.cal);
@@ -226,10 +227,14 @@ static void finish_calibration(uint32_t now)
 
 /* The panel's menus, then the screens that take the whole screen. */
 enum screen {
-    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
+    SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
     SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
 };
-enum action { DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS };
+enum action {
+    DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
+    DO_SLOT_FORMAT, DO_FORMAT,
+};
+static int format_slot;  /* the plot whose format is being chosen */
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN };
 
 struct button {
@@ -282,8 +287,8 @@ static void build(enum screen s)
         add("Range", DO_OPEN, SCREEN_RANGE, false);
         add("Points", DO_OPEN, SCREEN_POINTS, false);
         value_u32(&button[buttons - 1], sweep_now.points);
-        add("View", DO_OPEN, SCREEN_VIEW, false);
-        value_text(&button[buttons - 1], plot_view_names[plot_view()]);
+        add("Display", DO_OPEN, SCREEN_VIEW, false);
+        value_text(&button[buttons - 1], plot_view() == PLOT_VIEW_SMITH ? "Smith chart" : plot_format_labels[plot_format(0)]);
         add("Average", DO_OPEN, SCREEN_AVG, false);
         value_u32(&button[buttons - 1], sweep_averaging());
         add("Calibrate", DO_OPEN, SCREEN_CAL, false);
@@ -336,7 +341,15 @@ static void build(enum screen s)
     case SCREEN_VIEW:
         add("Sweep", DO_VIEW, PLOT_VIEW_SWEEP, plot_view() == PLOT_VIEW_SWEEP);
         add("Smith chart", DO_VIEW, PLOT_VIEW_SMITH, plot_view() == PLOT_VIEW_SMITH);
+        add("Top plot", DO_SLOT_FORMAT, 0, false);
+        value_text(&button[buttons - 1], plot_format_labels[plot_format(0)]);
+        add("Bottom plot", DO_SLOT_FORMAT, 1, false);
+        value_text(&button[buttons - 1], plot_format_labels[plot_format(1)]);
         add("Back", DO_OPEN, SCREEN_MAIN, false);
+        break;
+    case SCREEN_FORMAT:
+        /* Seven formats and no Back: choosing one goes back. */
+        for (int f = 0; f < PLOT_FORMATS; f++) add(plot_format_labels[f], DO_FORMAT, (uint32_t)f, (int)plot_format(format_slot) == f);
         break;
     case SCREEN_AVG: {
         static const char *const names[] = {"1", "2", "4", "8", "16"};
@@ -823,6 +836,15 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
             break;
         case DO_SLOTS:
             open_slots(b->arg != 0);
+            return;
+        case DO_SLOT_FORMAT:
+            format_slot = (int)b->arg;
+            open_menu(SCREEN_FORMAT);
+            return;
+        case DO_FORMAT:
+            plot_set_format(format_slot, (enum plot_format)b->arg);
+            plot_set_view(PLOT_VIEW_SWEEP);  /* a format is the sweep view's */
+            open_menu(SCREEN_VIEW);
             return;
         }
         open_menu(screen_now);  /* the same menu, showing the new choice */

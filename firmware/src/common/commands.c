@@ -552,6 +552,30 @@ static void cmd_touch(int argc, char **argv)
     out_crlf();
 }
 
+/* `traces [top] [bottom]`: what the sweep view's two plots show (s11db, swr, s11phase, r, x, s21db,
+ * s21phase); without words it prints them. */
+static void cmd_traces(int argc, char **argv)
+{
+    for (int slot = 0; slot < argc && slot < 2; slot++) {
+        int f = 0;
+        while (f < PLOT_FORMATS && strcmp(argv[slot], plot_format_names[f]) != 0) f++;
+        if (f == PLOT_FORMATS || argc > 2) {
+            out_line("usage: traces [s11db|swr|s11phase|r|x|s21db|s21phase] [the same, for the lower plot]");
+            return;
+        }
+    }
+    for (int slot = 0; slot < argc; slot++) {
+        int f = 0;
+        while (strcmp(argv[slot], plot_format_names[f]) != 0) f++;
+        plot_set_format(slot, (enum plot_format)f);
+    }
+    if (argc == 0) {
+        out_str(plot_format_names[plot_format(0)]);
+        out_char(' ');
+        out_line(plot_format_names[plot_format(1)]);
+    }
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -596,6 +620,7 @@ const struct shell_cmd commands[] = {
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
+    {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"pause", "usage: pause: stop sweeping by itself", cmd_pause},
     {"resume", "usage: resume: sweep by itself when no host is talking", cmd_resume},
     {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},

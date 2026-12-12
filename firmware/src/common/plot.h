@@ -38,6 +38,19 @@
 enum plot_view { PLOT_VIEW_SWEEP, PLOT_VIEW_SMITH, PLOT_VIEWS };
 extern const char *const plot_view_names[PLOT_VIEWS];
 
+/* What each of the sweep view's two plots shows. |S11| dB, SWR and the phases have fixed scales;
+ * R, X and |S21| dB scale themselves to the sweep. */
+enum plot_format {
+    PLOT_FORMAT_S11DB, PLOT_FORMAT_SWR, PLOT_FORMAT_S11PHASE, PLOT_FORMAT_R, PLOT_FORMAT_X,
+    PLOT_FORMAT_S21DB, PLOT_FORMAT_S21PHASE, PLOT_FORMATS,
+};
+extern const char *const plot_format_names[PLOT_FORMATS];   /* for the shell: "s11db" ... */
+extern const char *const plot_format_labels[PLOT_FORMATS];  /* for the menu: "|S11| dB" ... */
+enum plot_format plot_format(int slot);                     /* slot 0 the upper plot, 1 the lower */
+void plot_set_format(int slot, enum plot_format f);
+/* Whether a plot shows S21 (then the analyser's own sweep measures it too). */
+bool plot_needs_s21(void);
+
 /* Draws the last scan: data array 0 over sweep_now. A scan that starts one step after the last
  * one ended, with the same step, is the next part of the same sweep, and the screen shows the
  * parts together. raw: the readings are uncorrected. */

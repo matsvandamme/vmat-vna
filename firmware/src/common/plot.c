@@ -119,22 +119,110 @@ static double magnitude(uint16_t i) { return hypot(gamma_re[i], gamma_im[i]) / G
 
 static uint32_t frequency_of(uint16_t i) { return (uint32_t)lround(first_hz + step_hz * i); }
 
-/* ---- the sweep view: |S11| in dB above, the SWR below ---- */
+/* ---- the sweep view: two plots, each in one of the formats ---- */
 
-/* Where |S11| and the SWR fall in their plots: rows from the top, inside the plot, in eighths. */
-static int16_t row_s11(double g)
+const char *const plot_format_names[PLOT_FORMATS] = {"s11db", "swr", "s11phase", "r", "x", "s21db", "s21phase"};
+const char *const plot_format_labels[PLOT_FORMATS] = {"|S11| dB", "SWR", "S11 phase", "R", "X", "|S21| dB", "S21 phase"};
+static const char *const format_titles[PLOT_FORMATS] = {
+    "|S11| in dB", "SWR", "S11 phase in degrees", "R in ohm", "X in ohm", "|S21| in dB", "S21 phase in degrees",
+};
+static const uint16_t format_colors[PLOT_FORMATS] = {
+    PLOT_S11_COLOR, PLOT_SWR_COLOR, PLOT_RGB(230, 120, 230), PLOT_RGB(110, 220, 110),
+    PLOT_RGB(255, 150, 60), PLOT_RGB(170, 150, 255), PLOT_RGB(90, 210, 190),
+};
+static enum plot_format slot_format[2] = {PLOT_FORMAT_S11DB, PLOT_FORMAT_SWR};
+static double scale_top[2], scale_bottom[2];   /* each plot's scale, top and bottom */
+static double seen_lo[2], seen_hi[2];          /* what the sweep spans, for a plot that scales itself */
+
+/* S21 as kept: hundredths of a dB and of a degree; S21_NONE where it wasn't measured. */
+#define S21_NONE (-32000)
+static int16_t s21_db[PLOT_MAX_POINTS], s21_deg[PLOT_MAX_POINTS];
+
+enum plot_format plot_format(int slot) { return slot_format[slot ? 1 : 0]; }
+bool plot_needs_s21(void) { return slot_format[0] >= PLOT_FORMAT_S21DB || slot_format[1] >= PLOT_FORMAT_S21DB; }
+
+/* Point i in a format; R and X kept within +-10 kohm (an open is "very high", not a number). */
+static double value_of(enum plot_format f, uint16_t i)
 {
-    double db = g > 1e-5 ? 20 * log10(g) : -100;
-    if (db > 0) db = 0;
-    if (db < -40) db = -40;
-    return (int16_t)lround(-db / 40 * (PLOT_S11_HEIGHT - 1) * SUB);
+    double g, r, x;
+    switch (f) {
+    case PLOT_FORMAT_S11DB:
+        g = magnitude(i);
+        return g > 1e-5 ? 20 * log10(g) : -100;
+    case PLOT_FORMAT_SWR:
+        g = magnitude(i);
+        return g < 0.999 ? (1 + g) / (1 - g) : 1e3;
+    case PLOT_FORMAT_S11PHASE:
+        return atan2(gamma_im[i], gamma_re[i]) * (360 / TWO_PI);
+    case PLOT_FORMAT_R:
+    case PLOT_FORMAT_X:
+        plot_impedance((struct cplx){(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE}, &r, &x);
+        g = f == PLOT_FORMAT_R ? r : x;
+        return g > 1e4 ? 1e4 : g < -1e4 ? -1e4 : g;
+    case PLOT_FORMAT_S21DB:
+        return s21_db[i] / 100.0;
+    case PLOT_FORMAT_S21PHASE:
+        return s21_deg[i] / 100.0;
+    default:
+        return 0;
+    }
 }
 
-static int16_t row_swr(double g)
+static bool has_value(enum plot_format f, uint16_t i) { return f < PLOT_FORMAT_S21DB || s21_db[i] != S21_NONE; }
+
+/* The fixed scales: |S11| 0 to -40 dB, SWR 5 to 1, phase +-180 degrees. */
+static bool fixed_scale(enum plot_format f, double *top, double *bottom)
 {
-    double swr = g < 0.999 ? (1 + g) / (1 - g) : 1e3;
-    if (swr > 5) swr = 5;
-    return (int16_t)lround((5 - swr) / 4 * (PLOT_SWR_HEIGHT - 1) * SUB);
+    switch (f) {
+    case PLOT_FORMAT_S11DB:
+        *top = 0;
+        *bottom = -40;
+        return true;
+    case PLOT_FORMAT_SWR:
+        *top = 5;
+        *bottom = 1;
+        return true;
+    case PLOT_FORMAT_S11PHASE:
+    case PLOT_FORMAT_S21PHASE:
+        *top = 180;
+        *bottom = -180;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* A scale of four label steps of 1, 2 or 5 times a power of ten that holds lo to hi. */
+static void nice_scale(double lo, double hi, double *top, double *bottom)
+{
+    if (!(hi >= lo) || !isfinite(lo) || !isfinite(hi)) {
+        lo = -1;
+        hi = 1;
+    }
+    if (hi - lo < 1e-6) {
+        lo -= 1;
+        hi += 1;
+    }
+    static const double m[] = {1, 2, 5};
+    for (double p = 0.01; p < 1e9; p *= 10)
+        for (int k = 0; k < 3; k++) {
+            double step = m[k] * p, t = ceil(hi / step) * step, b = t - 4 * step;
+            if (b <= lo) {
+                *top = t;
+                *bottom = b;
+                return;
+            }
+        }
+    *top = hi;
+    *bottom = lo;
+}
+
+static int16_t row_of(int slot, double v, int height)
+{
+    double t = (scale_top[slot] - v) / (scale_top[slot] - scale_bottom[slot]);
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    return (int16_t)lround(t * (height - 1) * SUB);
 }
 
 /* A trace's row (in pixels) at a fractional column (0 to PLOT_WIDTH - 1), between the points. */
@@ -185,13 +273,30 @@ static void sweep_column(uint16_t top, int height, int division, const int16_t *
 
 static void sweep_scales(void)
 {
-    plot_text(PLOT_LEFT, PLOT_S11_TOP - TITLE_ABOVE, "|S11| in dB", PLOT_S11_COLOR, PLOT_BG, 2);
-    plot_text(PLOT_LEFT, PLOT_SWR_TOP - TITLE_ABOVE, "SWR", PLOT_SWR_COLOR, PLOT_BG, 2);
     text_right(PLOT_LEFT + PLOT_WIDTH, PLOT_S11_TOP - TITLE_ABOVE, "Middle button: Smith", DIM_COLOR);
-    static const char *const db[] = {"0", "-10", "-20", "-30", "-40"};
-    for (int k = 0; k < 5; k++) text_right(PLOT_LEFT - 6, (uint16_t)(PLOT_S11_TOP + k * 2 * S11_DIVISION - 8), db[k], DIM_COLOR);
-    static const char *const swr[] = {"5", "4", "3", "2", "1"};
-    for (int k = 0; k < 5; k++) text_right(PLOT_LEFT - 6, (uint16_t)(PLOT_SWR_TOP + k * 2 * SWR_DIVISION - 8), swr[k], DIM_COLOR);
+}
+
+/* Each plot's title in its trace's colour, and the five labels of its scale. */
+static void sweep_labels(void)
+{
+    for (int slot = 0; slot < 2; slot++) {
+        uint16_t top = slot ? PLOT_SWR_TOP : PLOT_S11_TOP;
+        int height = slot ? PLOT_SWR_HEIGHT : PLOT_S11_HEIGHT;
+        int division = slot ? SWR_DIVISION : S11_DIVISION;
+        enum plot_format f = slot_format[slot];
+        engine_screen_fill(PLOT_LEFT, (uint16_t)(top - TITLE_ABOVE), 400, 16, PLOT_BG);
+        plot_text(PLOT_LEFT, (uint16_t)(top - TITLE_ABOVE), format_titles[f], format_colors[f], PLOT_BG, 2);
+        engine_screen_fill(0, (uint16_t)(top - 8), PLOT_LEFT, (uint16_t)(height + 16), PLOT_BG);
+        double step = (scale_top[slot] - scale_bottom[slot]) / 4;
+        bool whole = fabs(step - round(step)) < 1e-9 && fabs(scale_top[slot] - round(scale_top[slot])) < 1e-9;
+        for (int k = 0; k < 5; k++) {
+            char b[16];
+            b[fmt_fixed(b, scale_top[slot] - k * step, whole ? 0 : 1)] = 0;
+            uint8_t size = strlen(b) <= 3 ? 2 : 1;
+            uint16_t w = text_width(b, size);
+            plot_text((uint16_t)(PLOT_LEFT - 6 - w), (uint16_t)(top + k * 2 * division - 4 * size), b, DIM_COLOR, PLOT_BG, size);
+        }
+    }
 }
 
 static void sweep_text(void)
@@ -436,6 +541,17 @@ static void take(bool raw)
         double re = v.re * GAMMA_ONE, im = v.im * GAMMA_ONE;
         gamma_re[count] = (int16_t)(re > 32767 ? 32767 : re < -32767 ? -32767 : lround(re));
         gamma_im[count] = (int16_t)(im > 32767 ? 32767 : im < -32767 ? -32767 : lround(im));
+        struct cplx t;
+        sweep_data(1, i, &t);
+        double m21 = hypot(t.re, t.im);
+        if (m21 > 0) {
+            double db = 20 * log10(m21) * 100, deg = atan2(t.im, t.re) * (36000 / TWO_PI);
+            s21_db[count] = (int16_t)(db > 32000 ? 32000 : db < -31000 ? -31000 : lround(db));
+            s21_deg[count] = (int16_t)lround(deg);
+        } else {
+            s21_db[count] = S21_NONE;
+            s21_deg[count] = 0;
+        }
         double g = hypot(v.re, v.im);
         if (g < best_g) {
             best_g = g;
@@ -461,12 +577,19 @@ static uint32_t busy_ms;
 static enum clear clear_mode = CLEAR_NONE;
 static uint16_t clear_from;
 
+static bool prep_rows;  /* the first step's second pass: the rows, once the scales are known */
+
 static void start(void)
 {
     if (count < 2) return;
     stage = ST_PREP;
     progress = 0;
     busy_ms = 0;
+    prep_rows = false;
+    for (int slot = 0; slot < 2; slot++) {
+        seen_lo[slot] = 1e300;
+        seen_hi[slot] = -1e300;
+    }
 }
 
 static void header(void)
@@ -495,14 +618,41 @@ static void step(void)
         for (uint16_t i = progress; i < end; i++) {
             if (smith) {
                 smith_point(i);
+            } else if (!prep_rows) {
+                /* First what a plot that scales itself has to hold. */
+                for (int slot = 0; slot < 2; slot++) {
+                    double t, b;
+                    if (fixed_scale(slot_format[slot], &t, &b) || !has_value(slot_format[slot], i)) continue;
+                    double v = value_of(slot_format[slot], i);
+                    if (v < seen_lo[slot]) seen_lo[slot] = v;
+                    if (v > seen_hi[slot]) seen_hi[slot] = v;
+                }
             } else {
-                double g = magnitude(i);
-                at_a[i] = row_s11(g);
-                at_b[i] = row_swr(g);
+                at_a[i] = row_of(0, value_of(slot_format[0], i), PLOT_S11_HEIGHT);
+                at_b[i] = row_of(1, value_of(slot_format[1], i), PLOT_SWR_HEIGHT);
             }
         }
         progress = end;
         if (progress < count) return;
+        if (!smith && !prep_rows) {
+            for (int slot = 0; slot < 2; slot++)
+                if (!fixed_scale(slot_format[slot], &scale_top[slot], &scale_bottom[slot])) {
+                    if (seen_lo[slot] > seen_hi[slot]) {
+                        seen_lo[slot] = -80;  /* nothing measured: an empty S21 plot */
+                        seen_hi[slot] = 0;
+                    }
+                    /* At least 20 dB, 20 ohm (R) or 40 ohm (X) top to bottom: a flat trace isn't blown up. */
+                    double least = slot_format[slot] == PLOT_FORMAT_X ? 40 : 20, mid = (seen_lo[slot] + seen_hi[slot]) / 2;
+                    if (seen_hi[slot] - seen_lo[slot] < least) {
+                        seen_lo[slot] = mid - least / 2;
+                        seen_hi[slot] = mid + least / 2;
+                    }
+                    nice_scale(seen_lo[slot], seen_hi[slot], &scale_top[slot], &scale_bottom[slot]);
+                }
+            prep_rows = true;
+            progress = 0;
+            return;
+        }
         if (smith) {
             nrings = rings(ring);
             marker_x = (at_a[best] + Q / 2) >> 4;
@@ -531,6 +681,7 @@ static void step(void)
         return;
     case ST_HEADER:
         header();
+        if (!smith) sweep_labels();
         stage = ST_COLS_A;
         progress = 0;
         return;
@@ -539,7 +690,7 @@ static void step(void)
             smith_column(PLOT_SMITH_X - PLOT_SMITH_R + progress);
             if (++progress > 2 * PLOT_SMITH_R) stage = ST_TEXT;
         } else {
-            sweep_column(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, PLOT_S11_COLOR, marker_x, progress);
+            sweep_column(PLOT_S11_TOP, PLOT_S11_HEIGHT, S11_DIVISION, at_a, format_colors[slot_format[0]], marker_x, progress);
             if (++progress == PLOT_WIDTH) {
                 stage = ST_COLS_B;
                 progress = 0;
@@ -547,7 +698,7 @@ static void step(void)
         }
         return;
     case ST_COLS_B:
-        sweep_column(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, PLOT_SWR_COLOR, marker_x, progress);
+        sweep_column(PLOT_SWR_TOP, PLOT_SWR_HEIGHT, SWR_DIVISION, at_b, format_colors[slot_format[1]], marker_x, progress);
         if (++progress == PLOT_WIDTH) stage = ST_TEXT;
         return;
     case ST_TEXT:
@@ -578,6 +729,13 @@ void plot_sweep(bool raw)
     struct cplx v;
     if (sweep_data(0, 0, &v) < 2) return;
     take(raw);
+    start();
+}
+
+void plot_set_format(int slot, enum plot_format f)
+{
+    if (f >= PLOT_FORMATS) return;
+    slot_format[slot ? 1 : 0] = f;
     start();
 }
 

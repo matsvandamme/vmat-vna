@@ -651,10 +651,10 @@ class Image5(Image4):
         self.press(*self.button(2))
         self.assertEqual(self.vna.command("avg"), ["4"])
         self.press(*self.button(5))
-        self.press(*self.button(2))
+        self.press(*self.button(2))  # Display
         self.press(*self.button(1))
         self.assertEqual(self.vna.command("view"), ["smith"])
-        self.press(*self.button(2))
+        self.press(*self.button(4))  # back
         # Range: start 850 MHz, then a span of 20 MHz round the centre.
         self.press(*self.button(0))
         self.press(*self.button(0))
@@ -755,6 +755,35 @@ class Image5(Image4):
         self.press(*self.button(2))
         self.press(*self.slot(5))
         self.assertIn(self.rgb565(240, 240, 240), self.colours(self.screen(), 200, 115, 600, 140), "a note")
+
+    def test_plot_formats(self):
+        self.assertEqual(self.vna.command("traces"), ["s11db swr"])
+        self.assertIn("usage: traces", " ".join(self.vna.command("traces polar")))
+        self.vna.command("dut errors off")
+        self.vna.command("dut thru")  # S21 = 1, S11 = 0
+        self.vna.command("traces s21db s11phase")
+        self.assertEqual(self.vna.command("traces"), ["s21db s11phase"])
+        self.vna.command("scan 800000000 940000000 101 7")
+        px = self.screen()
+        s21, phase = self.rgb565(170, 150, 255), self.rgb565(230, 120, 230)
+        self.assertIn(s21, self.colours(px, 64, 28, 200, 44), "the top plot's title in |S21|'s colour")
+        self.assertIn(phase, self.colours(px, 64, 222, 300, 238), "the lower one's in the phase's")
+        self.assertIn(s21, self.colours(px, self.LEFT, self.S11_TOP, self.LEFT + 721, self.S11_TOP + self.S11_H), "the S21 trace")
+        if SCREENSHOT:
+            self.save(px, SCREENSHOT.replace(".png", "-formats.png"))
+        # Through the menu: Display, Top plot, R; the analyser's own sweep then draws R.
+        self.calibrate_touch()
+        self.press(300, 200)
+        self.press(*self.button(2))
+        self.press(*self.button(2))
+        self.press(*self.button(3))  # R
+        self.assertEqual(self.vna.command("traces"), ["r s11phase"])
+        self.press(300, 200)  # close
+        self.vna.command("traces r s21db")
+        self.vna.command("sweep 800000000 940000000 101")
+        self.vna.command("dut idle 110")  # its own sweep, with S21 since a plot shows it
+        px = self.screen()
+        self.assertIn(s21, self.colours(px, self.LEFT, self.SWR_TOP, self.LEFT + 721, self.SWR_TOP + self.SWR_H), "S21 measured by itself")
 
     def test_a_calibration_that_doesnt_fit_is_done_again(self):
         self.vna.command("touch cal")
