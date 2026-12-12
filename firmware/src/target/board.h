@@ -17,6 +17,8 @@ bool board_has_crystal(void);
 uint8_t board_buttons(void);
 
 uint32_t millis(void);
+/* Microseconds since start (wraps after 71 minutes). */
+uint32_t micros(void);
 void delay_ms(uint32_t ms);
 /* A wait of `us` microseconds, timed by the SysTick counter. */
 void delay_exact_us(uint32_t us);

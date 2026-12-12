@@ -315,31 +315,37 @@ static int16_t row_of(int slot, double v, int height)
     return (int16_t)lround(t * (height - 1) * SUB);
 }
 
-/* A trace's row (in pixels) at a fractional column (0 to PLOT_WIDTH - 1), between the points. */
-static float trace_at(const int16_t *y, uint16_t n, float column)
+/* Columns are taken in halves here, so a column's edges (c - 0.5, c + 0.5) are whole numbers: a
+ * position X (in half-columns, 0 to HALVES) is point X (n - 1) / HALVES. All in integers: the
+ * processor has no floating point, and this runs for every column of every plot. */
+#define HALVES (2 * (PLOT_WIDTH - 1))
+
+/* A trace's row at half-column x, in 1/(SUB HALVES) pixels, between the points. */
+static int32_t trace_at(const int16_t *y, uint16_t n, uint32_t x)
 {
-    float at = column * (float)(n - 1) / (PLOT_WIDTH - 1);
-    if (at <= 0) return (float)y[0] / SUB;
-    if (at >= n - 1) return (float)y[n - 1] / SUB;
-    uint16_t i = (uint16_t)at;
-    return ((float)y[i] + (float)(y[i + 1] - y[i]) * (at - (float)i)) / SUB;
+    uint32_t num = x * (uint32_t)(n - 1), i = num / HALVES, frac = num % HALVES;
+    if (i >= (uint32_t)n - 1) return (int32_t)y[n - 1] * HALVES;
+    return (int32_t)y[i] * HALVES + (int32_t)(y[i + 1] - y[i]) * (int32_t)frac;
 }
 
 /* The rows a trace covers in column c: from its value at the column's left edge to the right one,
  * and every point inside, so neither a steep stretch nor a narrow dip between columns is lost. */
 static void trace_rows(const int16_t *y, uint16_t n, uint16_t c, int height, int *lo, int *hi)
 {
-    float left = c > 0 ? (float)c - 0.5f : 0, right = c < PLOT_WIDTH - 1 ? (float)c + 0.5f : (float)(PLOT_WIDTH - 1);
-    float a = trace_at(y, n, left), b = trace_at(y, n, right);
-    float mn = a < b ? a : b, mx = a < b ? b : a;
-    float per = (float)(n - 1) / (PLOT_WIDTH - 1);
-    for (int i = (int)ceilf(left * per); i <= (int)floorf(right * per) && i < n; i++) {
-        float v = (float)y[i] / SUB;
+    uint32_t left = c > 0 ? 2u * c - 1 : 0, right = c < PLOT_WIDTH - 1 ? 2u * c + 1 : HALVES;
+    int32_t a = trace_at(y, n, left), b = trace_at(y, n, right);
+    int32_t mn = a < b ? a : b, mx = a < b ? b : a;
+    /* The points inside: from ceil(left (n - 1) / HALVES) to floor(right (n - 1) / HALVES). */
+    uint32_t first = (left * (uint32_t)(n - 1) + HALVES - 1) / HALVES, last = right * (uint32_t)(n - 1) / HALVES;
+    for (uint32_t i = first; i <= last && i < n; i++) {
+        int32_t v = (int32_t)y[i] * HALVES;
         if (v < mn) mn = v;
         if (v > mx) mx = v;
     }
-    *lo = (int)lroundf(mn);
-    *hi = (int)lroundf(mx);
+    /* Rows are never negative (row_of keeps them inside the plot): rounding is adding a half. */
+    const int32_t unit = SUB * HALVES;
+    *lo = (int)((mn + unit / 2) / unit);
+    *hi = (int)((mx + unit / 2) / unit);
     if (*hi == *lo) *hi = *lo + 1;  /* two pixels thick where it runs flat */
     if (*hi > height - 1) {
         *hi = height - 1;
@@ -351,8 +357,15 @@ static void trace_rows(const int16_t *y, uint16_t n, uint16_t c, int height, int
 static void sweep_column(uint16_t top, int height, int division, const int16_t *y, uint16_t color, uint16_t c)
 {
     uint16_t column[PLOT_S11_HEIGHT > PLOT_SWR_HEIGHT ? PLOT_S11_HEIGHT : PLOT_SWR_HEIGHT];
-    bool line = c % X_DIVISION == 0;
-    for (int r = 0; r < height; r++) column[r] = line || r % division == 0 ? PLOT_GRID : PLOT_BG;
+    if (c % X_DIVISION == 0) {
+        for (int r = 0; r < height; r++) column[r] = PLOT_GRID;
+    } else {
+        /* A grid row every division: counted, not divided, for every pixel. */
+        for (int r = 0, k = 0; r < height; r++, k++) {
+            if (k == division) k = 0;
+            column[r] = k == 0 ? PLOT_GRID : PLOT_BG;
+        }
+    }
     for (int n = PLOT_MARKERS - 1; n >= 0; n--)  /* the active one last, over the others */
         if (n != active && mark_index[n] >= 0 && mark_x[n] == c)
             for (int r = 1; r < height; r += 3) column[r] = marker_color(n);
@@ -962,16 +975,31 @@ static void step(void)
     }
 }
 
+/* Where a whole drawing's time went, by stage, in microseconds (`drawtime`). */
+static uint32_t stage_us[ST_TEXT + 1], last_stage_us[ST_TEXT + 1];
+
 static void run(uint32_t budget_ms)
 {
     if (held || stage == ST_IDLE) return;
     uint32_t began = engine_millis();
     while (stage != ST_IDLE) {
+        enum stage was = stage;
+        uint32_t t = engine_micros();
         step();
+        stage_us[was] += engine_micros() - t;
         if (budget_ms && engine_millis() - began >= budget_ms) break;
     }
     busy_ms += engine_millis() - began;
-    if (stage == ST_IDLE) draw_ms = busy_ms;
+    if (stage == ST_IDLE) {
+        draw_ms = busy_ms;
+        memcpy(last_stage_us, stage_us, sizeof stage_us);
+        memset(stage_us, 0, sizeof stage_us);
+    }
+}
+
+void plot_draw_times(uint32_t us[6])
+{
+    for (int k = ST_PREP; k <= ST_TEXT; k++) us[k - ST_PREP] = last_stage_us[k];
 }
 
 void plot_poll(void) { run(10); }

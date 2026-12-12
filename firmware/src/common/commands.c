@@ -1020,6 +1020,24 @@ static void cmd_restart(int argc, char **argv)
     engine_restart();
 }
 
+/* `drawtime`: how long the last whole drawing of the screen took, and where: "total_ms prep scales
+ * header columns_a columns_b text" (the stages in microseconds). */
+static void cmd_drawtime(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uint32_t us[6];
+    plot_draw_times(us);
+    uint32_t total = 0;
+    for (int k = 0; k < 6; k++) total += us[k];
+    out_u32(total / 1000);
+    for (int k = 0; k < 6; k++) {
+        out_char(' ');
+        out_u32(us[k]);
+    }
+    out_crlf();
+}
+
 /* `capture`: the screen, as the stock firmware sends it (docs/device-protocol.md, Screenshot). */
 static void cmd_capture(int argc, char **argv)
 {
@@ -1064,6 +1082,7 @@ const struct shell_cmd commands[] = {
 #endif
 #if IMAGE >= 5
     {"capture", "usage: capture", cmd_capture},
+    {"drawtime", "usage: drawtime: the last drawing's time, ms, then each stage's in us", cmd_drawtime},
     {"drive", "usage: drive [read {sector} {count}]: the SPI flash's FAT volume", cmd_drive},
     {"update", "usage: update {size} {crc32}: a new firmware, written as update.bin on the drive", cmd_update},
     {"files", "usage: files: the files on the drive, and the room left", cmd_files},

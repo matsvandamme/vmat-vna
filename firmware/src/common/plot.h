@@ -95,6 +95,9 @@ void plot_set_view(enum plot_view v);
 /* Drawing happens a step at a time: plot_poll draws for up to 10 ms (from the main loop, between
  * commands), plot_flush draws whatever is left (before a screenshot). */
 void plot_poll(void);
+/* The last whole drawing's time in each stage, microseconds: the rows or places, the fixed parts,
+ * the header, the first and second plot's columns, the text (`drawtime`). */
+void plot_draw_times(uint32_t us[6]);
 void plot_flush(void);
 /* While held (a menu or the touch calibration has the screen), sweeps are kept but not drawn; let
  * go, the screen is drawn again whole, or with plot_release_panel only from x rightwards cleared

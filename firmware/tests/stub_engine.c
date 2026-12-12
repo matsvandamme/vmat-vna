@@ -113,6 +113,13 @@ uint32_t engine_millis(void)
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+uint32_t engine_micros(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)(t.tv_sec * 1000000 + t.tv_nsec / 1000);
+}
+
 /* Gaussian noise from a fixed-seed generator, so a test run repeats exactly. */
 static double gauss(void)
 {

@@ -28,6 +28,18 @@ uint8_t board_buttons(void)
 
 uint32_t millis(void) { return ticks; }
 
+uint32_t micros(void)
+{
+    /* The tick count and the count-down within it, read again if a tick came in between. */
+    uint32_t t, v;
+    do {
+        t = ticks;
+        v = STK_CVR;
+    } while (t != ticks);
+    uint32_t reload = STK_RVR + 1;
+    return t * 1000u + (reload - 1 - v) / (reload / 1000u);
+}
+
 void delay_ms(uint32_t ms)
 {
     uint32_t start = ticks;

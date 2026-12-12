@@ -42,6 +42,7 @@ void engine_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const ui
 void engine_screen_capture(void) { lcd_capture(out_write); }
 
 uint32_t engine_millis(void) { return millis(); }
+uint32_t engine_micros(void) { return micros(); }
 
 bool engine_host_connected(void) { return usb_cdc_configured(); }
 

@@ -55,8 +55,9 @@ void engine_screen_capture(void);
 bool engine_touch(uint16_t *rx, uint16_t *ry);
 /* Whether a host has the USB port open (configured). */
 bool engine_host_connected(void);
-/* Milliseconds since start. */
+/* Milliseconds since start, and microseconds (wrapping after 71 minutes; for timing). */
 uint32_t engine_millis(void);
+uint32_t engine_micros(void);
 /* The SPI flash's FAT volume, read only (image 5): sector n (512 bytes) into buf; false when the
  * flash doesn't answer. And the chip's ID (0xMMDD). */
 bool engine_drive_read(uint32_t sector, uint8_t *buf);
