@@ -4,6 +4,9 @@
 #include <string.h>
 
 #include "calibration.h"
+#if IMAGE >= 5
+#include "ui.h"
+#endif
 
 struct sweep_settings sweep_now = {50000, 900000000, 101};
 
@@ -183,7 +186,11 @@ int cal_take(enum cal_standard which)
     if (which >= CAL_STANDARDS) return -1;
     cal_begin(which);
     for (;;) {
+#if IMAGE >= 5
+        if (engine_stop_requested() || ui_host_busy(take_point, cal_sweep.points)) {
+#else
         if (engine_stop_requested()) {
+#endif
             cal_abandon();
             return -2;
         }

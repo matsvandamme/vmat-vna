@@ -26,6 +26,9 @@ bool engine_stop_requested(void) { return stub_stop_hook && stub_stop_hook(); }
 int (*stub_getc_hook)(void);
 int engine_getc(void) { return stub_getc_hook ? stub_getc_hook() : -1; }
 
+int stub_middle_after = -1;  /* the middle button goes down after this many reads; -1: never */
+bool engine_middle_button(void) { return stub_middle_after >= 0 && stub_middle_after-- == 0 ? (stub_middle_after = 0, true) : false; }
+
 int stub_restarts;
 void engine_restart(void) { stub_restarts++; }
 

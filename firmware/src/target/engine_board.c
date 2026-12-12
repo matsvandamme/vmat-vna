@@ -63,6 +63,8 @@ const char *engine_drive_write_block(uint32_t block, const uint8_t *data) { retu
 
 int engine_getc(void) { return usb_cdc_getc(); }
 
+bool engine_middle_button(void) { return (board_buttons() & BUTTON_MIDDLE) != 0; }
+
 void engine_restart(void)
 {
     delay_ms(200);  /* the last reply on its way to the host */

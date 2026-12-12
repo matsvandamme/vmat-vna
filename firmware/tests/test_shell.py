@@ -59,9 +59,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.1-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.2-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.1-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.2-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -78,7 +78,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.1-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.2-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -141,7 +141,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.5.1-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.5.2-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -156,7 +156,7 @@ class Driver(unittest.TestCase):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
         self.assertLess(time.monotonic() - began, 1.5, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
-        self.assertEqual(self.vna.command("version"), ["open-0.5.1-i2"], "the shell is in step afterwards")
+        self.assertEqual(self.vna.command("version"), ["open-0.5.2-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
@@ -185,7 +185,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.5.1-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.5.2-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -241,7 +241,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.1-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.2-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -534,7 +534,7 @@ class Image5(Image4):
         self.vna.command("scan 800000000 870000000 71 7")
         self.vna.command("scan 871000000 940000000 70 7")
         parts = self.screen()
-        self.assertTrue(all(whole(x, y) == parts(x, y) for y in range(480) for x in range(800)), "the same screen")
+        self.assertTrue(all(whole(x, y) == parts(x, y) for y in range(460) for x in range(800)), "the same screen above the status line")
         # A scan that doesn't continue the last one starts afresh.
         self.vna.command("scan 800000000 940000000 141 7")
         again = self.screen()
@@ -1006,6 +1006,18 @@ class Image5(Image4):
         g = complex(*map(float, self.vna.command("data 0")[68].split()))
         self.assertLess(abs(g - self.truth(868e6)[0]), 1e-4, "data unaveraged")
 
+    def test_middle_button_stops_a_scan_for_the_host(self):
+        # While it measures for the host it reads nothing but the middle button, and says so.
+        self.vna.command("dut middle 12")
+        lines = self.vna.command("scan 800000000 900000000 51 7", timeout=20)
+        self.assertEqual(lines[-1], "scan: stopped")
+        self.assertTrue(5 < len(lines) - 1 < 51, f"{len(lines) - 1} points before the stop")
+        px = self.screen()
+        self.assertIn(self.rgb565(255, 214, 10), self.colours(px, 0, 462, 800, 478), "the busy line in the status line")
+        # Still held from before: the next scan runs whole.
+        self.assertEqual(len(self.vna.command("scan 800000000 900000000 21 7", timeout=20)), 21)
+        self.vna.command("dut middle -1")
+
     def test_tdr_and_cw(self):
         self.vna.command("dut errors off")
         self.vna.command("dut short")
@@ -1425,7 +1437,8 @@ class Image5(Image4):
         self.assertIn(b"scan: stopped", self.vna._read_reply(3))
         self.vna.command("dut slow 0")
         after = self.screen()
-        self.assertTrue(all(before(x, y) == after(x, y) for y in range(0, 480, 7) for x in range(0, 800, 7)))
+        # Above the status line, which the analyser's main loop redraws (here it says what the scan did).
+        self.assertTrue(all(before(x, y) == after(x, y) for y in range(0, 460, 7) for x in range(0, 800, 7)))
 
 
 if __name__ == "__main__":

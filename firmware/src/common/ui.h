@@ -35,6 +35,11 @@ int ui_brightness(void);
 void ui_set_beep(bool on);
 bool ui_beep(void);
 
+/* Between the points of a scan or a calibration step for the host: "Measuring for the Mac" and the
+ * progress on the status line (a few times a second), and true when the middle button was pressed
+ * since the last call, to stop it. done 0 starts it. */
+bool ui_host_busy(uint16_t done, uint16_t total);
+
 /* `update`'s screen: done of size bytes written (0 puts the page up: don't switch off), and its end,
  * NULL or why not (a note with OK). Nothing else is drawn meanwhile: the main loop waits for it. */
 void ui_updating(uint32_t done, uint32_t size);

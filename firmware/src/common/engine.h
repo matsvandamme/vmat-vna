@@ -64,6 +64,8 @@ uint16_t engine_drive_id(void);
 /* Erases and writes one 4 KB block (8 sectors) of it, then reads it back, inside the window in
  * drive_window.h only (image 6). Returns NULL, or why not. */
 const char *engine_drive_write_block(uint32_t block, const uint8_t *data);
+/* True while the middle button is held (image 5). */
+bool engine_middle_button(void);
 /* The next byte from the host, or -1 when none has come (image 5, for `update`'s raw bytes). */
 int engine_getc(void);
 /* Starts the analyser again through the bootloader, as switching it on does (image 5). */

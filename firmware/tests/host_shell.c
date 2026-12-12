@@ -110,6 +110,11 @@ static void cmd_dut(int argc, char **argv)
      * writes them; `dut drive fail {n}` cuts write n (from 0) off after its erase; `dut drive writes`
      * prints the blocks written as "block count ..."; `dut drive create {name} {path} [crc]` writes
      * that file's bytes as a new file, 1000 at a time (the crc given, or the right one). */
+    /* `dut middle {n}`: the middle button goes down after n more reads (and stays down). */
+    if (argc == 2 && strcmp(argv[0], "middle") == 0) {
+        stub_middle_after = atoi(argv[1]);
+        return;
+    }
     if (argc >= 1 && strcmp(argv[0], "drive") == 0) {
         if (argc == 3 && strcmp(argv[1], "load") == 0) {
             FILE *f = fopen(argv[2], "rb");

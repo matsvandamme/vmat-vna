@@ -201,8 +201,13 @@ static void cmd_scan(int argc, char **argv)
     bool with_s21 = (mask & MASK_S21) || !print;
     bool raw = (mask & MASK_RAW) || !cal_is_on();
     for (uint16_t i = 0; i < n; i++) {
-        /* A Ctrl-C from the host stops it between points: the points so far, then this line. */
+        /* A Ctrl-C from the host stops it between points: the points so far, then this line. So
+         * does the analyser's middle button, which is all it reads meanwhile. */
+#if IMAGE >= 5
+        if (engine_stop_requested() || ui_host_busy(i, (uint16_t)n)) {
+#else
         if (engine_stop_requested()) {
+#endif
             out_line("scan: stopped");
             return;
         }

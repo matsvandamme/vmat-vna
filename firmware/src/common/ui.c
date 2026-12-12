@@ -846,6 +846,35 @@ static void note(const char *title, const char *line1, const char *line2, enum s
     hit_button(290, 300, 220, 70, "OK", 0, true, HIT_OK, 0);
 }
 
+bool ui_host_busy(uint16_t done, uint16_t total)
+{
+    static uint32_t next;
+    static bool was_down;
+    uint32_t now = engine_millis();
+    if (done == 0) {
+        next = 0;
+        was_down = engine_middle_button();  /* a button held from before doesn't count */
+    }
+    bool down = engine_middle_button(), stop = down && !was_down;
+    was_down = down;
+    if (now >= next || stop) {
+        next = now + 300;
+        char b[64];
+        size_t k = 0;
+        const char *head = stop ? "Stopped  " : "Measuring for the Mac  ";
+        memcpy(b, head, strlen(head));
+        k += strlen(head);
+        k += fmt_u32(b + k, done);
+        memcpy(b + k, " / ", 3);
+        k += 3;
+        k += fmt_u32(b + k, total);
+        memcpy(b + k, "   middle button: stop", 23);
+        uint16_t x = plot_text(8, PLOT_FOOTER_TOP + 2, b, PLOT_S11_COLOR, PLOT_BG, 2);
+        engine_screen_fill(x, PLOT_FOOTER_TOP + 2, (uint16_t)(800 - x), 16, PLOT_BG);
+    }
+    return stop;
+}
+
 void ui_updating(uint32_t done, uint32_t size)
 {
     static uint32_t shown;
