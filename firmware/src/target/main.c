@@ -181,6 +181,7 @@ static void status(void)
 
 int main(void)
 {
+    watchdog_start_of_run();
     board_init();
     backlight_init();
     /* USB first: whatever the display or the receiver does, the shell is there. */
@@ -229,7 +230,10 @@ int main(void)
 #endif
 
     uint32_t next = 0;
+    watchdog_arm();
     for (;;) {
+        watchdog_feed();
+        watchdog_stage(STAGE("SHEL"));
         int c = usb_cdc_getc();
         if (c >= 0) {
 #if IMAGE >= 5
@@ -239,12 +243,16 @@ int main(void)
             continue;
         }
 #if IMAGE >= 5
+        watchdog_stage(STAGE("BUTN"));
         buttons();
+        watchdog_stage(STAGE("PLOT"));
         plot_poll();
+        watchdog_stage(STAGE("UI  "));
         ui_poll(millis());
 #endif
         if (millis() >= next) {
             next = millis() + 500;
+            watchdog_stage(STAGE("STAT"));
             status();
         }
     }

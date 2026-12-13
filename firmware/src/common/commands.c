@@ -56,6 +56,14 @@ static void cmd_info(int argc, char **argv)
     out_line("Build time:   " __DATE__ " - " __TIME__);
     out_line("Firmware:     " FW_DESCRIPTION);
     out_line("License:      GPL-3.0-or-later");
+    /* Why it last started, and what ended the run before (a fault, a stall the watchdog ended). */
+    out_str("Reset:        ");
+    out_line(engine_reset_cause());
+    char why[200];
+    if (engine_last_end(why, sizeof why)) {
+        out_str("Last run:     ");
+        out_line(why);
+    }
 #if IMAGE >= 4
     /* Which chip: the core's ID register and the flash size it reports (the writer refuses
      * anything but 512 KB). */
@@ -65,6 +73,21 @@ static void cmd_info(int argc, char **argv)
     out_u32(engine_flash_size_kb());
     out_line(" KB");
 #endif
+}
+
+/* `diag fault|stall`: tests the watchdog on the bench. Either restarts the analyser, and `info`
+ * then says how the run ended. */
+static void cmd_diag(int argc, char **argv)
+{
+    if (argc == 1 && strcmp(argv[0], "fault") == 0) {
+        out_line("diag: a fault now; the analyser restarts and `info` says where");
+        engine_diag(0);
+    } else if (argc == 1 && strcmp(argv[0], "stall") == 0) {
+        out_line("diag: stalling; the watchdog restarts the analyser in 8 s");
+        engine_diag(1);
+    } else {
+        out_line("usage: diag fault|stall");
+    }
 }
 
 static void cmd_sn(int argc, char **argv)
@@ -1052,6 +1075,7 @@ const struct shell_cmd commands[] = {
     {"help", "lists all the registered commands", cmd_help},
     {"version", "usage: Show firmware version", cmd_version},
     {"info", "usage: firmware and board info", cmd_info},
+    {"diag", "usage: diag fault|stall: test the watchdog (either restarts the analyser)", cmd_diag},
     {"SN", "usage: MCU unique ID", cmd_sn},
     {"LCD_ID", "usage: LCD ID", cmd_lcd_id},
     {"resolution", "usage: LCD resolution", cmd_resolution},

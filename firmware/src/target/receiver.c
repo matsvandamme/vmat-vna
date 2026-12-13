@@ -246,6 +246,7 @@ uint32_t engine_settle_us(uint32_t set)
 int engine_measure(uint32_t freq, bool with_s21, struct reading *r)
 {
     if (freq < ENGINE_MIN_HZ || freq > ENGINE_MAX_HZ) return -1;
+    watchdog_feed();  /* a scan or a calibration step: a point at a time, however long it runs */
     gpio_set(GPIOA, GPIO8);
     set_frequency(freq);
     uint8_t g = band_gain(freq);

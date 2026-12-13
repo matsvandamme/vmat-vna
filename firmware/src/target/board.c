@@ -9,6 +9,8 @@
 #include <libopencm3/stm32/gpio.h>
 #include <libopencm3/stm32/rcc.h>
 
+#include "../common/out.h"
+
 /* The flash access control register's address only: setting the wait states is the one thing
  * this firmware does with the flash interface. It never unlocks or programs it. */
 #define FLASH_ACR_REG (*(volatile uint32_t *)0x40022000u)
@@ -67,10 +69,166 @@ void delay_us(uint32_t us)
     }
 }
 
-void sys_tick_handler(void)
+/* What ended the last run, in RAM the start-up code doesn't clear (.runend, a region of its own
+ * after .bss), checked by a magic word and a checksum: a restart keeps it, a power-off loses it,
+ * and anything the bootloader might leave there reads as nothing. */
+struct run_end {
+    uint32_t magic;
+    uint32_t why;    /* END_CLEAN, END_FAULT or END_STALL */
+    uint32_t stage;  /* four characters: what the main loop was doing */
+    uint32_t pc, lr, cfsr, hfsr, mmfar, bfar, uptime_ms;
+    uint32_t sum;
+};
+#define END_MAGIC 0x564D4154u  /* "VMAT" */
+enum { END_NONE, END_CLEAN, END_FAULT, END_STALL };
+#define STALL_MS 8000u
+
+static struct run_end ended __attribute__((section(".runend")));
+static struct run_end last;  /* the previous run's, read at the start of this one */
+static uint32_t reset_flags;
+static volatile uint32_t fed, stage;
+static volatile bool armed;
+
+static uint32_t end_sum(const struct run_end *e)
+{
+    const uint32_t *w = (const uint32_t *)e;
+    uint32_t s = 0x2545F491u;
+    for (size_t i = 0; i < sizeof *e / 4 - 1; i++) s = ((s << 5) | (s >> 27)) ^ w[i];
+    return s;
+}
+
+/* Notes how the run ends. `frame`: the registers the processor stacked when the fault or the
+ * tick came, or NULL; one that doesn't point into RAM isn't read (a fault from a broken stack). */
+static void end_run(uint32_t why, const uint32_t *frame)
+{
+    uint32_t at = (uint32_t)frame;
+    if (at < 0x20000000u || at > 0x2000FFE0u) frame = 0;  /* RAM, less the eight stacked words */
+    ended.magic = END_MAGIC;
+    ended.why = why;
+    ended.stage = stage;
+    ended.pc = frame ? frame[6] : 0;
+    ended.lr = frame ? frame[5] : 0;
+    ended.cfsr = SCB_CFSR;
+    ended.hfsr = SCB_HFSR;
+    ended.mmfar = SCB_MMFAR;
+    ended.bfar = SCB_BFAR;
+    ended.uptime_ms = ticks;
+    ended.sum = end_sum(&ended);
+}
+
+/* The 1 ms tick, above USB: it counts on while a USB interrupt keeps firing or the main loop is
+ * stuck, and ends the run when nothing has fed the watchdog for STALL_MS. The handler only hands
+ * on the stacked registers, so a stall can say where the processor was. */
+__attribute__((used)) void tick(const uint32_t *frame)
 {
     ticks++;
     if (ticks % 500 == 0) gpio_toggle(GPIOA, GPIO8);  /* heartbeat */
+    if (armed && ticks - fed > STALL_MS) {
+        end_run(END_STALL, frame);
+        scb_reset_system();
+    }
+}
+
+__attribute__((naked)) void sys_tick_handler(void)
+{
+    __asm volatile("tst lr, #4\n\tite eq\n\tmrseq r0, msp\n\tmrsne r0, psp\n\tb tick\n");
+}
+
+/* A fault: noted, then a restart, instead of libopencm3's endless loop. */
+__attribute__((used)) void fault(const uint32_t *frame)
+{
+    end_run(END_FAULT, frame);
+    scb_reset_system();
+}
+
+#define TO_FAULT __asm volatile("tst lr, #4\n\tite eq\n\tmrseq r0, msp\n\tmrsne r0, psp\n\tb fault\n")
+__attribute__((naked)) void hard_fault_handler(void) { TO_FAULT; }
+__attribute__((naked)) void mem_manage_handler(void) { TO_FAULT; }
+__attribute__((naked)) void bus_fault_handler(void) { TO_FAULT; }
+__attribute__((naked)) void usage_fault_handler(void) { TO_FAULT; }
+
+void watchdog_start_of_run(void)
+{
+    reset_flags = RCC_CSR;
+    RCC_CSR |= RCC_CSR_RMVF;
+    if (ended.magic == END_MAGIC && ended.sum == end_sum(&ended)) last = ended;
+    ended.magic = 0;  /* this run hasn't ended */
+}
+
+void watchdog_arm(void)
+{
+    fed = ticks;
+    armed = true;
+}
+
+void watchdog_feed(void) { fed = ticks; }
+
+void watchdog_stage(uint32_t four) { stage = four; }
+
+void watchdog_clean_end(void) { end_run(END_CLEAN, 0); }
+
+const char *board_reset_cause(void)
+{
+    if (reset_flags & RCC_CSR_PORRSTF) return "power-on";
+    if (reset_flags & RCC_CSR_IWDGRSTF) return "independent watchdog";
+    if (reset_flags & RCC_CSR_WWDGRSTF) return "window watchdog";
+    if (reset_flags & RCC_CSR_SFTRSTF) return "software";
+    if (reset_flags & RCC_CSR_LPWRRSTF) return "low power";
+    if (reset_flags & RCC_CSR_PINRSTF) return "reset pin";
+    return "unknown";
+}
+
+static size_t put(char *out, size_t at, size_t n, const char *s)
+{
+    while (*s && at + 1 < n) out[at++] = *s++;
+    out[at] = 0;
+    return at;
+}
+
+static size_t put_hex(char *out, size_t at, size_t n, uint32_t v)
+{
+    char b[12] = "0x";
+    b[2 + fmt_hex(b + 2, v, 8)] = 0;
+    return put(out, at, n, b);
+}
+
+size_t board_last_end(char *out, size_t n)
+{
+    size_t at = put(out, 0, n, "");
+    if (last.why == END_CLEAN) return put(out, at, n, "restart asked for");
+    if (last.why != END_FAULT && last.why != END_STALL) return at;
+    at = put(out, at, n, last.why == END_FAULT ? "fault at pc " : "watchdog: stalled at pc ");
+    at = put_hex(out, at, n, last.pc);
+    at = put(out, at, n, ", lr ");
+    at = put_hex(out, at, n, last.lr);
+    char where[5] = {(char)(last.stage >> 24), (char)(last.stage >> 16), (char)(last.stage >> 8), (char)last.stage, 0};
+    for (int i = 0; i < 4; i++) if (where[i] < ' ' || where[i] > '~') where[i] = '?';
+    at = put(out, at, n, ", in ");
+    at = put(out, at, n, where);
+    at = put(out, at, n, ", after ");
+    char b[12];
+    b[fmt_u32(b, last.uptime_ms / 1000)] = 0;
+    at = put(out, at, n, b);
+    at = put(out, at, n, " s");
+    if (last.why == END_FAULT) {
+        at = put(out, at, n, "; cfsr ");
+        at = put_hex(out, at, n, last.cfsr);
+        at = put(out, at, n, " hfsr ");
+        at = put_hex(out, at, n, last.hfsr);
+        at = put(out, at, n, " bfar ");
+        at = put_hex(out, at, n, last.bfar);
+        at = put(out, at, n, " mmfar ");
+        at = put_hex(out, at, n, last.mmfar);
+    }
+    return at;
+}
+
+void board_diag_fault(void) { __asm volatile("udf #0"); }
+
+void board_diag_stall(void)
+{
+    for (;;) {
+    }
 }
 
 /* Waits for a condition, giving up after about `loops` turns. */

@@ -3,6 +3,7 @@
 #include <libopencm3/cm3/nvic.h>
 #include <libopencm3/stm32/gpio.h>
 #include <libopencm3/stm32/rcc.h>
+#include <libopencm3/stm32/st_usbfs.h>
 #include <libopencm3/usb/cdc.h>
 #include <libopencm3/usb/usbd.h>
 
@@ -191,6 +192,9 @@ static void data_out(usbd_device *d, uint8_t ep)
     (void)ep;
     uint8_t packet[PACKET];
     uint16_t n = usbd_ep_read_packet(d, EP_DATA_OUT, packet, sizeof packet);
+    /* libopencm3 returns 0 without clearing CTR_RX when the endpoint still reads VALID: ST's USB
+     * block can't be in that state then, a clone's might, and the interrupt would fire forever. */
+    if (n == 0) USB_CLR_EP_RX_CTR(EP_DATA_OUT & 0x7F);
     for (uint16_t i = 0; i < n; i++) {
         uint16_t next = (uint16_t)((rx_head + 1) % sizeof rx);
         if (next == rx_tail) break;  /* full: the rest is dropped */
@@ -231,6 +235,8 @@ void usb_cdc_init(void)
     dev = usbd_init(&st_usbfs_v1_usb_driver, &device, &config, strings, 3, control_buffer, sizeof control_buffer);
     usbd_register_set_config_callback(dev, set_config);
     usbd_register_reset_callback(dev, on_reset);
+    /* Suspend and wake-up go unused: their interrupts off, one less way for it to keep firing. */
+    *USB_CNTR_REG &= (uint16_t)~(USB_CNTR_SUSPM | USB_CNTR_WKUPM);
     nvic_set_priority(NVIC_USB_LP_CAN_RX0_IRQ, 0x40);
     nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
     gpio_set(GPIOC, GPIO10);  /* as the stock firmware: high, then the host enumerates */
@@ -241,6 +247,7 @@ bool usb_cdc_configured(void) { return configured; }
 int usb_cdc_getc(void)
 {
     if (rx_head == rx_tail) return -1;
+    watchdog_feed();  /* the host is sending: an update's pieces, however long they take */
     uint8_t c = rx[rx_tail];
     rx_tail = (uint16_t)((rx_tail + 1) % sizeof rx);
     return c;
@@ -255,6 +262,7 @@ bool usb_cdc_take(char c)
 
 void usb_cdc_write(const char *s, size_t n)
 {
+    watchdog_feed();  /* output going out: a capture or a drive read, however long it runs */
     uint32_t waited_from = millis();
     while (n) {
         uint16_t next = (uint16_t)((tx_head + 1) % sizeof tx);

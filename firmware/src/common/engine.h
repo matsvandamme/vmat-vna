@@ -4,6 +4,7 @@
 #define ENGINE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct cplx {
@@ -71,6 +72,12 @@ bool engine_middle_button(void);
 int engine_getc(void);
 /* Starts the analyser again through the bootloader, as switching it on does (image 5). */
 void engine_restart(void);
+/* Why the analyser last started ("power-on", "software", ...), and what ended its last run (a
+ * fault, a stall the watchdog ended, a restart asked for): 0 characters when nothing is known. */
+const char *engine_reset_cause(void);
+size_t engine_last_end(char *out, size_t n);
+/* For testing the watchdog on the bench: 0, a deliberate fault; 1, a stall. Both restart it. */
+void engine_diag(int what);
 /* The beeper, on until switched off (image 5). */
 void engine_beep(bool on);
 /* Backlight duty 0..1. */

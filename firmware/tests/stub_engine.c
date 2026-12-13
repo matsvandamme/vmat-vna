@@ -31,6 +31,9 @@ bool engine_middle_button(void) { return stub_middle_after >= 0 && stub_middle_a
 
 int stub_restarts;
 void engine_restart(void) { stub_restarts++; }
+const char *engine_reset_cause(void) { return "power-on"; }
+size_t engine_last_end(char *out, size_t n) { if (n) out[0] = 0; return 0; }
+void engine_diag(int what) { (void)what; }
 
 uint16_t stub_screen[480][800];
 bool stub_touch_down;

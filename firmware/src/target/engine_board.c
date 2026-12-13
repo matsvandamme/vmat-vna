@@ -69,9 +69,21 @@ bool engine_middle_button(void) { return (board_buttons() & BUTTON_MIDDLE) != 0;
 void engine_restart(void)
 {
     delay_ms(200);  /* the last reply on its way to the host */
+    watchdog_clean_end();
     scb_reset_system();
 }
 #endif
+
+const char *engine_reset_cause(void) { return board_reset_cause(); }
+
+size_t engine_last_end(char *out, size_t n) { return board_last_end(out, n); }
+
+void engine_diag(int what)
+{
+    delay_ms(200);  /* the reply on its way to the host first */
+    if (what == 0) board_diag_fault();
+    board_diag_stall();
+}
 
 void engine_backlight(double duty) { backlight_set(duty); }
 
