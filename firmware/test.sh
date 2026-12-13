@@ -21,6 +21,8 @@
 #   test_h_shell    the H firmware's shell (images 1 to 3) on a pseudo-terminal with a simulated H,
 #                   and vna.py's driver against it
 #   h images        the three H images build and pass tools/check_image.py --board h
+#   qemu_h_boot     the H image's start in QEMU: the ways back to the DFU loader, failed starts, a
+#                   fault recorded (skipped without qemu-system-arm)
 set -e
 cd "$(dirname "$0")"
 OUT=../build/firmware/host
@@ -116,6 +118,7 @@ if make -s all >"$OUT/make.log" 2>&1; then
     python3 tests/test_check_image.py ../build/firmware/image1/update.bin ../build/firmware/image1/firmware.elf "$NM" \
         ../build/firmware/image4/update.bin ../build/firmware/image4/firmware.elf || status=1
     for i in 1 2 3 4 5; do tests/qemu_smoke.sh $i 2>/dev/null || status=1; done
+    tests/qemu_h_boot.sh 3 2>/dev/null || status=1
 else
     cat "$OUT/make.log"
     echo "FAIL images"

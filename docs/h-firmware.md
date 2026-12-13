@@ -1,0 +1,108 @@
+# The NanoVNA-H open firmware
+
+Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image3/`. **Not yet run on the analyser.** Everything below marked *tested* was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
+
+Sources for the hardware: hugen79's NanoVNA-H firmware at commit `8ac9166` (GPL-3.0, the firmware the user's H shipped with, v0.2.3) and its schematic `doc/Schematic_nanovna_3.3.1.png`, both read for facts: pins, register values, timings. The code here is written from scratch, as the F V2's was; where a value comes from hugen79's source it says so. Our firmware is GPL-3.0-or-later too, so nothing stands in the way of reading it.
+
+Status words as in [firmware-hardware.md](firmware-hardware.md): **Established** (read in the source or the schematic), **Inferred**, **Not determined**.
+
+## 1. The board
+
+| What | Where | Status |
+|---|---|---|
+| MCU | STM32F072CBT6: Cortex-M0, 48 MHz, 128 KB flash, 16 KB RAM (the DFU loader reported 64 pages of 2 KB on the user's H) | Established |
+| Core clock | the internal 8 MHz HSI / 2 x 12 = 48 MHz: hugen79's `mcuconf.h` has HSE off. The board's 8 MHz on PF0 comes from the Si5351's CLK2 and changes with the bands, so the core can't run from it | Established |
+| USB clock | HSI48, trimmed by the CRS from the host's start-of-frame packets (`STM32_USBSW_HSI48`) | Established |
+| USB | PA11/PA12, the USB block's own D+ pull-up | Established |
+| I2C1 | PB8 SCL, PB9 SDA, AF1; its clock HSI 8 MHz; TIMINGR `0x00300506` (hugen79: 400 kHz) | Established |
+| Si5351 | I2C 0x60, 26 MHz crystal; CLK0 the LO, CLK1 the stimulus, CLK2 the codec's MCLK (and PF0) | Established |
+| TLV320AIC3204 | I2C 0x18; I2S out to SPI2 as I2S: PB12 WCLK, PB13 BCLK, PB15 data, AF0; the codec is the clock master | Established |
+| Jog switch | PA1 (down), PA2 (push), PA3 (up): inputs with pull-downs, high while held (hugen79's `ui.c` reads bit 2 as the push) | Established |
+| LED | PC13, high = on | Established |
+| Display | ILI9341 on SPI1 (PB3 SCK, PB4 MISO, PB5 MOSI), CS PB6, D/C PB7, reset PA15; touch on PA6/PA7/PB0/PB1 (ADC) | Established; not driven yet |
+| Battery | through diode D2 to the VBAT pin; read by the ADC's VBAT channel (half the voltage) against VREFINT | Established; the diode's drop isn't taken off (**Not determined**: how much it is) |
+
+The firmware sets these up in `firmware/src/h/target/board_h.c` and `engine_h.c`. The USB driver is the F V2's (`firmware/src/target/usb_cdc.c`, now built for both boards behind `NANOVNA_H_BOARD`; the F V2's images are byte-identical to before). Its USB names: vendor "VMAT", product "NanoVNA-H VMAT open firmware", serial the chip's 96-bit ID; vna.py and the app find an H by "NanoVNA" in the product name.
+
+## 2. Flash, RAM, and the ways back to DFU
+
+The H has no bootloader of its own: the image starts the flash at `0x08000000`, written there by ST's DFU loader in ROM (`0x1FFFC800`) with `dfu-util`. The image stays under 96 KB (`ld/nanovna-h.ld`); the top 32 KB (`0x08018000` on) are left for settings and calibration slots, which this firmware doesn't write yet. **It has no flash-writing code at all**, and never writes the option bytes (`tools/check_image.py --board h` refuses an image with the keys).
+
+RAM: 16 KB. Variables and stack below `0x20003F00`; `0x20003F00` to `0x20004000` is kept across a restart (the start-up never clears it): the count of failed starts, how the last run ended, and at `0x20003FF0` the DFU word, at the address hugen79's and DiSlord's firmwares use.
+
+**Why this matters**: on this H (schematic 3.3.1) the hardware way into DFU is a BOOT0 jumper inside the case, and the case is never opened. So the firmware itself must always be able to get there, even when the rest of it is broken. `reset_handler` (our own, replacing libopencm3's) does this first thing, before RAM is even set up:
+
+1. **The DFU word**: `0xDEADBEEF` at `0x20003FF0` → cleared, interrupts on, MSP `0x20002250`, jump to the loader's reset vector at `0x1FFFC804`: exactly hugen79's `__early_init` (its board.c), always from a fresh reset so the clocks are as the loader expects.
+2. **The jog switch held at power-on** (any of its three ways, for 30 ms) → the DFU word set, a restart, and step 1. A wrong guess about which pin is the push can't lock it out.
+3. **Failed starts**: a start that doesn't run for 10 s (a fault, the watchdog, a restart) is counted; the fourth in a row goes to DFU instead. The ROM loader stays until the analyser is switched off and on, which then starts the firmware with a clean count.
+4. **`reset dfu`** from the shell, as hugen79's `reset dfu`.
+
+`tools/check_image.py --board h` refuses an image whose reset vector isn't this `reset_handler` or that lacks `jump_to_dfu` and `jog_held_at_start`.
+
+*Tested* in QEMU (`firmware/tests/qemu_h_boot.sh`, on netduino2's Cortex-M3, which runs the M0's instructions; the debugger stands in for the switch): a normal start reaches main; the DFU word gives the jump with MSP `0x20002250` and the vector read from `0x1FFFC804`; the switch held gives a restart and then the jump; a fourth failed start jumps, a third runs; a fault in main is recorded and counted. *Not tested*: the ROM loader itself answering after our jump (it does after hugen79's and DiSlord's, with the same sequence), and the switch's real pins.
+
+Watchdog and faults as on the F V2's 0.5.8, trimmed for the M0 (no fault status registers): the 1 ms tick restarts the analyser when the main loop hasn't fed it for 8 s; a hard fault restarts it; `info` says `Reset:` and `Last run:` (stage, pc, lr, uptime). `diag fault|stall` tries them.
+
+## 3. The receiver
+
+**Si5351** (`firmware/src/h/si5351_h.c`, from hugen79's `si5351.c`): CLK1 the stimulus at f, CLK0 the LO at f + 5 kHz, CLK2 8 MHz for the codec. Above 300 MHz the mixers work on harmonics: the stimulus's 3rd against the LO's 5th, and from 900 MHz the 5th against the 7th, so the outputs run at f/3 and (f + 5 kHz)/5, or f/5 and (f + 5 kHz)/7. Output bands as hugen79's: to 100 MHz both outputs divide PLL A at 832 MHz (with the R divider by 8 below 4 MHz and by 64 below 500 kHz); to 150 MHz a PLL each with a divider of 6; above, 4. CLK2 follows PLL A, or PLL B in the upper bands. A change of band turns the outputs off, resets the PLLs (`0xAC` to register 177) and adds a 1 ms block of waiting; the lowest band one more. Drive 2 mA below 300 MHz, 8 mA above.
+
+Two differences from hugen79's, both deliberate:
+- A fraction too fine for the chip's 20-bit denominator is rounded to the nearest b/1048575; hugen79's halves numerator and denominator until it fits, which leaves the IF up to 48 Hz off at the 7th harmonic. Now: outputs within 3.1 Hz, the IF within 22 Hz (*tested*: 138 plans decoded back to frequencies, `tests/si5351_h_check.py`).
+- The crystal-load register is written `0x92` (8 pF and the reserved bits as AN619 asks), where hugen79's writes `0x80`.
+
+**Known**: like hugen79's, the plan runs a PLL outside the chip's 600-900 MHz at 96 of the 138 test frequencies: in the upper bands a PLL is 4 or 6 times its output, so a 300 MHz output needs 1.2 GHz, and the LO's PLL in harmonic mode runs as low as 360 MHz. It works on the analyser with hugen79's firmware (our bench test, 2026-12-13, calibrated fine to 1 GHz); a plan within the chip's range is for later.
+
+**Codec** (`hw_h.c`, register by register from hugen79's `tlv320aic3204.c`): its PLL from the 8 MHz to 86.016 MHz; ADCs at 48 kHz (OSR 128), I2S 16 bits, 64 bit clocks a frame, the codec driving BCLK and WCLK; the left ADC on IN2 (the reference mixer), the right on IN3 (reflection, port 1) or IN1 (transmission, port 2), switched per reading; PGA gains by stretch of 300 MHz: (5, 5), (42, 40), (52, 50), (80, 78), (90, 88), (95, 93) half-dB steps, left and right; a change of gain waits 10 blocks more.
+
+**Detector** (`dsp_h.c`): I2S2 as the codec's slave, receiving into a DMA ring of two halves of 48 stereo frames (1 ms each); reception starts on a right-channel word (`CHSIDE`) so each frame is left then right. A reading waits `settle` blocks (2 by default, plus the extras above), then correlates the last block with a sine and cosine of 5 cycles per 48 samples (the table is hugen79's numbers, which are 32768 sin/cos of 2π·5(i+½)/48) and divides the measured channel's phasor by the reference's. Transmission waits one block more. Raw readings are on hugen79's scale (a load about 0.015), *Inferred*; the simulated H is built to give such readings.
+
+A point takes about 7 ms (two readings of 3 blocks and the I2C writes): a 101-point scan about 0.7 s, *Inferred*.
+
+## 4. The shell
+
+Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses answers with the command and a colon (`cal done: ...`), as the F V2's open firmware does.
+
+| Command | Image | What |
+|---|---|---|
+| `version` | 1 | `open-h-0.1.0-i3`: "open-h-" so no software takes it for the F V2's open firmware, hugen79's or DiSlord's |
+| `info` | 1 | `Board: NanoVNA-H` (how software knows an H), `Firmware:`, `Version:` (no `[p:`, which marks DiSlord's), build time, licence, `Reset:`, `Last run:`, `MCU:`, and from image 2 `Chips:` (which I2C chips answer, whether I2S has a clock) |
+| `SN`, `vbat`, `help` | 1 | the chip's ID; battery mV; the commands |
+| `reset [dfu]`, `diag fault\|stall` | 1 | section 2 |
+| `scan start stop [points] [mask]` | 2 | up to 101 points; with a mask, as DiSlord's: 1 frequency, 2 S11, 4 S21, 8 raw (no correction); 16 and 32 taken and ignored. Without, silent, as hugen79's, read back by `frequencies` and `data 0\|1`. Ctrl-C stops it |
+| `sweep [start] [stop] [points]` | 2 | the analyser's own sweep (what calibration measures over); a zero leaves a value as it is |
+| `pause`, `resume` | 2 | accepted; there is no sweep of its own to pause yet |
+| `settle [blocks]` | 2 | the wait before a reading |
+| `cal [load\|open\|short\|thru\|isoln\|done\|reset\|on\|off]` | 3 | each standard measured by the analyser over its own sweep; `done` works out the terms (the F V2's maths, `src/common/calibration.c`); in RAM until power-off. `cal` alone lists what is measured and `cal'ed` when applied. Outside its range a corrected reading is zero |
+| `data 2..6` | 3 | the calibration's arrays (e00, e11, delta, et, ex after `done`) |
+
+**vna.py** drives it as a third H firmware (`open_h`, raw family `"open"`, so calibration sets from hugen79's or DiSlord's aren't used on it): mask scans, the device calibration measured by the analyser, slots refused ("no save slots yet"), no firmware update over USB. *Tested*: 17 tests against the firmware's own command code with a simulated H (`firmware/tests/test_h_shell.py`), including a whole calibration through vna.py. **The app (Swift) doesn't know it yet**: it would take it for hugen79's (no `[p:`), whose commands this firmware also answers (silent `scan`, `frequencies`, `data`, `cal off`), so it should sweep, but its calibration sets would be labelled hugen79's.
+
+## 5. Decisions made overnight (without the owner)
+
+- Scope: images 1 to 3, no screen. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
+- The DFU ways of section 2, all four, and the failed-start count at 3.
+- hugen79's Si5351 plan and codec set-up kept as they are (proven on this H), except the rounding and the crystal-load bits (section 3).
+- The protocol: DiSlord's masked `scan` (one reply) and hugen79's silent one, both; refusals as the F V2's open firmware.
+- USB vendor "VMAT", not ST's or hugen79's names.
+- Nothing was sent to the H.
+
+## 6. First install, with the owner
+
+The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore images: `build/h-firmware/h-flash-hugen79-v0.2.3-read1.bin` (hugen79's whole flash) and `build/h-firmware/dislord-1.2.46/`.
+
+1. Put the H in DFU mode (DiSlord's menu: CONFIG › DFU). `dfu-util -l` shows `0483:df11`.
+2. **Back up DiSlord's whole flash, with its slots**: `dfu-util -a 0 -s 0x08000000:131072 -U build/h-firmware/h-flash-dislord-1.2.46-read1.bin`, twice, and compare.
+3. Install **image 1** only: `dfu-util -a 0 -s 0x08000000:leave -D build/firmware/h-image1/firmware.bin`. Expected: the LED flashes every 2 s; the display stays dark or white (not driven); the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
+4. **Try every way back before anything else**: `reset dfu` (the Mac sees 0483:df11), off and on (the firmware again); the jog switch held while switching on (DFU), off and on; `diag fault` (it restarts, `info` says where), `diag stall` (back in about 10 s).
+5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB).
+6. To go back: DFU, then `dfu-util -a 0 -s 0x08000000:leave -D` the DiSlord backup of step 2 (with its slots).
+
+## 7. Next
+
+- The bench session above.
+- The app (Swift): recognise "open-h-", its calibration family, its slots.
+- Saved calibration slots in the top 32 KB, through one fenced writer as on the F V2.
+- The screen: the sweep and a menu, sized for 320 x 240 and 16 KB of RAM.
+- A Si5351 plan that keeps the PLLs within 600-900 MHz, measured against hugen79's.
+- More points per scan (201) and averaging.

@@ -234,8 +234,8 @@ void board_restart_dfu(void)
 
 void board_diag_fault(void)
 {
-    /* A read from an address with nothing behind it: a hard fault on the Cortex-M0. */
-    (void)*(volatile uint32_t *)0xFFFFFFF0u;
+    /* The permanently undefined instruction: a hard fault on any Cortex-M. */
+    __asm volatile("udf #0");
 }
 
 void board_diag_stall(void)
