@@ -2,7 +2,7 @@
 pseudo-terminal (tests/h_host_shell.c): its replies are checked, and vna.py's driver is run
 against it as it would run against the analyser.
 
-    python3 tests/test_h_shell.py path/to/h_host_shell_1 ... path/to/h_host_shell_4 [screen.png]
+    python3 tests/test_h_shell.py path/to/h_host_shell_1 ... path/to/h_host_shell_5 [screen.png]
 """
 import os
 import select
@@ -323,6 +323,58 @@ class Image4(Image3):
         self.assertEqual(self.lines("recall 3"), [], "the other slots untouched")
 
 
+class SweepScreen(Screen):
+    """Image 5: the analyser's own sweep, and the sweep screen."""
+    IMAGE = 5
+    S11, SWR = (255, 214, 10), (64, 200, 255)
+
+    def screen(self):
+        path = os.path.join(os.path.dirname(SERVERS[5]), "h_screen5.ppm")
+        self.talk(f"dut screen {path}\r")
+        data = open(path, "rb").read()
+        px = data[data.index(b"255\n") + 4:]
+        return lambda x, y: tuple(px[3 * (y * 320 + x):3 * (y * 320 + x) + 3])
+
+    def test_status(self):
+        pass  # Screen's, for image 3
+
+    def test_dfu_message(self):
+        pass
+
+    def test_own_sweep(self):
+        self.lines("resume")
+        self.lines("sweep 800000000 940000000 101")
+        self.talk("dut antenna\r")
+        self.talk("dut errors off\r")
+        count = int(self.lines("dut count")[0])
+        self.talk("dut idle 101\r")
+        self.assertEqual(int(self.lines("dut count")[0]), count + 101, "a point a turn")
+        px = self.screen()
+        self.assertTrue(self.has(px, (36, 18, 317, 119), self.S11), "|S11| in its plot")
+        self.assertTrue(self.has(px, (36, 130, 317, 219), self.SWR), "SWR in its plot")
+        self.assertTrue(self.has(px, (0, 226, 320, 240), (240, 240, 240)), "the marker's readout")
+        if SERVERS.get("png"):
+            ppm = os.path.join(os.path.dirname(SERVERS[5]), "h_screen5.ppm")
+            subprocess.run(["sips", "-s", "format", "png", ppm, "--out", SERVERS["png"].replace(".png", "5.png")], capture_output=True)
+        # Paused, it measures nothing by itself.
+        self.lines("pause")
+        count = int(self.lines("dut count")[0])
+        self.talk("dut idle 50\r")
+        self.assertEqual(int(self.lines("dut count")[0]), count)
+        self.lines("resume")
+        # The jog switch's push: the status screen, and back.
+        self.talk("dut jog\r")
+        self.assertTrue(self.has(self.screen(), (8, 8, 160, 24), self.YELLOW), "the status screen's title")
+        self.talk("dut jog\r")
+        self.assertTrue(self.has(self.screen(), (36, 18, 317, 119), self.S11), "the sweep again")
+
+    def test_host_scan_shown(self):
+        self.talk("dut load\r")
+        self.lines("scan 100000000 900000000 51 7")
+        px = self.screen()
+        self.assertTrue(self.has(px, (36, 18, 317, 119), self.S11), "the scan on the screen")
+
+
 class Image1(Served):
     IMAGE = 1
 
@@ -403,9 +455,9 @@ class VnaPy(Served):
 
 
 if __name__ == "__main__":
-    for i, path in enumerate(sys.argv[1:5], 1):
+    for i, path in enumerate(sys.argv[1:6], 1):
         SERVERS[i] = path
-    if len(sys.argv) > 5 and sys.argv[5].endswith(".png"):
-        SERVERS["png"] = sys.argv.pop(5)
-    sys.argv[1:] = sys.argv[5:]
+    if len(sys.argv) > 6 and sys.argv[6].endswith(".png"):
+        SERVERS["png"] = sys.argv.pop(6)
+    sys.argv[1:] = sys.argv[6:]
     unittest.main(verbosity=1)

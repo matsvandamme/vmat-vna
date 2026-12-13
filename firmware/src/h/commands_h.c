@@ -31,6 +31,14 @@ static float meas[2][H_MAX_POINTS][2];
 static uint16_t meas_points;
 static uint32_t scans;
 
+#if IMAGE >= 5
+/* The sweep on the screen (S11 only), and the analyser's own one being measured into it. */
+static float shown[H_MAX_POINTS][2];
+static uint16_t shown_n, own_next;
+static uint32_t shown_start, shown_stop, shown_serial;
+static bool shown_corrected, shown_outside, own_outside;
+#endif
+
 /* Scan output mask bits, as DiSlord's firmware has them. 16 and 32 (its electrical delay and S21
  * offset) are taken and ignored: this firmware has neither. */
 #define MASK_FREQ 1
@@ -151,9 +159,73 @@ static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
     }
     h_led(false);
     scans++;
+#if IMAGE >= 5
+    /* A whole scan is what the screen shows next (the own sweep starts again from its start). */
+    if (meas_points == n) {
+        for (uint16_t i = 0; i < n; i++) {
+            shown[i][0] = meas[0][i][0];
+            shown[i][1] = meas[0][i][1];
+        }
+        bool corrected = false;
+#if IMAGE >= 3
+        corrected = !(mask & MASK_RAW) && cal_applied;
+#endif
+        shown_n = n;
+        shown_start = start;
+        shown_stop = stop;
+        shown_corrected = corrected;
+        shown_outside = corrected && (start < cal_start || stop > cal_stop);
+        shown_serial++;
+        own_next = 0;
+    }
+#endif
     screen_h_changed();
     return meas_points;
 }
+
+#if IMAGE >= 5
+bool commands_h_own_step(void)
+{
+    if (paused) return false;
+    if (own_next == 0) own_outside = false;
+    uint32_t f = point_hz(sweep_start, sweep_stop, sweep_points, own_next);
+    float s11[2], s21[2];
+    if (h_measure(f, s11, s21) != 0) return false;
+    if (cal_applied) {
+        if (f < cal_start || f > cal_stop) own_outside = true;
+        correct(f, s11, s21);
+    }
+    /* Measured over the shown sweep's place only when it is the same sweep; a new range or point
+     * count starts a new one, shown when whole. */
+    static float next[H_MAX_POINTS][2];
+    next[own_next][0] = s11[0];
+    next[own_next][1] = s11[1];
+    if (++own_next < sweep_points) return false;
+    for (uint16_t i = 0; i < sweep_points; i++) {
+        shown[i][0] = next[i][0];
+        shown[i][1] = next[i][1];
+    }
+    shown_n = sweep_points;
+    shown_start = sweep_start;
+    shown_stop = sweep_stop;
+    shown_corrected = cal_applied;
+    shown_outside = own_outside;
+    shown_serial++;
+    own_next = 0;
+    return true;
+}
+
+void commands_h_shown(struct h_shown *out)
+{
+    out->s11 = (const float (*)[2])shown;
+    out->n = shown_n;
+    out->start = shown_start;
+    out->stop = shown_stop;
+    out->corrected = shown_corrected;
+    out->outside = shown_outside;
+    out->serial = shown_serial;
+}
+#endif
 
 #endif
 

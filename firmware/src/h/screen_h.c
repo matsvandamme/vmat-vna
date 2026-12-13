@@ -7,6 +7,9 @@
 #include "commands_h.h"
 #include "h_engine.h"
 #include "version_h.h"
+#if IMAGE >= 5
+#include "plot_h.h"
+#endif
 
 #define BG SCREEN_RGB(0, 0, 0)
 #define TITLE SCREEN_RGB(255, 214, 10)
@@ -120,7 +123,7 @@ void screen_h_draw(void)
     h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);
     screen_h_text(LINE_X, 8, "VMAT open firmware", TITLE, BG, 2);
     screen_h_text(LINE_X, 30, "for the NanoVNA-H, " H_FW_VERSION_STRING, DIM, BG, 1);
-    screen_h_text(LINE_X, 42, IMAGE >= 3 ? "Scans and calibration; no sweep screen" :
+    screen_h_text(LINE_X, 42, IMAGE >= 5 ? "Push the jog switch: the sweep screen" : IMAGE >= 3 ? "Scans and calibration; no sweep screen" :
                               IMAGE == 2 ? "Raw scans for the Mac; no sweep screen" : "USB only: nothing measured", DIM, BG, 1);
     status_lines();
     screen_h_text(LINE_X, 200, "Update: hold the jog switch while", DIM, BG, 1);
@@ -137,8 +140,44 @@ void screen_h_poll(uint32_t now)
     screen_h_flush();
 }
 
+#if IMAGE >= 5
+/* Image 5: the sweep screen once there is a sweep, the status screen before it and when the jog
+ * switch's push asks for it. */
+static bool want_status;
+static uint32_t plotted_serial;
+static bool plotted;
+
+void screen_h_toggle(void)
+{
+    want_status = !want_status;
+    plotted = false;
+    shown.valid = false;  /* drawn whole, whichever comes */
+    changed = true;
+}
+
+/* True when the sweep screen is up (and drawn again when a new sweep came). */
+static bool plot_screen(void)
+{
+    struct h_shown s;
+    commands_h_shown(&s);
+    if (want_status || s.n < 2) return false;
+    if (!plotted || s.serial != plotted_serial) {
+        if (!plotted) h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);  /* from the status screen */
+        plot_h_draw();
+        plotted = true;
+        plotted_serial = s.serial;
+        shown.valid = false;  /* the status screen drawn whole when it comes back */
+    }
+    return true;
+}
+#endif
+
 void screen_h_flush(void)
 {
+#if IMAGE >= 5
+    if (plot_screen()) return;
+    plotted = false;
+#endif
     if (!shown.valid) {
         screen_h_draw();
         return;

@@ -2,6 +2,7 @@
 #ifndef COMMANDS_H_H
 #define COMMANDS_H_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,5 +18,20 @@ void commands_h_init(void);
  * the calibration as `cal` says it ("load open short cal'ed", "none"; "" before image 3). */
 void commands_h_last_scan(uint32_t *scans, uint16_t *points, uint32_t *start, uint32_t *stop);
 void commands_h_cal_text(char *out, size_t n);
+
+/* Image 5. The analyser's own sweep, a point at a time (from the main loop while no host is
+ * busy, unless paused): measures the next point; true when that finished a sweep. */
+bool commands_h_own_step(void);
+/* The sweep the screen shows: the last whole one, its own or a host's scan; S11 as measured
+ * (corrected when the calibration was applied). n is 0 before the first. outside: corrected
+ * points beyond the calibration's range, read as zeros. */
+struct h_shown {
+    const float (*s11)[2];
+    uint16_t n;
+    uint32_t start, stop;
+    bool corrected, outside;
+    uint32_t serial;  /* counts the sweeps shown, so the screen knows a new one */
+};
+void commands_h_shown(struct h_shown *out);
 
 #endif

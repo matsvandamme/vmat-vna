@@ -1,6 +1,6 @@
 # The NanoVNA-H open firmware
 
-Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image4/`. **Not yet run on the analyser.** Everything below marked *tested* was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
+Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image5/`: 1 USB and the ways back to DFU, 2 raw scans, 3 calibration, 4 slots, 5 the sweep on its own screen. **Not yet run on the analyser.** Everything below marked *tested* was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
 
 Sources for the hardware: hugen79's NanoVNA-H firmware at commit `8ac9166` (GPL-3.0, the firmware the user's H shipped with, v0.2.3) and its schematic `doc/Schematic_nanovna_3.3.1.png`, both read for facts: pins, register values, timings. The code here is written from scratch, as the F V2's was; where a value comes from hugen79's source it says so. Our firmware is GPL-3.0-or-later too, so nothing stands in the way of reading it.
 
@@ -82,7 +82,9 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 
 ## 5. The screen
 
-No sweep screen yet: a status screen (`firmware/src/h/screen_h.c`, `target/lcd_h.c`), in the 8 x 8 font, drawn at the start and again when something on it changes (checked every half second): the firmware and its image, whether a host has the USB port, the battery, why it started, which chips answer (image 2 on), the scans so far and the last one's range, the calibration (image 3), and how to get to DFU. `reset dfu` puts up a DFU message before the restart, which stays on the display while the loader runs. The jog switch's way to DFU and the failed-start count act before the display is set up, so they show nothing new. *Tested* against the simulated display (`dut screen`, `build/firmware/host/h_screen.png`); not on the panel.
+Image 5 has a **sweep screen** (`src/h/plot_h.c`): |S11| in dB (0 to -40) and SWR (1 to 5), one above the other, the range and point count, RAW, CAL or OUT CAL (corrected beyond the calibration's range), and a marker on the lowest SWR read out below: SWR, frequency, R + jX. It shows the last whole sweep, a host's scan or the analyser's **own sweep**: while no host has sent a byte for 5 s (or none is there) and it isn't paused, the main loop measures one point of the analyser's own sweep (`sweep`) a turn, corrected when the calibration is on, so the shell keeps answering. Drawn a column at a time, no frame buffer. The jog switch's push switches to the status screen and back. *Tested* against the simulated display (`build/firmware/host/h_screen5.png`).
+
+Images 1 to 4 have no sweep screen: a status screen (`firmware/src/h/screen_h.c`, `target/lcd_h.c`), in the 8 x 8 font, drawn at the start and again when something on it changes (checked every half second): the firmware and its image, whether a host has the USB port, the battery, why it started, which chips answer (image 2 on), the scans so far and the last one's range, the calibration (image 3), and how to get to DFU. `reset dfu` puts up a DFU message before the restart, which stays on the display while the loader runs. The jog switch's way to DFU and the failed-start count act before the display is set up, so they show nothing new. *Tested* against the simulated display (`dut screen`, `build/firmware/host/h_screen.png`); not on the panel.
 
 ## 6. Reviewed
 
@@ -90,7 +92,7 @@ An independent review of the H code against the hardware (2026-12-14, an agent r
 
 ## 7. Decisions made overnight (without the owner)
 
-- Scope: images 1 to 4, a status screen but no sweep screen. Image 4's slots were added after the review; its writer follows the F V2's, which has run on that analyser. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
+- Scope: images 1 to 5. Images 4 (slots) and 5 (the sweep screen, the own sweep) were added after the review; image 4's writer follows the F V2's, which has run on that analyser. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
 - The DFU ways of section 2, all four, and the failed-start count at 3.
 - hugen79's Si5351 plan and codec set-up kept as they are (proven on this H), except the rounding and the crystal-load bits (section 3).
 - The protocol: DiSlord's masked `scan` (one reply) and hugen79's silent one, both; refusals as the F V2's open firmware.
@@ -107,12 +109,12 @@ The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore
 2. **Back up DiSlord's whole flash, with its slots**: `h_bench.py backup h-flash-dislord-1.2.46` (that is `dfu-util -a 0 -s 0x08000000:131072 -U`, twice, compared).
 3. Install **image 1** only: `h_bench.py install build/firmware/h-image1/firmware.bin` (`dfu-util -a 0 -s 0x08000000:leave -D`). Expected: the LED flashes every 2 s; the display shows "VMAT open firmware" and the status; the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
 4. **Try every way back before anything else**: `reset dfu` (the Mac sees 0483:df11), off and on (the firmware again); the jog switch held while switching on (DFU), off and on; `diag fault` (it restarts, `info` says where), `diag stall` (back in about 10 s).
-5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB); then image 4: `save 0`, off and on, `recall 0`, and the load again.
+5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB); then image 4: `save 0`, off and on, `recall 0`, and the load again; then image 5: the sweep on its own screen, the jog push.
 6. To go back: DFU, then `h_bench.py restore build/h-firmware/h-flash-dislord-1.2.46-read1.bin` (with its slots). `h_bench.py check` says who answers after each step.
 
 ## 9. Next
 
 - The bench session above.
-- The sweep screen and a menu, sized for 320 x 240 and 16 KB of RAM (the status screen is there).
+- A menu (range, points, calibration from the jog switch or touch), the Smith chart, S21 on the screen.
 - A Si5351 plan that keeps the PLLs within 600-900 MHz, measured against hugen79's.
 - More points per scan (201) and averaging.

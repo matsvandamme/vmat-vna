@@ -21,6 +21,8 @@ void screen_h_poll(uint32_t now);
 void screen_h_flush(void);
 /* Something the status screen shows has changed: drawn at the next poll. */
 void screen_h_changed(void);
+/* Image 5: between the sweep screen and the status screen (the jog switch's push). */
+void screen_h_toggle(void);
 /* The message before the DFU loader takes over. */
 void screen_h_dfu(void);
 

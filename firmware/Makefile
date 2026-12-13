@@ -1,7 +1,7 @@
 # Builds the open firmware for the NanoVNA-F V2, and for the NanoVNA-H.
 #
 #   make            the images: build/firmware/image1/update.bin, image2/ to image5/, checked, and
-#                   the H's: build/firmware/h-image1/firmware.bin to h-image4/ (docs/h-firmware.md)
+#                   the H's: build/firmware/h-image1/firmware.bin to h-image5/ (docs/h-firmware.md)
 #   make test       the host tests (firmware/test.sh)
 #   make clean
 #
@@ -52,7 +52,8 @@ HEADERS := $(wildcard src/common/*.h src/target/*.h)
 # Keep the ELF files (with their symbols) next to the images.
 .SECONDARY:
 all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin $(OUT)/image3/update.bin $(OUT)/image4/update.bin $(OUT)/image5/update.bin h
-h: $(OUT)/h-image1/firmware.bin $(OUT)/h-image2/firmware.bin $(OUT)/h-image3/firmware.bin $(OUT)/h-image4/firmware.bin
+h: $(OUT)/h-image1/firmware.bin $(OUT)/h-image2/firmware.bin $(OUT)/h-image3/firmware.bin $(OUT)/h-image4/firmware.bin \
+	$(OUT)/h-image5/firmware.bin
 
 $(OPENCM3)/lib/libopencm3_stm32f1.a:
 	PREFIX=$(PREFIX) TOOLCHAIN_BIN=$(TOOLCHAIN_BIN) tools/fetch-libopencm3.sh
@@ -79,7 +80,7 @@ H_LIBS := -lopencm3_stm32f0 -lm
 H_SOURCES := src/common/out.c src/common/shell.c src/common/calibration.c src/common/font8x8.c src/h/commands_h.c \
 	src/h/dsp_h.c src/h/si5351_h.c src/h/screen_h.c src/h/target/board_h.c src/h/target/hw_h.c src/h/target/lcd_h.c \
 	src/h/target/engine_h.c src/h/target/main_h.c src/target/usb_cdc.c src/target/syscalls.c src/h/slots_h.c \
-	src/h/target/flash_h.c
+	src/h/target/flash_h.c src/h/plot_h.c
 H_HEADERS := $(wildcard src/h/*.h src/h/target/*.h) src/common/out.h src/common/shell.h src/common/calibration.h \
 	src/common/font8x8.h src/target/usb_cdc.h
 

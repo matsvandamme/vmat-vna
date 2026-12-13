@@ -89,6 +89,18 @@ static void cmd_dut(int argc, char **argv)
         out_crlf();
         return;
     }
+#if IMAGE >= 5
+    /* `dut idle {n}`: n turns of the main loop with no host busy (the own sweep a point each);
+     * `dut jog`: the jog switch's push (the other screen). */
+    if (argc == 2 && strcmp(argv[0], "idle") == 0) {
+        for (int i = atoi(argv[1]); i > 0; i--) commands_h_own_step();
+        return;
+    }
+    if (argc == 1 && strcmp(argv[0], "jog") == 0) {
+        screen_h_toggle();
+        return;
+    }
+#endif
     /* `dut boot`: the screen as a start draws it (after `reset`, which the analyser would do). */
     if (argc == 1 && strcmp(argv[0], "boot") == 0) {
         screen_h_draw();
