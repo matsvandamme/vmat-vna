@@ -498,8 +498,12 @@ class NanoVNA:
 
     def sweep_range(self):
         """(start, stop, points) of the device's own sweep."""
-        start, stop, points = self.command("sweep")[0].split()
-        return int(start), int(stop), int(points)
+        start, stop, points = (int(w) for w in self.command("sweep")[0].split())
+        if stop < 0:
+            # hugen79's firmware on the H keeps a sweep set by centre and span as the centre and
+            # the span made negative: "888000000 -200000000 101".
+            start, stop = start + stop // 2, start - stop // 2
+        return start, stop, points
 
     @property
     def open_firmware_image(self):
@@ -585,6 +589,18 @@ class NanoVNA:
         self._paused = True
         if self.dislord:
             return self._scan_dislord(start, stop, points, raw)
+        # hugen79's firmware cuts a scan short at a touch or the jog switch, or what it takes for
+        # one, and says nothing: past the first point its arrays still hold the scan before. Real
+        # readings never repeat exactly, so a scan that does is taken again.
+        for _ in range(4):
+            freqs, s11, s21 = self._scan_hugen79(start, stop, points)
+            last, self._last_readings = getattr(self, "_last_readings", ([], [])), (s11, s21)
+            n = min(len(s11), len(last[0]), len(last[1]))
+            if n < 3 or s11[1:n] != last[0][1:n] or s21[1:n] != last[1][1:n]:
+                return freqs, s11, s21
+        raise OSError("the NanoVNA-H keeps cutting its scans short: is something pressing its screen or its jog switch?")
+
+    def _scan_hugen79(self, start, stop, points):
         # About 0.85 s for 101 points; it answers when the scan is done.
         reply = self.command(f"scan {start:d} {stop:d} {points:d}", timeout=self.timeout + points * 0.1)
         if reply:

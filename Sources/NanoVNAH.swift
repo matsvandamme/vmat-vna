@@ -66,9 +66,7 @@ final class NanoVNAH: VNADevice {
         // It has no serial number command.
         identity = DeviceIdentity(model: model.rawValue, firmware: try shell.command("version", timeout: 3).joined(separator: " "),
                                   build: info["build time"] ?? "", serial: "")
-        let words = (try shell.command("sweep", timeout: 3).first ?? "").split(separator: " ").compactMap { Int($0) }
-        guard words.count == 3 else { throw VNAError.io("Unexpected reply to sweep") }
-        home = (words[0], words[1], words[2])
+        home = try Self.sweepNow(shell)
         correctionOn = try shell.command("cal", timeout: 3).joined(separator: " ").contains("cal'ed")
     }
 
@@ -102,6 +100,28 @@ final class NanoVNAH: VNADevice {
             _ = try shell.command("cal on", timeout: 3)
             correctionOff = false
         }
+        // hugen79's firmware cuts a scan short at a touch or the jog switch, or what it takes for
+        // one, and says nothing: past the first point its arrays still hold the scan before. Real
+        // readings never repeat exactly, so a scan that does is taken again.
+        for _ in 0..<4 {
+            let sweep = try scanOnce(s, raw: raw)
+            defer { last = (sweep.s11, sweep.s21) }
+            if !repeatsLast(sweep) { return sweep }
+        }
+        throw VNAError.io("The NanoVNA-H keeps cutting its scans short: is something pressing its screen or its jog switch?")
+    }
+
+    /// The readings of the last scan read back (hugen79's firmware).
+    private var last: (s11: [Complex], s21: [Complex]) = ([], [])
+
+    /// Past the first point, every reading the two scans share as the scan before left it.
+    private func repeatsLast(_ sweep: Sweep) -> Bool {
+        let n = min(sweep.count, last.s11.count, last.s21.count)
+        guard n >= 3 else { return false }
+        return (1..<n).allSatisfy { sweep.s11[$0] == last.s11[$0] && sweep.s21[$0] == last.s21[$0] }
+    }
+
+    private func scanOnce(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
         // About 0.85 s for 101 points; it answers when the scan is done.
         paused = true
         let reply = try shell.command("scan \(s.start) \(s.stop) \(s.points)", timeout: 5 + Double(s.points) * 0.1)
@@ -252,10 +272,16 @@ final class NanoVNAH: VNADevice {
         if !unsaved { try restore() }
     }
 
-    private func sweepNow() throws -> (start: Int, stop: Int, points: Int) {
+    private func sweepNow() throws -> (start: Int, stop: Int, points: Int) { try Self.sweepNow(shell) }
+
+    /// Its own sweep. hugen79's firmware keeps one set by centre and span as the centre and
+    /// the span made negative, and says so: `888000000 -200000000 101`.
+    private static func sweepNow(_ shell: Shell) throws -> (start: Int, stop: Int, points: Int) {
         let words = (try shell.command("sweep", timeout: 3).first ?? "").split(separator: " ").compactMap { Int($0) }
         guard words.count == 3 else { throw VNAError.io("Unexpected reply to sweep") }
-        return (words[0], words[1], words[2])
+        guard words[1] < 0 else { return (words[0], words[1], words[2]) }
+        let half = -words[1] / 2
+        return (words[0] - half, words[0] + half, words[2])
     }
 
     func restore() throws {

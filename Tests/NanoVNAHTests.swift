@@ -41,11 +41,24 @@ final class FakeH: Shell {
         if let slot = slots[lastSaved] { cal = slot.cal; cal.status.formUnion(["applied"]) }
     }
 
+    /// Scans to cut short, as a touch or the jog switch does: only the first point is measured,
+    /// the rest of the arrays stay as the scan before left them.
+    var cutShort = 0
+    /// Its own sweep set by centre and span: `sweep` says the centre and the span made negative.
+    var centreSpan = false
+    private var scans = 0
+
     private func measure() {
         let corrected = applied && cal.made != "none"
         correctedWith = corrected ? cal.made : nil
         let points = freqs.filter { $0 != 0 }.count
-        measured = [Array(repeating: corrected ? s11 : Self.raw(s11), count: points), Array(repeating: Complex(0.01), count: points)]
+        scans += 1
+        // A little noise, as real readings have: no two scans read exactly alike.
+        let noise = Complex(1e-8 * Double(scans % 7 + 1), 0)
+        let fresh = [Array(repeating: (corrected ? s11 : Self.raw(s11)) + noise, count: points), Array(repeating: Complex(0.01) + noise, count: points)]
+        guard cutShort > 0 else { return measured = fresh }
+        cutShort -= 1
+        measured = (0..<2).map { ch in (0..<points).map { $0 == 0 ? fresh[ch][0] : ($0 < measured[ch].count ? measured[ch][$0] : .zero) } }
     }
 
     func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8] {
@@ -63,7 +76,10 @@ final class FakeH: Shell {
         case "version": return ["v0.2.3-2-g8ac9166"]
         case "vbat": return ["3469 mV"]
         case "sweep":
-            if args.isEmpty { return ["\(home.0) \(home.1) 101"] }
+            if args.isEmpty {
+                return [centreSpan ? "\((home.0 + home.1) / 2) \(home.0 - home.1) 101" : "\(home.0) \(home.1) 101"]
+            }
+            centreSpan = false
             home = (args[0], args.count > 1 ? args[1] : home.1)
             setFrequencies(home.0, home.1, 101)
             if applied { interpolate() }
@@ -81,7 +97,7 @@ final class FakeH: Shell {
         case "data":
             let n = args.first ?? 0
             guard n == 0 || n == 1 else { return [] }
-            return measured[n].map { String(format: "%f %f", $0.re, $0.im) }
+            return measured[n].map { String(format: "%.9f %.9f", $0.re, $0.im) }
         case "resume":
             setFrequencies(home.0, home.1, 101)
             if applied { interpolate() }
@@ -325,6 +341,33 @@ final class FakeD: Shell {
         shell.log = []
         try vna.idle()
         equal(shell.log, ["resume"])
+
+        // A scan cut short (a touch, the jog switch): its readings repeat the scan before past the
+        // first point, so it is taken again.
+        shell.s11 = Complex(0.5, 0)
+        _ = try vna.scan(.init(start: 800_000_000, stop: 900_000_000, points: 51), raw: false)
+        shell.s11 = Complex(-0.5, 0)
+        shell.cutShort = 1
+        shell.log = []
+        let again = try vna.scan(.init(start: 800_000_000, stop: 900_000_000, points: 51), raw: false)
+        equal(shell.log.filter { $0.hasPrefix("scan") }.count, 2, "scanned again")
+        check(again.s11.allSatisfy { ($0 - Complex(-0.5, 0)).magnitude < 1e-6 }, "the new readings, not the old")
+        // Cut short every time: said so, not taken for readings.
+        shell.cutShort = 10
+        do {
+            _ = try vna.scan(.init(start: 800_000_000, stop: 900_000_000, points: 51), raw: false)
+            check(false, "scans cut short every time should fail")
+        } catch let VNAError.io(why) {
+            check(why.contains("jog switch"), why)
+        }
+        shell.cutShort = 0
+        shell.s11 = Complex(0.2, 0.1)
+        // Its own sweep set by centre and span: read as start and stop.
+        let byCentre = FakeH()
+        byCentre.home = (788_000_000, 988_000_000)
+        byCentre.centreSpan = true
+        check(try byCentre.command("sweep", timeout: 1) == ["888000000 -200000000 101"], "the fake says it as hugen79's does")
+        equal(try NanoVNAH(shell: byCentre).recall(slot: 4).range, .init(start: 788_000_000, stop: 988_000_000, points: 101))
 
         // An analyser without a calibration: a raw scan doesn't switch on what was never on.
         let bare = FakeH()

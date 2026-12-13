@@ -234,6 +234,9 @@ class FakeH(FakeDevice):
         self.last_saved = 0
         self.measured = ([], [])
         self.corrected_with = None
+        self.cut_short = 0  # scans to cut short, as a touch or the jog switch does
+        self.centre_span = False  # `sweep` says the centre and the span made negative
+        self.scans = 0
         super().__init__()
         self._frequencies(*self.home, 101)
 
@@ -258,9 +261,12 @@ class FakeH(FakeDevice):
         elif name == "vbat":
             text = "3469 mV\r\n"
         elif name == "sweep":
-            if not args:
+            if not args and self.centre_span:
+                text = "%d %d 101\r\n" % ((self.home[0] + self.home[1]) // 2, self.home[0] - self.home[1])
+            elif not args:
                 text = "%d %d 101\r\n" % self.home
             else:
+                self.centre_span = False
                 self.home = (int(args[0]), int(args[1]) if len(args) > 1 else self.home[1])
                 self._frequencies(*self.home, 101)
                 if self.applied:
@@ -278,8 +284,17 @@ class FakeH(FakeDevice):
             corrected = self.applied and self.made != "none"
             self.corrected_with = self.made if corrected else None
             fs = [f for f in self.freqs if f]
-            pairs = [(self.s11(f), self.s21(f)) if corrected else self.raw(f) for f in fs]
-            self.measured = ([a for a, _ in pairs], [b for _, b in pairs])
+            # A little noise, as real readings have: no two scans read exactly alike.
+            self.scans += 1
+            noise = 1e-8 * (self.scans % 7 + 1)
+            pairs = [(self.s11(f) + noise, self.s21(f) + noise) if corrected else (self.raw(f)[0] + noise, self.raw(f)[1] + noise) for f in fs]
+            fresh = ([a for a, _ in pairs], [b for _, b in pairs])
+            if self.cut_short:
+                # Only the first point measured; the rest as the scan before left them.
+                self.cut_short -= 1
+                fresh = tuple([new[0]] + [old[i] if i < len(old) else 0j for i in range(1, len(new))]
+                              for new, old in zip(fresh, self.measured))
+            self.measured = fresh
         elif name == "frequencies":
             text = "".join(f"{f}\r\n" for f in self.freqs if f)
         elif name == "data":
@@ -351,8 +366,8 @@ class FakeD(FakeH):
         self.edelay = True  # an electrical delay set on the analyser: readings with it are off
         self.commas = False  # Settings › decimal comma
         self.old = False  # before 1.0.38: no bracket on the version line
-        self.centre_span = True  # its screen shows the range as centre and span
         super().__init__()
+        self.centre_span = True  # its screen shows the range as centre and span
 
     def _num(self, x):
         text = f"{x:.9f}"

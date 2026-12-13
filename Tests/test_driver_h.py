@@ -90,6 +90,26 @@ class DriverH(unittest.TestCase):
         self.assertFalse(self.device.paused)
         self.assertEqual(self.device.home, (500_000_000, 900_000_000))
 
+    def test_a_scan_cut_short_is_taken_again(self):
+        self.device.connect(s11=0.5 + 0j)
+        v = self.open()
+        v.sweep(800e6, 900e6, 51)
+        self.device.connect(s11=-0.5 + 0j)
+        self.device.cut_short = 1
+        self.device.log.clear()
+        sweep = v.sweep(800e6, 900e6, 51)
+        self.assertEqual(sum(c.startswith("scan ") for c in self.device.log), 2, "scanned again")
+        self.assertLess(max(abs(g + 0.5) for g in sweep.s11), 1e-6, "the new readings, not the old")
+        self.device.cut_short = 10
+        with self.assertRaisesRegex(OSError, "jog switch"):
+            v.sweep(800e6, 900e6, 51)
+
+    def test_its_own_sweep_by_centre_and_span(self):
+        self.device.home, self.device.centre_span = (788_000_000, 988_000_000), True
+        v = self.open()
+        self.assertEqual(v.sweep_range(), (788_000_000, 988_000_000, 101))
+        self.assertTrue(self.device.centre_span, "only read, not changed")
+
     def test_close_leaves_an_untouched_h_alone(self):
         v = self.open()
         v.battery_volts()

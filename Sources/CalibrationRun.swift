@@ -108,7 +108,11 @@ struct CalibrationRun {
         let s = m.sweep
         switch standard {
         case .open:
-            if Self.median(s.s11.map(\.magnitude)) < 0.3 { return "Very little is reflected. Is the OPEN on port 1, with nothing else connected?" }
+            // Raw, the F V2's open reflects most of what it sends; the H's about 0.06 to 0.08,
+            // against 0.01 for a load.
+            if Self.median(s.s11.map(\.magnitude)) < (analyser == .h ? 0.03 : 0.3) {
+                return "Very little is reflected. Is the OPEN on port 1, with nothing else connected?"
+            }
         case .short:
             guard let open = measurements[.open]?.sweep, open.count == s.count else { return nil }
             // A short reflects like an open with the sign turned round.

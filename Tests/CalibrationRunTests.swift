@@ -103,6 +103,20 @@ func measure(_ sim: SimulatedVNA, _ standard: CalStandard, _ run: CalibrationRun
         wrong.record(loose, for: .open)
         check(wrong.doubt(about: .open)?.contains("0.30") == true, "sweeps that differ")
 
+        // The H's raw open reflects about 0.07, its load about 0.01: the open doubted by that.
+        var onH = CalibrationRun()
+        onH.analyser = .h
+        let hOpen = Sweep(freqs: [1e6, 2e6, 3e6], s11: Array(repeating: Complex(0.04, -0.06), count: 3), s21: Array(repeating: .zero, count: 3), raw: true)
+        onH.record(CalMeasurement(sweep: hOpen, spread: nil), for: .open)
+        equal(onH.doubt(about: .open), nil, "the H's open")
+        var hLoad = hOpen
+        hLoad.s11 = Array(repeating: Complex(-0.005, -0.008), count: 3)
+        onH.record(CalMeasurement(sweep: hLoad, spread: nil), for: .open)
+        check(onH.doubt(about: .open)?.contains("OPEN") == true, "the H's load measured as the open")
+        onH.analyser = .f2
+        onH.record(CalMeasurement(sweep: hOpen, spread: nil), for: .open)
+        check(onH.doubt(about: .open) != nil, "on the F V2 that open is doubted")
+
         // Averaging: the mean, and the largest difference between the sweeps.
         let a = Sweep(freqs: [1e6, 2e6], s11: [Complex(1), Complex(0, 1)], s21: [.zero, .zero], raw: true)
         let b = Sweep(freqs: [1e6, 2e6], s11: [Complex(0.8), Complex(0, 1)], s21: [.zero, Complex(0.5)], raw: true)

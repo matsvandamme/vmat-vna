@@ -138,10 +138,11 @@ Measured on 2026-12-13 on one NanoVNA-H (nanovna.com) with hugen79's firmware `v
 ## Sweeps
 
 - 101 points (`sweep_points`), 50 kHz (`START_MIN`) to 1.5 GHz (`STOP_MAX`); above 300 MHz it measures on the synthesizer's harmonics, which shows as a small step in the readings there.
-- `sweep` without arguments: `start stop 101`. `sweep {start} [stop]` sets the analyser's own range; a third number is ignored. A start or stop out of range is clamped, or the command does nothing (`sweep 10000 2700000000` left it unchanged).
+- `sweep` without arguments: `start stop 101`, or, for a range set by centre and span on the analyser, the centre and the span made negative: `888000000 -200000000 101` is 788 to 988 MHz (seen on 2026-12-13). `sweep {start} [stop]` sets the analyser's own range; a third number is ignored. A start or stop out of range is clamped, or the command does nothing (`sweep 10000 2700000000` left it unchanged).
 - `scan {start} {stop} [points]`, 1 to 101 points: **pauses the analyser's own sweeping**, measures one scan and answers nothing. `points` above 101: `sweep points exceeds range`. Four arguments (the F V2's `outmask`): `usage: sweep {start(Hz)} {stop(Hz)} [points]`, and nothing happens. A scan doesn't change the analyser's own range: `sweep` still answers it afterwards. The frequencies are `start + i × (stop − start) / (points − 1)` in whole hertz, rounded down. No limit on the stop frequency is applied: the host has to keep to 1.5 GHz.
 - Read back with `frequencies` (one per line), `data 0` (S11) and `data 1` (S21), `%f %f` per line; the arrays' unused tail is left out.
 - `resume` sets the frequencies from the analyser's own range again and sweeps; `pause` stops it.
+- **A scan can be cut short without a word.** The firmware breaks off a sweep when a touch or the jog switch asks for attention (`operation_requested`, checked after every point), and `scan` still answers as if it were done: only the first point is new, the rest of the arrays are the scan before. Seen on 2026-12-13 while standards were being fitted for a calibration in the analyser, with nobody touching the screen: the short read as the open had, its first point as almost nothing. Real readings never repeat to the ninth decimal, so the app and `vna.py` take a scan whose readings past the first point repeat the scan before again, up to four times, then say that something seems to press the screen or the switch.
 - Timing: 0.8 to 0.9 s for a scan of 51 or 101 points; reading the three arrays back adds about 0.1 s. `capture` 0.9 s.
 
 ## Calibration
