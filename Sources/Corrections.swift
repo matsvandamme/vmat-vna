@@ -52,7 +52,9 @@ struct SweepAverager {
     /// Adds a sweep, and gives the mean of the ones kept.
     mutating func add(_ sweep: Sweep) -> Sweep {
         guard count > 1, !sweep.allZero else { recent = []; return sweep }
-        if let last = recent.last, last.freqs != sweep.freqs || last.hasS21 != sweep.hasS21 || last.raw != sweep.raw { recent = [] }
+        if let last = recent.last, last.freqs != sweep.freqs || last.hasS21 != sweep.hasS21 || last.raw != sweep.raw || Self.changed(from: last, to: sweep) {
+            recent = []
+        }
         recent.append(sweep)
         if recent.count > count { recent.removeFirst(recent.count - count) }
         guard recent.count > 1 else { return sweep }
@@ -63,5 +65,17 @@ struct SweepAverager {
             mean.s21[i] = recent.reduce(Complex.zero) { $0 + $1.s21[i] } * k
         }
         return mean
+    }
+
+    /// Something else is on the port: the readings moved far more than noise moves them, so the
+    /// sweeps before aren't averaged into it. Corrected, by 0.05 (the median over the points);
+    /// raw, by 30 % of the reading, as raw scales differ (the H's open reads about 0.07).
+    static func changed(from a: Sweep, to b: Sweep) -> Bool {
+        func median(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
+        func moved(_ x: [Complex], _ y: [Complex]) -> Bool {
+            let step = median(zip(x, y).map { ($1 - $0).magnitude })
+            return step > (b.raw ? 0.3 * median(x.map(\.magnitude)) : 0.05)
+        }
+        return moved(a.s11, b.s11) || (b.hasS21 && moved(a.s21, b.s21))
     }
 }

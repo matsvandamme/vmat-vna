@@ -42,7 +42,7 @@ enum Manual {
 
             **Sweep once** with the Sweep button or ⌘R; **sweep continuously** with ⇧⌘R or the toolbar's loop button. While a sweep runs the Sweep button reads Stop; it, or ⌘., stops at once, and the charts keep the sweep before. (With the open firmware from 0.4.1 the analyser stops within a point; the stock firmware finishes the part it is measuring first, so the next sweep can take a moment to begin.)
 
-            **Averaging** shows the mean of the last 2 to 16 sweeps: less noise, slower to follow a change. Any change of settings starts it over.
+            **Averaging** shows the mean of the last 2 to 16 sweeps: less noise, slower to follow a change. Any change of settings starts it over, and so does a sweep that reads very differently from the one before, as when another standard or antenna goes on the port.
 
             **Zeros.** Outside the range of the analyser's own calibration it answers zero for every point. The app says so: choose a calibration kept on this Mac, or calibrate the analyser for that range.
             """),
@@ -62,7 +62,7 @@ enum Manual {
         ManualTopic(id: "calibration", title: "Calibration", symbol: "checkmark.seal", body: """
             A calibration measures known standards on port 1, so the analyser's own errors can be taken out of every sweep after it. It holds for the frequencies it was made over, and for the cables and adapters that were on port 1 at the time.
 
-            **On this Mac** (Analyser › New Calibration…, ⇧⌘K). Give it a name, a range (the whole band serves any narrower sweep) and a number of points, then put the OPEN, the SHORT and the LOAD on port 1 in turn when asked. With a through, the isolation and a cable from port 1 to port 2 follow, for S21. Each standard is swept twice; the app says how well the two agree, and asks when a reading doesn't look like the standard it should be. Sets are kept on disk and shared with the command-line tool. Choose the one in use under Calibration on the left.
+            **On this Mac** (Analyser › New Calibration…, ⇧⌘K). Give it a name, a range (the whole band serves any narrower sweep) and a number of points, then put the OPEN, the SHORT and the LOAD on port 1 in turn when asked. With a through, the isolation and a cable from port 1 to port 2 follow, for S21. Each standard is swept twice; while the two still disagree, as a connector just fitted can for a minute, it is measured again by itself, up to four times; then the app says how well they agree, and asks when a reading doesn't look like the standard it should be. Sets are kept on disk and shared with the command-line tool. Choose the one in use under Calibration on the left.
 
             **In the analyser.** The same sheet, set to "In the analyser", makes the analyser's own calibration: it then corrects inside the analyser, on its own screen too, but only over one range of up to 301 points. It can be kept in one of the analyser's seven save slots (0 to 6; slot 0 is the one it starts with). The Calibrate tool recalls a slot or saves into one. The analyser can't show what a slot holds without loading it, and recalling an empty slot changes nothing.
 

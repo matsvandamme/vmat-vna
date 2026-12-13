@@ -68,14 +68,39 @@ final class CalWizard: ObservableObject {
         stage = .standards
     }
 
+    /// A standard just fitted is still settling, and is being measured again.
+    @Published private(set) var settling = false
+
     /// Measures the next standard. `done` hears why it didn't work, or nil when it did.
     func measureNext(then done: ((String?) -> Void)? = nil) {
         guard let standard = run.next, !busy else { done?(busy ? "A standard is being measured" : "Every standard is measured"); return }
         busy = true
         problem = nil
+        measure(standard, attempt: 1, then: done)
+    }
+
+    /// A connector just fitted can take a minute to settle: while a standard's sweeps differ more
+    /// than they should, it is measured again, up to four times five seconds apart, and only then
+    /// kept with its doubt.
+    private func measure(_ standard: CalStandard, attempt: Int, then done: ((String?) -> Void)?) {
         m.measure(standard, for: run) { [weak self] result in
             guard let self else { return }
+            if case let .success(measurement?) = result, let spread = measurement.spread,
+               spread > self.run.spreadLimit(for: standard), attempt < 4 {
+                self.settling = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    guard let self else { return }
+                    guard self.showing, self.stage == .standards, self.run.next == standard else {
+                        (self.busy, self.settling) = (false, false)
+                        done?("The measurement was cancelled")
+                        return
+                    }
+                    self.measure(standard, attempt: attempt + 1, then: done)
+                }
+                return
+            }
             self.busy = false
+            self.settling = false
             switch result {
             case let .success(measurement?):
                 self.run.record(measurement, for: standard)
@@ -133,7 +158,7 @@ final class CalWizard: ObservableObject {
         guard showing, stage == .standards else { return ["active": false] }
         return [
             "active": true, "name": run.name, "start_hz": run.start, "stop_hz": run.stop, "points": run.points,
-            "through": run.withThrough, "busy": busy, "complete": run.complete, "on_device": run.onDevice,
+            "through": run.withThrough, "busy": busy, "settling": settling, "complete": run.complete, "on_device": run.onDevice,
             "save_slot": run.onDevice ? (saveSlot.map { $0 as Any } ?? NSNull()) : NSNull(),
             "next": run.next.map { $0.rawValue as Any } ?? NSNull(),
             "next_instruction": run.next.map { $0.instruction as Any } ?? NSNull(),
@@ -380,6 +405,9 @@ private struct StandardRow: View {
                     Text(standard.instruction).font(.callout)
                     if w.busy {
                         ProgressView(value: m.calProgress).frame(maxWidth: 260)
+                    }
+                    if w.settling {
+                        Text("Still settling: measuring it again in a moment.").font(.callout).foregroundStyle(.secondary)
                     }
                 } else if let measured {
                     Text(doubt ?? result(measured))

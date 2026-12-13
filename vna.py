@@ -1231,7 +1231,7 @@ def measure_calibration_in_app(app, name, start, stop, points, through=False, pr
         while state["next"]:
             standard = state["next"]
             prompt(f"{words[standard]}, then press Return. ")
-            state = app.call("POST", "/calibration/measure", {"standard": standard}, timeout=120 + points * 0.15)
+            state = app.call("POST", "/calibration/measure", {"standard": standard}, timeout=4 * (120 + points * 0.15) + 20)
             done = next(s for s in state["standards"] if s["standard"] == standard)
             if done["doubt"]:
                 print(f"  Note: {done['doubt']}", file=sys.stderr)
@@ -1341,7 +1341,7 @@ def main_through_app(app, args):
         try:
             while state["next"]:
                 input(f"Connect {words[state['next']]}, then press Return. ")
-                state = app.call("POST", "/calibration/measure", {"standard": state["next"]}, timeout=120)
+                state = app.call("POST", "/calibration/measure", {"standard": state["next"]}, timeout=4 * 120 + 20)
             app.call("POST", "/calibration/save", {}, timeout=60)
         except BaseException:
             app.call("POST", "/calibration/cancel", {})

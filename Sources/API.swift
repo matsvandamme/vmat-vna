@@ -407,7 +407,8 @@ final class APIServer {
             guard wizard.run.next == standard else {
                 return refused("The next standard is \(wizard.run.next?.rawValue ?? "none: the calibration is complete"), not \(standard.rawValue)")
             }
-            let patience = 60 + Double(wizard.run.points) * 0.12
+            // Up to four tries, five seconds apart, while a standard settles.
+            let patience = 4 * (60 + Double(wizard.run.points) * 0.12) + 15
             DispatchQueue.main.asyncAfter(deadline: .now() + patience) { reply(504, ["error": "The measurement didn't finish in \(Int(patience)) s"]) }
             wizard.measureNext { problem in
                 if let problem { refused(problem) } else { reply(200, self.wizard.stateDict()) }

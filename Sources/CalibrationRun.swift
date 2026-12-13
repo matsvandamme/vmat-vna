@@ -98,11 +98,17 @@ struct CalibrationRun {
         return sorted[sorted.count / 2]
     }
 
+    /// How far a standard's sweeps may differ, raw, and still be taken as settled. The H's raw
+    /// readings are about a tenth of the F V2's: an open about 0.07, a through about 0.26.
+    func spreadLimit(for standard: CalStandard) -> Double {
+        analyser == .h ? (standard.usesS21 ? 0.01 : 0.005) : (standard.usesS21 ? 0.05 : 0.1)
+    }
+
     /// A reason to doubt the measurement of a standard, or nil. These are questions, not
     /// refusals: an unusual setup can give unusual raw readings.
     func doubt(about standard: CalStandard) -> String? {
         guard let m = measurements[standard] else { return nil }
-        if let spread = m.spread, spread > (standard.usesS21 ? 0.05 : 0.1) {
+        if let spread = m.spread, spread > spreadLimit(for: standard) {
             return String(format: "The sweeps of this standard differ by up to %.2f. Check that the connector is tight, then measure again.", spread)
         }
         let s = m.sweep
