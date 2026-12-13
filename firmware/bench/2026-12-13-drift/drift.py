@@ -29,8 +29,9 @@ while time.time() < end:
                 raise OSError(f"{port} is a {v.identity['model']}, not the F V2")
             row = {"t": began, "firmware": v.identity["firmware"], "volts": v.battery_volts(),
                    "avg": v.command("avg")[0] if v.open_firmware_image else None}
-            # From 0.5.8: why it last started and how the run before ended (a watchdog restart).
-            row["info"] = [l for l in v.command("info") if l.startswith(("Reset", "Last run"))]
+            # From 0.5.8: why it last started and how the run before ended (a watchdog restart);
+            # from 0.5.11 what the USB interrupt has put right.
+            row["info"] = [l for l in v.command("info") if l.startswith(("Reset", "Last run", "USB"))]
             for raw in (False, True):
                 s = v.sweep(768e6, 968e6, 201, raw=raw)
                 row["raw" if raw else "corrected"] = {"f": s.freqs, "s11": [[g.real, g.imag] for g in s.s11],
