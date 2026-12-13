@@ -210,6 +210,11 @@ class DriverDiSlord(unittest.TestCase):
         with self.assertRaises(OSError):
             vna.NanoVNA(self.device.port)
 
+    def test_refuses_one_from_before_the_raw_scan(self):
+        self.device.old = True
+        with self.assertRaisesRegex(vna.DeviceRefused, "1.0.38"):
+            vna.NanoVNA(self.device.port)
+
     def test_a_scan_is_one_command_without_its_delay(self):
         self.device.connect(s11=0.2 + 0.1j, s21=0.5j)
         v = self.open()
@@ -240,8 +245,16 @@ class DriverDiSlord(unittest.TestCase):
         self.assertEqual(self.device.points, 51)
         self.device.log.clear()
         v.close()
-        self.assertEqual(self.device.log, ["sweep 500000000 900000000 101", "resume"])
+        self.assertEqual(self.device.log, ["sweep 0 0 101", "resume"])
         self.assertEqual((self.device.home, self.device.points, self.device.paused), ((500_000_000, 900_000_000), 101, False))
+        self.assertTrue(self.device.centre_span, "its screen still shows centre and span")
+
+    def test_close_after_a_step_puts_its_range_back(self):
+        v = self.open()
+        v.device_calibration_step("open", 100e6, 200e6, 101, first=True)
+        self.device.log.clear()
+        v.close()
+        self.assertEqual(self.device.log, ["sweep 500000000 900000000 101", "resume"])
 
     def test_own_calibration_measured_over_the_range(self):
         v = self.open()

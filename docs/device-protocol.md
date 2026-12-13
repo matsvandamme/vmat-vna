@@ -163,16 +163,18 @@ Measured on 2026-12-13 on one NanoVNA-H (nanovna.com) with hugen79's firmware `v
 ## Link and identity
 
 - USB CDC, manufacturer `nanovna.com`, product `NanoVNA-H` (the H4's build: `NanoVNA-H4`), VID `0x0483`, PID `0x5740`, the chip's unique ID as serial number.
-- `version`: `1.2.46`. `info`: `Board: NanoVNA` (the H4's: `NanoVNA-H 4`), DiSlord's copyright and links, `Version: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:320x240]` (the H4's: `p:401`, `Lcd:480x320`), `Build Time: …`. That bracketed version line is what tells it from hugen79's 2019 firmware, which has none.
+- `version`: `1.2.46`. `info`: `Board: NanoVNA` (the H4's: `NanoVNA-H 4`), DiSlord's copyright and links, `Version: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:320x240]` (the H4's: `p:401`, `Lcd:480x320`), `Build Time: …`. That bracketed version line is what tells it from hugen79's 2019 firmware, which has none. It appeared in September 2020 (1.0.38), just after the mask bit for a raw scan; an older DiSlord build (its `info` names DiSlord, its version line reads `[101p, …]`) is refused, so it is never driven as hugen79's.
 - `vbat`: `%d mV`.
 
 ## Sweeps
 
 - 101 points at most on the H (`SWEEP_POINTS_MAX`; 401 on the H4). Frequencies from 600 Hz to 2.7 GHz are accepted; the app keeps to the H's 50 kHz to 1.5 GHz.
 - `scan start stop [points] [mask]`: the mask asks for the frequency (1), S11 (2) and S21 (4), and leaves out the correction (8), the electrical delay (16) and the S21 offset (32); `scan_bin` sends the same as binary. With a mask it prints one line a point, `freq re im re im `. The app sends 55 for a corrected scan and 63 for a raw one, so nothing set on the analyser bends the readings, and its correction is never switched off.
-- A scan **makes its point count the analyser's own** (`sweep_points`) and pauses it; `resume` restores the analyser's own range but keeps that count. So the app sends `sweep start stop points` with the analyser's own before `resume`.
+- A scan **makes its point count the analyser's own** (`sweep_points`) and pauses it; `resume` restores the analyser's own range but keeps that count. So the app sends `sweep 0 0 points` with the analyser's own count before `resume`: `sweep` skips zeros, and a start or stop sent would also switch its screen from centre and span to start and stop. Only after a calibration step moved its range are the start and stop sent too.
 - `%f` prints nine decimals, with a decimal comma when the analyser is set to show one.
 - Refusals: `usage: scan …`, `frequency range is invalid`, `sweep points exceeds range 101`.
+
+- The mask bits for the electrical delay (from July 2021) and the S21 offset (from July 2022) are ignored by older builds.
 
 ## Calibration
 

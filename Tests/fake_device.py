@@ -350,6 +350,8 @@ class FakeD(FakeH):
         self.steps_at = []
         self.edelay = True  # an electrical delay set on the analyser: readings with it are off
         self.commas = False  # Settings › decimal comma
+        self.old = False  # before 1.0.38: no bracket on the version line
+        self.centre_span = True  # its screen shows the range as centre and span
         super().__init__()
 
     def _num(self, x):
@@ -363,20 +365,25 @@ class FakeD(FakeH):
         name, args = words[0], words[1:]
         text = ""
         if name == "info":
+            version = "1.0.30 [101p, 12k IF, 192k ADC]" if self.old else f"1.2.46 [p:101, IF:12k, ADC:192k, Lcd:{self.lcd}]"
             text = (f"Board: {self.board}\r\n2019-2024 Copyright @DiSlord (based on @edy555 source)\r\nLicensed under GPL.\r\n"
-                    f"  https://github.com/DiSlord/NanoVNA-D\r\nVersion: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:{self.lcd}]\r\n"
-                    "Build Time: Aug 19 2025 - 21:12:40\r\n")
+                    f"  https://github.com/DiSlord/NanoVNA-D\r\nVersion: {version}\r\nBuild Time: Aug 19 2025 - 21:12:40\r\n")
         elif name == "version":
             text = "1.2.46\r\n"
         elif name == "sweep":
             if not args:
                 text = "%d %d %d\r\n" % (*self.home, self.points)
             else:
-                start = int(args[0])
-                stop = max(int(args[1]), start) if len(args) > 1 else self.home[1]
+                # Zeros are skipped; a start or a stop switches its screen to start and stop.
+                start, stop = self.home
+                n = [int(a) for a in args] + [0, 0]
+                if n[0]:
+                    start, stop, self.centre_span = n[0], max(stop, n[0]), False
+                if n[1]:
+                    start, stop, self.centre_span = min(start, n[1]), n[1], False
                 self.home = (start, stop)
-                if len(args) > 2:
-                    self.points = min(max(int(args[2]), 21), 101)
+                if n[2]:
+                    self.points = min(max(n[2], 21), 101)
         elif name == "scan":
             if not 2 <= len(args) <= 4:
                 return b"usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]\r\n"

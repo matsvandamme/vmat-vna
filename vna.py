@@ -452,7 +452,8 @@ class NanoVNA:
 
     def _identify(self):
         info = {}
-        for line in self.command("info"):
+        lines = self.command("info")
+        for line in lines:
             key, _, value = line.partition(":")
             info[key.strip().lower()] = value.strip()
         # The F V2 says "Model: NanoVNA-F_V2"; the H "Board: NanoVNA-H" (the H4's "NanoVNA-H 4" isn't driven).
@@ -460,6 +461,9 @@ class NanoVNA:
         # Lcd:320x240]"; hugen79's of 2019 has no such line. Its H4 build's screen is 480x320.
         version = info.get("version", "")
         self.dislord = "[p:" in version
+        # DiSlord's before 1.0.38 (September 2020) has no bracket, nor the mask bit for a raw scan.
+        if not self.dislord and any("DiSlord" in line for line in lines):
+            raise DeviceRefused("this NanoVNA-H runs a DiSlord firmware from before 1.0.38: update it to drive it from here")
         board = info.get("board")
         if info.get("model") == MODEL:
             model = MODEL
@@ -533,7 +537,12 @@ class NanoVNA:
                 self._correction_off = False
             if self._paused:
                 if self.dislord:
-                    self.command("sweep %d %d %d" % self.home)  # a scan left its point count as its own
+                    # A scan left its point count as its own. A start or stop sent would also switch
+                    # its screen from centre and span to start and stop, so only the count goes back
+                    # (`sweep` skips zeros), unless a calibration step moved its range.
+                    start, stop = self.home[:2] if self._moved else (0, 0)
+                    self.command(f"sweep {start:d} {stop:d} {self.home[2]:d}")
+                    self._moved = False
                 self.command("resume")  # its own sweep again (hugen79's: its calibration from its slot)
                 self._paused = False
             return
@@ -722,6 +731,7 @@ class NanoVNA:
                 # It measures the standard itself, over its own sweep: that becomes this range. At
                 # least 100 Hz of bandwidth, so a few seconds.
                 self.command(f"sweep {int(start):d} {int(stop):d} {int(points):d}")
+                self._moved = True
                 self.command(f"cal {DEVICE_STEPS[standard]}", timeout=60)
             else:
                 self.command(f"cal {DEVICE_STEPS[standard]}")
@@ -758,6 +768,7 @@ class NanoVNA:
             self.command(f"sweep {int(start):d} {int(stop):d}" + (f" {int(points):d}" if self.dislord else ""))
             self.command("cal done", timeout=10)
             self.home = self.sweep_range()
+            self._moved = False
             self._paused = self._correction_was_on = True
             # DiSlord's keeps a calibration in memory whatever the range; hugen79's only in a slot.
             self._unsaved = not self.dislord

@@ -137,6 +137,10 @@ final class FakeD: Shell {
     var log: [String] = []
     var board = "NanoVNA"
     var lcd = "320x240"
+    /// Before 1.0.38: no bracket on the version line.
+    var old = false
+    /// Its screen shows the range as centre and span.
+    var centreSpan = true
     /// frequency0, frequency1 and sweep_points.
     var own = (start: 500_000_000, stop: 900_000_000, points: 101)
     var paused = false
@@ -172,14 +176,16 @@ final class FakeD: Shell {
         case "info":
             return ["Board: \(board)", "2019-2024 Copyright @DiSlord (based on @edy555 source)", "Licensed under GPL.",
                     "  https://github.com/DiSlord/NanoVNA-D", "Donate support:", "  WebMoney: Z313822869119",
-                    "Version: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:\(lcd)]", "Build Time: Aug 19 2025 - 21:12:40"]
+                    old ? "Version: 1.0.30 [101p, 12k IF, 192k ADC]" : "Version: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:\(lcd)]",
+                    "Build Time: Aug 19 2025 - 21:12:40"]
         case "version": return ["1.2.46"]
         case "vbat": return ["4012 mV"]
         case "sweep":
             if args.isEmpty { return ["\(own.start) \(own.stop) \(own.points)"] }
-            own.start = args[0]
-            if args.count > 1 { own.stop = max(args[1], own.start) }
-            if args.count > 2 { own.points = min(max(args[2], 21), 101) }
+            // Zeros are skipped; a start or a stop switches its screen to start and stop.
+            if args[0] != 0 { own.start = args[0]; own.stop = max(own.stop, own.start); centreSpan = false }
+            if args.count > 1, args[1] != 0 { own.stop = args[1]; own.start = min(own.start, own.stop); centreSpan = false }
+            if args.count > 2, args[2] != 0 { own.points = min(max(args[2], 21), 101) }
             return []
         case "scan":
             guard (2...4).contains(args.count) else { return ["usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]"] }
@@ -472,6 +478,15 @@ final class FakeD: Shell {
         equal(dv.identity.build, "Aug 19 2025 - 21:12:40")
         equal(try dv.batteryVolts(), 4.012)
         equal(try dv.deviceCalibration(), ["load", "open", "short"])
+        // A DiSlord firmware from before the raw scan's mask bit: refused, not driven as hugen79's.
+        let older = FakeD()
+        older.old = true
+        do {
+            _ = try NanoVNAH(shell: older)
+            check(false, "an old DiSlord firmware should be refused")
+        } catch let error as VNAError {
+            if case .refused(let why) = error { check(why.contains("1.0.38"), why) } else { check(false, "wrong error: \(error)") }
+        }
         // Its H4 build: another board and screen.
         for (board, lcd) in [("NanoVNA-H 4", "480x320"), ("NanoVNA", "480x320")] {
             let h4 = FakeD()
@@ -508,8 +523,9 @@ final class FakeD: Shell {
         equal(d.own.points, 11)
         d.log = []
         try dv.restore()
-        equal(d.log, ["sweep 500000000 900000000 101", "resume"])
+        equal(d.log, ["sweep 0 0 101", "resume"])
         check(!d.paused && d.own == (500_000_000, 900_000_000, 101), "as it was found")
+        check(d.centreSpan, "its screen still shows centre and span")
         d.log = []
         try dv.restore()
         equal(d.log, [], "nothing to put back")
@@ -523,6 +539,13 @@ final class FakeD: Shell {
             try fresh.takeStandard(.open)
             check(false, "a standard before any scan should be refused")
         } catch {}
+        // Given up after a step: its own range back, not only its point count.
+        _ = try dv.scan(range, raw: false)
+        try dv.takeStandard(.open)
+        d.log = []
+        try dv.restore()
+        equal(d.log, ["sweep 500000000 900000000 101", "resume"])
+        d.stepsAt = []
         for standard in [CalStandard.open, .short, .load, .through] {
             _ = try dv.scan(range, raw: false)
             try dv.takeStandard(standard)
@@ -534,7 +557,8 @@ final class FakeD: Shell {
         equal(try dv.deviceCalibration(), ["load", "open", "short", "thru"])
         d.log = []
         try dv.idle()
-        equal(d.log, ["sweep 100000000 200000000 101", "resume"], "its own sweeping again on the calibration's range")
+        equal(d.log, ["sweep 0 0 101", "resume"], "its own sweeping again on the calibration's range")
+        check(d.own == (100_000_000, 200_000_000, 101), "the calibration's range is its own")
         try dv.save(slot: 2)
         equal(d.log.last, "save 2")
         equal(d.slots[2]?.made, "made here")
