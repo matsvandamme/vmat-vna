@@ -1,0 +1,43 @@
+/* What the NanoVNA-H's shell commands ask of the hardware (docs/h-firmware.md). The analyser's
+ * board implements it (src/h/target/engine_h.c); the host tests put a simulated one behind it
+ * (tests/h_stub_engine.c). */
+#ifndef H_ENGINE_H
+#define H_ENGINE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* 50 kHz to 1.5 GHz: the Si5351's fundamental to 300 MHz, then its 3rd and 5th harmonics. */
+#define H_MIN_HZ 50000u
+#define H_MAX_HZ 1500000000u
+/* The points of one scan: 16 KB of RAM. */
+#define H_MAX_POINTS 101
+
+/* One point, raw: the reflection (port 1) and the transmission (port 2), each the receiver's
+ * reading divided by the reference channel's. Returns 0, or -1 when the hardware didn't answer. */
+int h_measure(uint32_t freq, float s11[2], float s21[2]);
+/* The waits after a change of frequency and before the transmission reading, in 1 ms blocks of
+ * 48 samples: sets them when `set` isn't 0; returns them. */
+uint32_t h_settle_blocks(uint32_t set);
+/* Which chips answer on I2C, as text ("si5351 ok, tlv320aic3204 ok"). */
+void h_hw_report(char *out, size_t n);
+
+uint32_t h_millis(void);
+uint32_t h_battery_mv(void);
+void h_uid(char out[25]);
+uint32_t h_idcode(void);
+uint32_t h_flash_kb(void);
+/* True when the host has asked to stop the command running now: a Ctrl-C (0x03) is the next
+ * byte received. That byte is taken; anything else stays for the shell. */
+bool h_stop_requested(void);
+void h_led(bool on);
+/* Why it started, and how the run before ended (0 characters when nothing is known). */
+const char *h_reset_cause(void);
+size_t h_last_end(char *out, size_t n);
+/* A restart; into ST's DFU loader when `dfu`. Neither returns on the analyser. */
+void h_restart(bool dfu);
+/* For the bench: 0, a deliberate fault; 1, a stall. Both restart it. */
+void h_diag(int what);
+
+#endif

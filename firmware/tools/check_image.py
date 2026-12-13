@@ -1,6 +1,13 @@
 """Refuses an image that could harm the analyser or that its bootloader would not run.
 
     python3 check_image.py image.bin image.elf [nm]
+    python3 check_image.py --board h firmware.bin firmware.elf [nm]
+
+With --board h, the NanoVNA-H's image (docs/h-firmware.md): loaded at 0x08000000 by ST's DFU
+loader, under 96 KB (the top 32 KB of its 128 KB stay for settings), its stack in the 16 KB of
+RAM, and its start the firmware's own reset_handler, which holds the ways back to the DFU loader
+(jump_to_dfu, jog_held_at_start): on this analyser the hardware way needs the case opened. The
+key and symbol checks below apply to both.
 
 Fails (exit 1) when:
 - the initial stack pointer is outside 0x20000000-0x2000FFFF (64 KB of RAM);
@@ -23,21 +30,41 @@ import sys
 BASE = 0x08010000
 LIMIT = 0x08048000 - BASE
 WRITER = "flash_write_page"
+# The NanoVNA-H: base, size limit, RAM, and the functions its start must have.
+H_BASE = 0x08000000
+H_LIMIT = 96 * 1024
+H_WAYS_TO_DFU = ("jump_to_dfu", "jog_held_at_start")
 
 
-def main(binary, elf, nm="arm-none-eabi-nm"):
+def main(*argv):
+    h = argv[0] == "--board" and argv[1] == "h"
+    binary, elf, nm = (argv[2:] if h else argv) + ("arm-none-eabi-nm",) * (3 - len(argv[2:] if h else argv))
+    base, limit = (H_BASE, H_LIMIT) if h else (BASE, LIMIT)
+    ram_top = 0x20004000 if h else 0x20010000
     data = open(binary, "rb").read()
     problems = []
     sp, reset = struct.unpack_from("<II", data, 0)
-    if not 0x20000000 <= sp <= 0x2000FFFF:
-        problems.append(f"initial stack pointer 0x{sp:08X} is not in RAM (0x20000000-0x2000FFFF)")
+    if not 0x20000000 <= sp <= ram_top - 1:
+        problems.append(f"initial stack pointer 0x{sp:08X} is not in RAM (0x20000000-0x{ram_top - 1:08X})")
     if not reset & 1:
         problems.append(f"reset vector 0x{reset:08X} is not a Thumb address")
-    if not BASE <= (reset & ~1) < BASE + len(data):
+    if not base <= (reset & ~1) < base + len(data):
         problems.append(f"reset vector 0x{reset:08X} is outside the image")
-    if len(data) >= LIMIT:
-        problems.append(f"image is {len(data)} bytes: it must stay under {LIMIT} (0x08048000 is the stock settings)")
+    if len(data) >= limit:
+        problems.append(f"image is {len(data)} bytes: it must stay under {limit}"
+                        + ("" if h else " (0x08048000 is the stock settings)"))
     symbols = subprocess.run([nm, "-S", elf], capture_output=True, text=True, check=True).stdout
+    if h:
+        named = {}
+        for line in symbols.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[-2] in "Tt":
+                named[parts[-1]] = int(parts[0], 16) & ~1
+        if named.get("reset_handler") != reset & ~1:
+            problems.append("the reset vector isn't the firmware's own reset_handler (src/h/target/board_h.c)")
+        for name in H_WAYS_TO_DFU:
+            if name not in named:
+                problems.append(f"{name} is missing: the image would have no way back to the DFU loader")
     # The one writer, if the image has it: where it lies, literal pool included.
     writers = []
     for line in symbols.splitlines():
@@ -53,7 +80,7 @@ def main(binary, elf, nm="arm-none-eabi-nm"):
         needle, at = struct.pack("<I", word), []
         i = data.find(needle)
         while i >= 0:
-            at.append(BASE + i)
+            at.append(base + i)
             i = data.find(needle, i + 1)
         return at
 

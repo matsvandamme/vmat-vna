@@ -1,0 +1,115 @@
+/* The NanoVNA-H open firmware's shell on a pseudo-terminal, with the simulated H
+ * (tests/h_stub_engine.c), so vna.py can be tested against the firmware's real command code.
+ * Prints the terminal's path on stdout, then serves until killed. */
+
+#include <fcntl.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+
+#include "../src/common/out.h"
+#include "../src/common/shell.h"
+#include "../src/h/commands_h.h"
+#include "h_stub_engine.h"
+
+static int master;
+static char pending[4096];
+static size_t head, tail;
+
+static void receive(int timeout_ms)
+{
+    if (head == tail) head = tail = 0;
+    struct pollfd p = {master, POLLIN, 0};
+    if (tail == sizeof pending || poll(&p, 1, timeout_ms) <= 0) return;
+    ssize_t n = read(master, pending + tail, sizeof pending - tail);
+    if (n > 0) tail += (size_t)n;
+}
+
+static bool stop_requested(void)
+{
+    if (head == tail) receive(0);
+    if (head == tail || pending[head] != 0x03) return false;
+    head++;
+    return true;
+}
+
+static void to_pty(const char *s, size_t n)
+{
+    while (n) {
+        ssize_t k = write(master, s, n);
+        if (k <= 0) return;
+        s += k;
+        n -= (size_t)k;
+    }
+}
+
+/* Host only: `dut antenna|open|short|load|thru|none` puts that on the simulated ports, `dut errors
+ * on|off` the receiver's error terms, `dut fail on|off` a receiver that doesn't answer, `dut count`
+ * the points measured, `dut restarts` the restarts asked for and how many into DFU. */
+static void cmd_dut(int argc, char **argv)
+{
+    static const char *const names[] = {"antenna", "open", "short", "load", "thru", "none"};
+    if (argc == 2 && strcmp(argv[0], "errors") == 0) {
+        h_stub_errors = strcmp(argv[1], "on") == 0;
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "fail") == 0) {
+        h_stub_fail = strcmp(argv[1], "on") == 0;
+        return;
+    }
+    if (argc == 1 && strcmp(argv[0], "count") == 0) {
+        out_u32((uint32_t)h_stub_measurements);
+        out_crlf();
+        return;
+    }
+    if (argc == 1 && strcmp(argv[0], "restarts") == 0) {
+        out_u32((uint32_t)h_stub_restarts);
+        out_char(' ');
+        out_u32((uint32_t)h_stub_dfu);
+        out_crlf();
+        return;
+    }
+    for (int i = 0; argc == 1 && i < 6; i++) {
+        if (strcmp(argv[0], names[i]) == 0) {
+            h_stub_dut = (enum h_stub_dut)i;
+            return;
+        }
+    }
+    out_line("usage: dut antenna|open|short|load|thru|none | dut errors on|off | dut fail on|off | dut count | dut restarts");
+}
+
+static struct shell_cmd table[48];
+
+int main(void)
+{
+    int n = 0;
+    while (h_commands[n].name && n < 46) {
+        table[n] = h_commands[n];
+        n++;
+    }
+    table[n++] = (struct shell_cmd){"dut", "usage: dut (host tests only)", cmd_dut};
+    table[n] = (struct shell_cmd){0, 0, 0};
+    master = posix_openpt(O_RDWR | O_NOCTTY);
+    if (master < 0 || grantpt(master) || unlockpt(master)) return 1;
+    int slave = open(ptsname(master), O_RDWR | O_NOCTTY);
+    struct termios t;
+    tcgetattr(slave, &t);
+    cfmakeraw(&t);
+    tcsetattr(slave, TCSANOW, &t);
+    printf("%s\n", ptsname(master));
+    fflush(stdout);
+    out_set(to_pty);
+    shell_init(table);
+    h_stub_stop_hook = stop_requested;
+    for (;;) {
+        receive(-1);
+        if (head == tail) {
+            usleep(10000);
+            continue;
+        }
+        while (head < tail) shell_input(pending[head++]);
+    }
+}

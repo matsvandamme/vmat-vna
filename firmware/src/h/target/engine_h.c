@@ -1,0 +1,239 @@
+/* The NanoVNA-H's side of h_engine.h: the receiver (Si5351, codec, I2S into the detector), the
+ * battery, the chip's identity, restarts (docs/h-firmware.md, section 3). */
+#include "../h_engine.h"
+
+#include <libopencm3/cm3/nvic.h>
+#include <libopencm3/stm32/adc.h>
+#include <libopencm3/stm32/dma.h>
+#include <libopencm3/stm32/gpio.h>
+#include <libopencm3/stm32/rcc.h>
+#include <libopencm3/stm32/spi.h>
+
+#include "../../common/out.h"
+#include "../../target/usb_cdc.h"
+#include "../dsp_h.h"
+#include "board_h.h"
+#include "engine_h.h"
+#include "hw_h.h"
+
+/* The LO this far above the stimulus: the 5 kHz the detector looks for. */
+#define IF_OFFSET_HZ DSP_H_IF_HZ
+#define HARMONIC_HZ 300000000u
+
+static bool si_ok, codec_ok, i2s_ok;
+
+#if IMAGE >= 2
+/* Two halves of 48 stereo frames: the DMA fills one while the other is read. */
+static int16_t rx[2 * 2 * DSP_H_SAMPLES];
+static volatile int wait_blocks;
+static struct dsp_h_acc acc;
+static volatile uint32_t blocks_seen;
+
+void dma1_channel4_7_dma2_channel3_5_isr(void)
+{
+    uint32_t isr = DMA1_ISR;
+    const int16_t *half = 0;
+    if (isr & DMA_ISR_HTIF(DMA_CHANNEL4)) half = rx;
+    if (isr & DMA_ISR_TCIF(DMA_CHANNEL4)) half = rx + 2 * DSP_H_SAMPLES;
+    DMA1_IFCR = DMA_IFCR_CGIF(DMA_CHANNEL4);
+    if (!half) return;
+    blocks_seen++;
+    if (wait_blocks > 0) {
+        if (wait_blocks == 1) dsp_h_block(half, &acc);
+        wait_blocks--;
+    }
+}
+
+/* I2S2 as the codec's slave, receiving, 16 bits in Philips framing; the DMA (channel 4) round
+ * and round the two halves. Started on a right-channel word, so each frame is left then right. */
+static bool i2s_start(void)
+{
+    rcc_periph_clock_enable(RCC_SPI2);
+    rcc_periph_clock_enable(RCC_DMA1);
+    gpio_mode_setup(GPIOB, GPIO_MODE_AF, GPIO_PUPD_NONE, GPIO12 | GPIO13 | GPIO15);
+    gpio_set_af(GPIOB, GPIO_AF0, GPIO12 | GPIO13 | GPIO15);
+
+    SPI_I2SCFGR(SPI2) = SPI_I2SCFGR_I2SMOD | (SPI_I2SCFGR_I2SCFG_SLAVE_RECEIVE << SPI_I2SCFGR_I2SCFG_LSB);
+    DMA_CCR(DMA1, DMA_CHANNEL4) = 0;
+    DMA_CPAR(DMA1, DMA_CHANNEL4) = (uint32_t)&SPI_DR(SPI2);
+    DMA_CMAR(DMA1, DMA_CHANNEL4) = (uint32_t)rx;
+    DMA_CNDTR(DMA1, DMA_CHANNEL4) = sizeof rx / sizeof rx[0];
+    DMA_CCR(DMA1, DMA_CHANNEL4) = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_MSIZE_16BIT | DMA_CCR_PSIZE_16BIT |
+                                  DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_PL_HIGH;
+    DMA_CCR(DMA1, DMA_CHANNEL4) |= DMA_CCR_EN;
+
+    SPI_I2SCFGR(SPI2) |= SPI_I2SCFGR_I2SE;
+    bool aligned = false;
+    for (int words = 0; words < 64 && !aligned; words++) {
+        uint32_t i = 0;
+        while (!(SPI_SR(SPI2) & SPI_SR_RXNE)) {
+            if (++i > 20000) return false;  /* no bit clock: the codec isn't running */
+        }
+        uint32_t sr = SPI_SR(SPI2);
+        (void)SPI_DR(SPI2);
+        aligned = (sr & SPI_SR_CHSIDE) != 0;  /* a right word just came: the next is left */
+    }
+    if (!aligned) return false;
+    SPI_CR2(SPI2) |= SPI_CR2_RXDMAEN;
+    nvic_set_priority(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ, 0x80);
+    nvic_enable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
+    return true;
+}
+
+/* One reading: the detector over the last of `blocks` blocks. */
+static bool capture(uint32_t blocks, float out[2])
+{
+    nvic_disable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
+    acc = (struct dsp_h_acc){0, 0, 0, 0};
+    wait_blocks = (int)blocks;
+    nvic_enable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
+    uint32_t t0 = millis();
+    while (wait_blocks > 0) {
+        if (millis() - t0 > blocks + 20) {
+            wait_blocks = 0;
+            return false;
+        }
+    }
+    dsp_h_ratio(&acc, out);
+    return true;
+}
+
+/* The PGAs' gain by stretch of 300 MHz, left (reference) and right, from hugen79's firmware: the
+ * harmonics are weaker the higher they go. */
+static const uint8_t gains[6][2] = {{5, 5}, {42, 40}, {52, 50}, {80, 78}, {90, 88}, {95, 93}};
+static int gain_stretch = -1;
+static uint32_t settle = 2;
+
+uint32_t h_settle_blocks(uint32_t set)
+{
+    if (set) settle = set;
+    return settle;
+}
+
+#endif
+
+int h_measure(uint32_t freq, float s11[2], float s21[2])
+{
+#if IMAGE < 2
+    (void)freq;
+    (void)s11;
+    (void)s21;
+    return -1;
+#else
+    if (!(si_ok && codec_ok && i2s_ok) || freq < H_MIN_HZ || freq > H_MAX_HZ) return -1;
+    uint32_t blocks = settle;
+    int stretch = (int)(freq / HARMONIC_HZ);
+    if (stretch > 5) stretch = 5;
+    if (stretch != gain_stretch) {
+        if (!hw_h_codec_gain(gains[stretch][0], gains[stretch][1])) {
+            gain_stretch = -1;
+            return -1;
+        }
+        gain_stretch = stretch;
+        blocks += 10;
+    }
+    int extra = hw_h_si5351_set(freq, IF_OFFSET_HZ, freq > HARMONIC_HZ ? 3 : 0);
+    if (extra < 0) return -1;
+    blocks += (uint32_t)extra;
+    if (!hw_h_codec_select(HW_H_REFLECTION) || !capture(blocks, s11)) return -1;
+    if (!hw_h_codec_select(HW_H_TRANSMISSION) || !capture(blocks + 1, s21)) return -1;
+    watchdog_feed();
+    return 0;
+#endif
+}
+
+static size_t put(char *out, size_t at, size_t n, const char *s)
+{
+    while (*s && at + 1 < n) out[at++] = *s++;
+    out[at] = 0;
+    return at;
+}
+
+void h_hw_report(char *out, size_t n)
+{
+    size_t at = put(out, 0, n, "si5351 ");
+    at = put(out, at, n, si_ok ? "ok" : "no answer");
+    at = put(out, at, n, ", tlv320aic3204 ");
+    at = put(out, at, n, codec_ok ? "ok" : "no answer");
+    at = put(out, at, n, ", i2s ");
+    put(out, at, n, i2s_ok ? "ok" : "no clock");
+}
+
+/* The battery through the ADC's VBAT input (half the voltage), scaled by the internal reference
+ * and its factory value at 3.3 V. On the H the battery reaches VBAT through a diode (D2). */
+#define VREFINT_CAL (*(volatile uint16_t *)0x1FFFF7BAu)
+
+static bool adc_ready;
+
+static void adc_start(void)
+{
+    rcc_osc_on(RCC_HSI14);
+    rcc_wait_for_osc_ready(RCC_HSI14);
+    rcc_periph_clock_enable(RCC_ADC);
+    ADC_CFGR2(ADC1) = 0;  /* asynchronous clock: HSI14 */
+    ADC_CR(ADC1) = ADC_CR_ADCAL;
+    for (uint32_t i = 0; ADC_CR(ADC1) & ADC_CR_ADCAL; i++) {
+        if (i > 100000) return;
+    }
+    ADC_CR(ADC1) = ADC_CR_ADEN;
+    for (uint32_t i = 0; !(ADC_ISR(ADC1) & ADC_ISR_ADRDY); i++) {
+        if (i > 100000) return;
+    }
+    ADC_SMPR1(ADC1) = 7;  /* 239.5 cycles: the internal channels want at least 4 us */
+    ADC_CCR(ADC1) |= ADC_CCR_VBATEN | ADC_CCR_VREFEN;
+    adc_ready = true;
+}
+
+static uint32_t adc_read(uint32_t channel)
+{
+    ADC_CHSELR(ADC1) = 1u << channel;
+    ADC_CR(ADC1) |= ADC_CR_ADSTART;
+    for (uint32_t i = 0; !(ADC_ISR(ADC1) & ADC_ISR_EOC); i++) {
+        if (i > 100000) return 0;
+    }
+    return ADC_DR(ADC1);
+}
+
+uint32_t h_battery_mv(void)
+{
+    if (!adc_ready) return 0;
+    uint32_t vref = adc_read(17), vbat = adc_read(18);
+    if (!vref) return 0;
+    /* VDDA = 3.3 V x VREFINT_CAL / vref; VBAT = 2 x VDDA x vbat / 4095. */
+    return (uint32_t)((2ull * 3300u * VREFINT_CAL * vbat) / ((uint64_t)vref * 4095u));
+}
+
+uint32_t h_millis(void) { return millis(); }
+void h_uid(char out[25]) { board_uid(out); }
+uint32_t h_idcode(void) { return board_idcode(); }
+uint32_t h_flash_kb(void) { return board_flash_kb(); }
+bool h_stop_requested(void) { return usb_cdc_take(3); }
+void h_led(bool on) { board_led(on); }
+const char *h_reset_cause(void) { return board_reset_cause(); }
+size_t h_last_end(char *out, size_t n) { return board_last_end(out, n); }
+
+void h_restart(bool dfu)
+{
+    delay_ms(20);  /* the reply on its way to the host first */
+    if (dfu) board_restart_dfu();
+    board_restart();
+}
+
+void h_diag(int what)
+{
+    delay_ms(20);
+    if (what == 0) board_diag_fault();
+    else board_diag_stall();
+}
+
+void engine_h_init(void)
+{
+    adc_start();
+#if IMAGE >= 2
+    hw_h_init();
+    si_ok = hw_h_si5351_ok() && hw_h_si5351_init();
+    delay_ms(10);  /* the codec's 8 MHz settles */
+    codec_ok = si_ok && hw_h_codec_ok() && hw_h_codec_init();
+    i2s_ok = codec_ok && i2s_start();
+#endif
+}

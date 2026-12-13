@@ -7,7 +7,21 @@
 #include <libopencm3/usb/cdc.h>
 #include <libopencm3/usb/usbd.h>
 
+#ifdef NANOVNA_H_BOARD
+/* The NanoVNA-H (docs/h-firmware.md): an STM32F072, whose USB block has its own D+ pull-up and
+ * one interrupt, and its chip's unique ID as the serial number. */
+#include "../h/target/board_h.h"
+#define USB_DRIVER st_usbfs_v2_usb_driver
+#define USB_IRQ NVIC_USB_IRQ
+#define TX_BYTES 1024
+#define RX_BYTES 256
+#else
 #include "board.h"
+#define USB_DRIVER st_usbfs_v1_usb_driver
+#define USB_IRQ NVIC_USB_LP_CAN_RX0_IRQ
+#define TX_BYTES 2048
+#define RX_BYTES 512
+#endif
 
 #define EP_DATA_OUT 0x01
 #define EP_DATA_IN 0x81
@@ -133,15 +147,20 @@ static const struct usb_config_descriptor config = {
     .interface = interfaces,
 };
 
+#ifdef NANOVNA_H_BOARD
+static char serial[25];
+static const char *const strings[] = {USB_VENDOR, USB_PRODUCT, serial};
+#else
 static const char *const strings[] = {USB_VENDOR, USB_PRODUCT, USB_SERIAL};
+#endif
 
 static uint8_t control_buffer[128];
 
 /* Received bytes, written by the USB interrupt and read by the main loop. */
-static volatile uint8_t rx[512];
+static volatile uint8_t rx[RX_BYTES];
 static volatile uint16_t rx_head, rx_tail;
 /* Bytes for the host, written by the main loop and sent by the interrupt. */
-static volatile uint8_t tx[2048];
+static volatile uint8_t tx[TX_BYTES];
 static volatile uint16_t tx_head, tx_tail;
 static volatile bool tx_busy;
 /* The last packet sent was a full one: the host's read isn't over until a shorter packet comes. */
@@ -239,23 +258,34 @@ static void on_reset(void)
     tx_head = tx_tail = 0;
 }
 
+#ifdef NANOVNA_H_BOARD
+void usb_isr(void) { usbd_poll(dev); }
+#else
 void usb_lp_can_rx0_isr(void) { usbd_poll(dev); }
+#endif
 
 void usb_cdc_init(void)
 {
+#ifdef NANOVNA_H_BOARD
+    /* The pull-up on D+ is the USB block's own: libopencm3 switches it on in usbd_init. */
+    board_uid(serial);
+#else
     /* PC10 switches the pull-up on D+. Low for a moment first, so the host sees a fresh device. */
     gpio_clear(GPIOC, GPIO10);
     gpio_set_mode(GPIOC, GPIO_MODE_OUTPUT_50_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, GPIO10);
     delay_ms(100);
+#endif
     rcc_periph_clock_enable(RCC_USB);
-    dev = usbd_init(&st_usbfs_v1_usb_driver, &device, &config, strings, 3, control_buffer, sizeof control_buffer);
+    dev = usbd_init(&USB_DRIVER, &device, &config, strings, 3, control_buffer, sizeof control_buffer);
     usbd_register_set_config_callback(dev, set_config);
     usbd_register_reset_callback(dev, on_reset);
     /* Suspend and wake-up go unused: their interrupts off, one less way for it to keep firing. */
     *USB_CNTR_REG &= (uint16_t)~(USB_CNTR_SUSPM | USB_CNTR_WKUPM);
-    nvic_set_priority(NVIC_USB_LP_CAN_RX0_IRQ, 0x40);
-    nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+    nvic_set_priority(USB_IRQ, 0x40);
+    nvic_enable_irq(USB_IRQ);
+#ifndef NANOVNA_H_BOARD
     gpio_set(GPIOC, GPIO10);  /* as the stock firmware: high, then the host enumerates */
+#endif
 }
 
 bool usb_cdc_configured(void) { return configured; }
@@ -283,9 +313,9 @@ void usb_cdc_write(const char *s, size_t n)
     while (n) {
         uint16_t next = (uint16_t)((tx_head + 1) % sizeof tx);
         if (next == tx_tail) {
-            nvic_disable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+            nvic_disable_irq(USB_IRQ);
             kick();
-            nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+            nvic_enable_irq(USB_IRQ);
             if (!configured || millis() - waited_from > 200) return;  /* nobody is reading */
             continue;
         }
@@ -294,7 +324,7 @@ void usb_cdc_write(const char *s, size_t n)
         n--;
         waited_from = millis();
     }
-    nvic_disable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+    nvic_disable_irq(USB_IRQ);
     kick();
-    nvic_enable_irq(NVIC_USB_LP_CAN_RX0_IRQ);
+    nvic_enable_irq(USB_IRQ);
 }

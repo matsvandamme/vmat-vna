@@ -1,0 +1,487 @@
+/* The NanoVNA-H open firmware's shell commands (docs/h-firmware.md, section 4). The framing and
+ * the commands software already sends to an H keep their meaning: `scan` with an output mask as
+ * DiSlord's firmware has it (one reply, no read-back), `frequencies` and `data` as hugen79's,
+ * `sweep`, `cal`, `vbat`, `info`, `version`, `reset`. */
+#include "commands_h.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "../common/out.h"
+#include "../common/shell.h"
+#include "h_engine.h"
+#include "version_h.h"
+#if IMAGE >= 3
+#include "../common/calibration.h"
+#endif
+
+#if IMAGE >= 2
+/* The analyser's own sweep: what `sweep` sets and the calibration steps measure over. */
+static uint32_t sweep_start = 50000000, sweep_stop = 900000000;
+static uint16_t sweep_points = H_MAX_POINTS;
+static bool paused;
+
+/* The last scan: its frequencies and readings (corrected when the calibration was applied). */
+static uint32_t freqs[H_MAX_POINTS];
+static float meas[2][H_MAX_POINTS][2];
+static uint16_t meas_points;
+
+/* Scan output mask bits, as DiSlord's firmware has them. 16 and 32 (its electrical delay and S21
+ * offset) are taken and ignored: this firmware has neither. */
+#define MASK_FREQ 1
+#define MASK_S11 2
+#define MASK_S21 4
+#define MASK_RAW 8
+#define MASK_KNOWN 63
+
+static bool parse_u32(const char *s, uint32_t *v)
+{
+    char *end;
+    if (!s || !*s || *s == '-') return false;
+    unsigned long x = strtoul(s, &end, 10);
+    if (*end) return false;
+    *v = (uint32_t)x;
+    return true;
+}
+
+/* The n points from start to stop, the step rounded down as the stock firmwares do. */
+static uint32_t point_hz(uint32_t start, uint32_t stop, uint16_t n, uint16_t i)
+{
+    if (n < 2) return start;
+    return start + (uint32_t)(((uint64_t)(stop - start) * i) / (n - 1));
+}
+
+#endif
+
+#if IMAGE >= 3
+/* The calibration, over the analyser's own sweep: the raw standards measured, then (at `cal
+ * done`) the error terms worked out in their place, point by point. Floats: 16 KB of RAM. */
+enum { CAL_LOAD, CAL_OPEN, CAL_SHORT, CAL_THRU, CAL_ISOLN, CAL_N };
+static const char *const cal_names[CAL_N] = {"load", "open", "short", "thru", "isoln"};
+static float cal[CAL_N][H_MAX_POINTS][2];
+static uint8_t cal_taken;    /* bit per standard measured since `cal reset` */
+static bool cal_solved, cal_applied;
+static uint32_t cal_start, cal_stop;
+static uint16_t cal_points;
+/* After `cal done` the arrays hold e00, e11, delta, et, ex, in this order. */
+enum { T_E00, T_E11, T_DELTA, T_ET, T_EX };
+
+static struct cplx cx(const float v[2]) { return (struct cplx){v[0], v[1]}; }
+
+/* The terms at f, interpolated between the calibration's points; false outside its range. */
+static bool terms_at(uint32_t f, struct cal_terms *t)
+{
+    if (!cal_solved || f < cal_start || f > cal_stop) return false;
+    double pos = cal_points < 2 || cal_stop == cal_start ? 0 : (double)(f - cal_start) * (cal_points - 1) / (cal_stop - cal_start);
+    int i = (int)pos;
+    if (i >= cal_points - 1) i = cal_points - 1;
+    struct cal_terms a = {cx(cal[T_E00][i]), cx(cal[T_E11][i]), cx(cal[T_DELTA][i]), cx(cal[T_ET][i]), cx(cal[T_EX][i])};
+    if (i == cal_points - 1 || pos == i) {
+        *t = a;
+        return true;
+    }
+    struct cal_terms b = {cx(cal[T_E00][i + 1]), cx(cal[T_E11][i + 1]), cx(cal[T_DELTA][i + 1]), cx(cal[T_ET][i + 1]),
+                          cx(cal[T_EX][i + 1])};
+    cal_lerp(&a, &b, pos - i, t);
+    return true;
+}
+
+static void correct(uint32_t f, float s11[2], float s21[2])
+{
+    struct cal_terms t;
+    if (!cal_applied || !terms_at(f, &t)) {
+        /* Outside the calibration: zeros, so a corrected scan can't pass for a measured one. */
+        s11[0] = s11[1] = s21[0] = s21[1] = 0;
+        return;
+    }
+    struct cplx g = cal_reflection(cx(s11), &t);
+    struct cplx tr = cal_transmission(cx(s21), g, &t);
+    s11[0] = (float)g.re;
+    s11[1] = (float)g.im;
+    s21[0] = (float)tr.re;
+    s21[1] = (float)tr.im;
+}
+#endif
+
+#if IMAGE >= 2
+/* One scan into freqs and meas. Returns the points measured, or -1 when the hardware failed;
+ * fewer than n when stopped by a Ctrl-C. Prints each point as it is measured when mask asks. */
+static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
+{
+    h_led(true);
+    meas_points = 0;
+    for (uint16_t i = 0; i < n; i++) {
+        uint32_t f = point_hz(start, stop, n, i);
+        float s11[2], s21[2];
+        if (h_measure(f, s11, s21) != 0) {
+            h_led(false);
+            return -1;
+        }
+#if IMAGE >= 3
+        if (!(mask & MASK_RAW) && cal_applied) correct(f, s11, s21);
+#endif
+        freqs[i] = f;
+        meas[0][i][0] = s11[0];
+        meas[0][i][1] = s11[1];
+        meas[1][i][0] = s21[0];
+        meas[1][i][1] = s21[1];
+        meas_points = (uint16_t)(i + 1);
+        if (mask & (MASK_FREQ | MASK_S11 | MASK_S21)) {
+            bool first = true;
+            if (mask & MASK_FREQ) {
+                out_u32(f);
+                first = false;
+            }
+            for (int k = 0; k < 2; k++) {
+                if (!(mask & (k ? MASK_S21 : MASK_S11))) continue;
+                if (!first) out_char(' ');
+                out_fixed(meas[k][i][0], 9);
+                out_char(' ');
+                out_fixed(meas[k][i][1], 9);
+                first = false;
+            }
+            out_crlf();
+        }
+        if (h_stop_requested()) break;
+    }
+    h_led(false);
+    return meas_points;
+}
+
+#endif
+
+static void cmd_help(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    shell_help();
+}
+
+static void cmd_version(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    out_line(H_FW_VERSION_STRING);
+}
+
+static void cmd_info(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    /* "Board:" as hugen79's firmware says it, so software knows the analyser; no "[p:" in the
+     * Version line, which is how DiSlord's is told apart. */
+    out_line("Board:        NanoVNA-H");
+    out_line("Firmware:     " H_FW_DESCRIPTION);
+    out_line("Version:      " H_FW_VERSION_STRING);
+    out_line("Build time:   " __DATE__ " - " __TIME__);
+    out_line("License:      GPL-3.0-or-later");
+    out_str("Reset:        ");
+    out_line(h_reset_cause());
+    char why[120];
+    if (h_last_end(why, sizeof why)) {
+        out_str("Last run:     ");
+        out_line(why);
+    }
+    out_str("MCU:          IDCODE 0x");
+    out_hex(h_idcode(), 8);
+    out_str(", flash ");
+    out_u32(h_flash_kb());
+    out_line(" KB");
+#if IMAGE >= 2
+    char hw[80];
+    h_hw_report(hw, sizeof hw);
+    out_str("Chips:        ");
+    out_line(hw);
+#endif
+}
+
+static void cmd_sn(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    char uid[25];
+    h_uid(uid);
+    out_line(uid);
+}
+
+static void cmd_vbat(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    out_u32(h_battery_mv());
+    out_line(" mV");
+}
+
+static void cmd_reset(int argc, char **argv)
+{
+    if (argc == 1 && strcmp(argv[0], "dfu") == 0) {
+        out_line("Performing reset to DFU mode");
+        h_restart(true);
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: reset [dfu]");
+        return;
+    }
+    h_restart(false);
+}
+
+static void cmd_diag(int argc, char **argv)
+{
+    if (argc == 1 && strcmp(argv[0], "fault") == 0) {
+        out_line("diag: a fault now; the analyser restarts and `info` says where");
+        h_diag(0);
+    } else if (argc == 1 && strcmp(argv[0], "stall") == 0) {
+        out_line("diag: stalling; the watchdog restarts the analyser in 8 s");
+        h_diag(1);
+    } else {
+        out_line("usage: diag fault|stall");
+    }
+}
+
+#if IMAGE >= 2
+static void cmd_sweep(int argc, char **argv)
+{
+    if (argc == 0) {
+        out_u32(sweep_start);
+        out_char(' ');
+        out_u32(sweep_stop);
+        out_char(' ');
+        out_u32(sweep_points);
+        out_crlf();
+        return;
+    }
+    /* A zero leaves that value as it is (as DiSlord's firmware takes `sweep 0 0 101`). */
+    uint32_t v[3] = {sweep_start, sweep_stop, sweep_points};
+    if (argc > 3) goto usage;
+    for (int i = 0; i < argc; i++) {
+        uint32_t x;
+        if (!parse_u32(argv[i], &x)) goto usage;
+        if (x) v[i] = x;
+    }
+    if (v[0] < H_MIN_HZ || v[1] > H_MAX_HZ || v[0] > v[1] || v[2] < 1 || v[2] > H_MAX_POINTS) goto usage;
+    sweep_start = v[0];
+    sweep_stop = v[1];
+    sweep_points = (uint16_t)v[2];
+    return;
+usage:
+    out_line("usage: sweep {start(Hz)} [stop(Hz)] [points]");
+}
+
+static void cmd_scan(int argc, char **argv)
+{
+    uint32_t start, stop, points = H_MAX_POINTS, mask = 0;
+    if (argc < 2 || argc > 4 || !parse_u32(argv[0], &start) || !parse_u32(argv[1], &stop) ||
+        (argc > 2 && !parse_u32(argv[2], &points)) || (argc > 3 && !parse_u32(argv[3], &mask)))
+        goto usage;
+    if (start < H_MIN_HZ || stop > H_MAX_HZ || start > stop || points < 1 || points > H_MAX_POINTS || mask > MASK_KNOWN)
+        goto usage;
+    if (run_scan(start, stop, (uint16_t)points, mask) < 0) out_line("scan: the receiver didn't answer");
+    return;
+usage:
+    out_line("usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]");
+}
+
+static void cmd_frequencies(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    for (uint16_t i = 0; i < meas_points; i++) {
+        out_u32(freqs[i]);
+        out_crlf();
+    }
+}
+
+static void cmd_data(int argc, char **argv)
+{
+    uint32_t sel = 0;
+    if (argc > 1 || (argc == 1 && !parse_u32(argv[0], &sel))) sel = 99;
+    if (sel <= 1) {
+        for (uint16_t i = 0; i < meas_points; i++) {
+            out_fixed(meas[sel][i][0], 9);
+            out_char(' ');
+            out_fixed(meas[sel][i][1], 9);
+            out_crlf();
+        }
+        return;
+    }
+#if IMAGE >= 3
+    if (sel >= 2 && sel < 2 + CAL_N) {
+        for (uint16_t i = 0; i < cal_points; i++) {
+            out_fixed(cal[sel - 2][i][0], 9);
+            out_char(' ');
+            out_fixed(cal[sel - 2][i][1], 9);
+            out_crlf();
+        }
+        return;
+    }
+#endif
+    out_line("usage: data [array]");
+}
+
+static void cmd_pause(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    paused = true;
+}
+
+static void cmd_resume(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    paused = false;
+}
+
+static void cmd_settle(int argc, char **argv)
+{
+    uint32_t v = 0;
+    if (argc > 1 || (argc == 1 && (!parse_u32(argv[0], &v) || v < 1 || v > 50))) {
+        out_line("usage: settle [blocks of 1 ms, 1 to 50]");
+        return;
+    }
+    out_u32(h_settle_blocks(v));
+    out_crlf();
+}
+#endif
+
+#if IMAGE >= 3
+static void cal_status(void)
+{
+    bool any = false;
+    for (int k = 0; k < CAL_N; k++) {
+        if (!(cal_taken & (1u << k))) continue;
+        if (any) out_char(' ');
+        out_str(cal_names[k]);
+        any = true;
+    }
+    if (cal_applied) {
+        if (any) out_char(' ');
+        out_str("cal'ed");
+        any = true;
+    }
+    if (!any) out_str("none");
+    out_crlf();
+}
+
+static void cal_done(void)
+{
+    uint8_t need = (1u << CAL_LOAD) | (1u << CAL_OPEN) | (1u << CAL_SHORT);
+    if ((cal_taken & need) != need) {
+        out_line("cal done: the calibration needs open, short and load");
+        return;
+    }
+    for (uint16_t i = 0; i < cal_points; i++) {
+        struct cal_terms t;
+        if (!cal_one_port(cx(cal[CAL_OPEN][i]), cx(cal[CAL_SHORT][i]), cx(cal[CAL_LOAD][i]), &t)) {
+            out_line("cal done: open, short and load read too much alike");
+            return;
+        }
+    }
+    for (uint16_t i = 0; i < cal_points; i++) {
+        struct cal_terms t;
+        cal_one_port(cx(cal[CAL_OPEN][i]), cx(cal[CAL_SHORT][i]), cx(cal[CAL_LOAD][i]), &t);
+        if (cal_taken & (1u << CAL_ISOLN)) t.ex = cx(cal[CAL_ISOLN][i]);
+        if (cal_taken & (1u << CAL_THRU)) t.et = c_sub(cx(cal[CAL_THRU][i]), t.ex);
+        const struct cplx *v[5] = {&t.e00, &t.e11, &t.delta, &t.et, &t.ex};
+        for (int k = 0; k < 5; k++) {
+            cal[k][i][0] = (float)v[k]->re;
+            cal[k][i][1] = (float)v[k]->im;
+        }
+    }
+    cal_solved = cal_applied = true;
+}
+
+static void cmd_cal(int argc, char **argv)
+{
+    if (argc == 0) {
+        cal_status();
+        return;
+    }
+    if (argc != 1) goto usage;
+    for (int k = 0; k < CAL_N; k++) {
+        if (strcmp(argv[0], cal_names[k]) != 0) continue;
+        if (cal_solved) {
+            /* Measuring again after `cal done` starts a new calibration. */
+            cal_solved = cal_applied = false;
+            cal_taken = 0;
+        }
+        if (cal_taken && (cal_start != sweep_start || cal_stop != sweep_stop || cal_points != sweep_points)) {
+            out_str("cal ");
+            out_str(cal_names[k]);
+            out_line(": the sweep changed since the last standard: cal reset first");
+            return;
+        }
+        cal_start = sweep_start;
+        cal_stop = sweep_stop;
+        cal_points = sweep_points;
+        for (uint16_t i = 0; i < cal_points; i++) {
+            float s11[2], s21[2];
+            if (h_measure(point_hz(cal_start, cal_stop, cal_points, i), s11, s21) != 0) {
+                out_str("cal ");
+                out_str(cal_names[k]);
+                out_line(": the receiver didn't answer");
+                return;
+            }
+            const float *v = (k == CAL_THRU || k == CAL_ISOLN) ? s21 : s11;
+            cal[k][i][0] = v[0];
+            cal[k][i][1] = v[1];
+            if (h_stop_requested()) {
+                out_str("cal ");
+                out_str(cal_names[k]);
+                out_line(": stopped; the standard isn't taken");
+                return;
+            }
+        }
+        cal_taken |= (uint8_t)(1u << k);
+        return;
+    }
+    if (strcmp(argv[0], "done") == 0) {
+        cal_done();
+    } else if (strcmp(argv[0], "reset") == 0) {
+        cal_taken = 0;
+        cal_solved = cal_applied = false;
+    } else if (strcmp(argv[0], "on") == 0) {
+        if (cal_solved) cal_applied = true;
+        else out_line("cal on: no calibration to switch on");
+    } else if (strcmp(argv[0], "off") == 0) {
+        cal_applied = false;
+    } else {
+        goto usage;
+    }
+    return;
+usage:
+    out_line("usage: cal [load|open|short|thru|isoln|done|reset|on|off]");
+}
+#endif
+
+const struct shell_cmd h_commands[] = {
+    {"help", "usage: help", cmd_help},
+    {"version", "usage: version", cmd_version},
+    {"info", "usage: firmware and board info", cmd_info},
+    {"SN", "usage: MCU unique ID", cmd_sn},
+    {"vbat", "usage: battery voltage in mV", cmd_vbat},
+    {"reset", "usage: reset [dfu]", cmd_reset},
+    {"diag", "usage: diag fault|stall: test the watchdog (either restarts the analyser)", cmd_diag},
+#if IMAGE >= 2
+    {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},
+    {"scan", "usage: scan {start(Hz)} {stop(Hz)} [points] [outmask: 1 freq, 2 S11, 4 S21, 8 raw]", cmd_scan},
+    {"frequencies", "usage: frequencies", cmd_frequencies},
+    {"data", "usage: data [0|1]: the last scan's S11 or S21", cmd_data},
+    {"pause", "usage: pause", cmd_pause},
+    {"resume", "usage: resume", cmd_resume},
+    {"settle", "usage: settle [blocks of 1 ms]", cmd_settle},
+#endif
+#if IMAGE >= 3
+    {"cal", "usage: cal [load|open|short|thru|isoln|done|reset|on|off]", cmd_cal},
+#endif
+    {NULL, NULL, NULL},
+};
+
+void commands_h_init(void)
+{
+#if IMAGE >= 2
+    (void)paused;
+#endif
+    shell_init(h_commands);
+}

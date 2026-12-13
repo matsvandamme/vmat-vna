@@ -1,0 +1,120 @@
+/* A simulated NanoVNA-H behind h_engine.h, for the host tests: a device on each port (open,
+ * short, load, a through, an antenna with a dip, or nothing) seen through a receiver with error
+ * terms of its own, so a calibration has something to take out. */
+#include "h_stub_engine.h"
+
+#include <math.h>
+#include <string.h>
+#include <time.h>
+
+#include "../src/h/h_engine.h"
+
+enum h_stub_dut h_stub_dut = H_DUT_LOAD;
+bool h_stub_errors = true;
+bool h_stub_fail;
+long h_stub_measurements;
+int h_stub_restarts, h_stub_dfu;
+bool (*h_stub_stop_hook)(void);
+
+static uint32_t settle = 2;
+
+uint32_t h_settle_blocks(uint32_t set)
+{
+    if (set) settle = set;
+    return settle;
+}
+
+/* Complex numbers in doubles, the simulation's own. */
+typedef struct {
+    double re, im;
+} z;
+static z zadd(z a, z b) { return (z){a.re + b.re, a.im + b.im}; }
+static z zsub(z a, z b) { return (z){a.re - b.re, a.im - b.im}; }
+static z zmul(z a, z b) { return (z){a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re}; }
+static z zdiv(z a, z b)
+{
+    double d = b.re * b.re + b.im * b.im;
+    return (z){(a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d};
+}
+static z zpolar(double r, double ph) { return (z){r * cos(ph), r * sin(ph)}; }
+
+/* What is on the ports at f: S11 and S21. */
+static void device(double f, z *s11, z *s21)
+{
+    *s21 = (z){0, 0};
+    switch (h_stub_dut) {
+    case H_DUT_OPEN: *s11 = (z){1, 0}; break;
+    case H_DUT_SHORT: *s11 = (z){-1, 0}; break;
+    case H_DUT_LOAD: *s11 = (z){0, 0}; break;
+    case H_DUT_THRU:
+        *s11 = (z){0, 0};
+        *s21 = zpolar(1, -2 * M_PI * f * 1e-9);  /* 1 ns of cable */
+        break;
+    case H_DUT_ANTENNA: {
+        /* A dip at 868 MHz: |S11| from 0.9 down to 0.1. */
+        double x = (f - 868e6) / 30e6;
+        *s11 = zpolar(0.1 + 0.8 * (x * x / (1 + x * x)), atan(x));
+        break;
+    }
+    default: *s11 = (z){0, 0}; break;
+    }
+}
+
+int h_measure(uint32_t freq, float s11[2], float s21[2])
+{
+    if (h_stub_fail || freq < H_MIN_HZ || freq > H_MAX_HZ) return -1;
+    h_stub_measurements++;
+    double f = freq;
+    z g, t;
+    device(f, &g, &t);
+    z m11 = g, m21 = t;
+    if (h_stub_errors) {
+        /* The raw readings of an H are small (a load about 0.015): a bridge that loses most of the
+         * signal, with directivity, source match and tracking that wander with frequency. */
+        double u = f / 1.5e9;
+        z e00 = zpolar(0.015 + 0.01 * u, 1.0 + 3 * u);
+        z e11 = zpolar(0.05 + 0.1 * u, -0.5 + 2 * u);
+        z e10e01 = zpolar(0.4 - 0.2 * u, -2 * M_PI * f * 2e-9);
+        z et = zpolar(0.3 - 0.1 * u, -2 * M_PI * f * 3e-9);
+        z ex = zpolar(0.001, 0.3);
+        z one = {1, 0};
+        z denom = zsub(one, zmul(e11, g));
+        m11 = zadd(e00, zdiv(zmul(e10e01, g), denom));
+        m21 = zadd(ex, zdiv(zmul(et, t), denom));
+    }
+    s11[0] = (float)m11.re;
+    s11[1] = (float)m11.im;
+    s21[0] = (float)m21.re;
+    s21[1] = (float)m21.im;
+    return 0;
+}
+
+void h_hw_report(char *out, size_t n) { strncpy(out, "si5351 ok, tlv320aic3204 ok, i2s ok (simulated)", n - 1), out[n - 1] = 0; }
+
+uint32_t h_millis(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+uint32_t h_battery_mv(void) { return 4012; }
+void h_uid(char out[25]) { strcpy(out, "0123456789ABCDEF01234567"); }
+uint32_t h_idcode(void) { return 0x20006448u; }
+uint32_t h_flash_kb(void) { return 128; }
+bool h_stop_requested(void) { return h_stub_stop_hook && h_stub_stop_hook(); }
+void h_led(bool on) { (void)on; }
+const char *h_reset_cause(void) { return "power-on"; }
+size_t h_last_end(char *out, size_t n)
+{
+    if (n) out[0] = 0;
+    return 0;
+}
+
+void h_restart(bool dfu)
+{
+    h_stub_restarts++;
+    if (dfu) h_stub_dfu++;
+}
+
+void h_diag(int what) { (void)what; }

@@ -1,6 +1,7 @@
-# Builds the open firmware for the NanoVNA-F V2.
+# Builds the open firmware for the NanoVNA-F V2, and for the NanoVNA-H.
 #
-#   make            the images: build/firmware/image1/update.bin, image2/ to image5/, checked
+#   make            the images: build/firmware/image1/update.bin, image2/ to image5/, checked, and
+#                   the H's: build/firmware/h-image1/firmware.bin to h-image3/ (docs/h-firmware.md)
 #   make test       the host tests (firmware/test.sh)
 #   make clean
 #
@@ -47,10 +48,11 @@ SOURCES_4 := $(SOURCES_3) src/target/flash.c src/common/storage.c
 SOURCES_5 := $(SOURCES_4) src/common/plot.c src/common/ui.c src/common/drive.c src/common/files.c src/target/touch.c src/target/spiflash.c
 HEADERS := $(wildcard src/common/*.h src/target/*.h)
 
-.PHONY: all test clean
+.PHONY: all h test clean
 # Keep the ELF files (with their symbols) next to the images.
 .SECONDARY:
-all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin $(OUT)/image3/update.bin $(OUT)/image4/update.bin $(OUT)/image5/update.bin
+all: $(OUT)/image1/update.bin $(OUT)/image2/update.bin $(OUT)/image3/update.bin $(OUT)/image4/update.bin $(OUT)/image5/update.bin h
+h: $(OUT)/h-image1/firmware.bin $(OUT)/h-image2/firmware.bin $(OUT)/h-image3/firmware.bin
 
 $(OPENCM3)/lib/libopencm3_stm32f1.a:
 	PREFIX=$(PREFIX) TOOLCHAIN_BIN=$(TOOLCHAIN_BIN) tools/fetch-libopencm3.sh
@@ -64,6 +66,33 @@ $(OUT)/image%/update.bin: $(OUT)/image%/firmware.elf tools/check_image.py
 	@python3 tools/check_image.py $@ $< $(NM) || (rm -f $@; exit 1)
 	@$(SIZE) $<
 	@cd $(dir $@) && shasum -a 256 update.bin > update.bin.sha256 && cat update.bin.sha256
+
+# The NanoVNA-H: an STM32F072 (Cortex-M0), its image at the start of the flash for ST's DFU loader.
+# Its USB names say what it is: not SYSJOINT's, and "NanoVNA" in the product for the software.
+H_ARCH := -mcpu=cortex-m0 -mthumb -msoft-float
+H_CFLAGS := $(H_ARCH) -Os -g -std=c11 -Wall -Wextra -Wshadow -Wno-unused-parameter -ffunction-sections -fdata-sections \
+	-fno-common -D_DEFAULT_SOURCE -DSTM32F0 -DNANOVNA_H_BOARD -I$(OPENCM3)/include \
+	-DUSB_VENDOR='"VMAT"' -DUSB_PRODUCT='"NanoVNA-H VMAT open firmware"'
+H_LDFLAGS = $(H_ARCH) -nostartfiles --specs=nano.specs -Wl,--gc-sections -Tld/nanovna-h.ld \
+	-L$(OPENCM3)/lib -L$(OPENCM3)/lib/stm32/f0 -Wl,-Map,$(OUT)/h-image$*.map
+H_LIBS := -lopencm3_stm32f0 -lm
+H_SOURCES := src/common/out.c src/common/shell.c src/common/calibration.c src/h/commands_h.c src/h/dsp_h.c \
+	src/h/si5351_h.c src/h/target/board_h.c src/h/target/hw_h.c src/h/target/engine_h.c src/h/target/main_h.c \
+	src/target/usb_cdc.c src/target/syscalls.c
+H_HEADERS := $(wildcard src/h/*.h src/h/target/*.h) src/common/out.h src/common/shell.h src/common/calibration.h src/target/usb_cdc.h
+
+$(OPENCM3)/lib/libopencm3_stm32f0.a:
+	PREFIX=$(PREFIX) TOOLCHAIN_BIN=$(TOOLCHAIN_BIN) tools/fetch-libopencm3.sh
+
+$(OUT)/h-image%/firmware.elf: $(OPENCM3)/lib/libopencm3_stm32f0.a $(H_HEADERS) ld/nanovna-h.ld Makefile $(H_SOURCES)
+	@mkdir -p $(dir $@)
+	$(CC) $(H_CFLAGS) -DIMAGE=$* $(H_LDFLAGS) -o $@ $(H_SOURCES) $(H_LIBS)
+
+$(OUT)/h-image%/firmware.bin: $(OUT)/h-image%/firmware.elf tools/check_image.py
+	$(OBJCOPY) -O binary $< $@
+	@python3 tools/check_image.py --board h $@ $< $(NM) || (rm -f $@; exit 1)
+	@$(SIZE) $<
+	@cd $(dir $@) && shasum -a 256 firmware.bin > firmware.bin.sha256 && cat firmware.bin.sha256
 
 test:
 	./test.sh

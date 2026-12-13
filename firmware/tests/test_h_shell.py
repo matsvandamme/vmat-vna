@@ -1,0 +1,289 @@
+"""The NanoVNA-H open firmware's shell, compiled for the Mac with a simulated H and served on a
+pseudo-terminal (tests/h_host_shell.c): its replies are checked, and vna.py's driver is run
+against it as it would run against the analyser.
+
+    python3 tests/test_h_shell.py path/to/h_host_shell_1 path/to/h_host_shell_2 path/to/h_host_shell_3
+"""
+import os
+import select
+import subprocess
+import sys
+import time
+import tty
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)
+import vna  # noqa: E402
+
+SERVERS = {}
+PROMPT = b"ch> "
+
+
+class Served(unittest.TestCase):
+    IMAGE = 3
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proc = subprocess.Popen([SERVERS[cls.IMAGE]], stdout=subprocess.PIPE, text=True)
+        cls.port = cls.proc.stdout.readline().strip()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.kill()
+        cls.proc.wait()
+        cls.proc.stdout.close()
+
+    def setUp(self):
+        self.fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY)
+        tty.setraw(self.fd)
+        self.addCleanup(os.close, self.fd)
+        self.talk("\r")
+        self.talk("dut load\r")
+        self.talk("dut errors on\r")
+        self.talk("dut fail off\r")
+
+    def talk(self, text, timeout=10):
+        os.write(self.fd, text.encode())
+        buf = b""
+        end = time.monotonic() + timeout
+        while not buf.endswith(PROMPT):
+            left = end - time.monotonic()
+            self.assertGreater(left, 0, f"no prompt after {text!r}: {buf!r}")
+            if select.select([self.fd], [], [], left)[0]:
+                buf += os.read(self.fd, 65536)
+        return buf
+
+    def lines(self, cmd):
+        """The reply lines of one command, without the echo and the prompt."""
+        out = self.talk(cmd + "\r").decode().split("\r\n")
+        self.assertEqual(out[0], cmd, "the command echoed")
+        self.assertEqual(out[-1], "ch> ")
+        return out[1:-1]
+
+
+class Image3(Served):
+    IMAGE = 3
+
+    def test_identity(self):
+        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i3"])
+        info = dict(line.split(":", 1) for line in self.lines("info"))
+        info = {k.strip(): v.strip() for k, v in info.items()}
+        self.assertEqual(info["Board"], "NanoVNA-H", "the word software knows an H by")
+        self.assertNotIn("[p:", info["Version"], "nothing that reads as DiSlord's firmware")
+        self.assertTrue(info["Firmware"].startswith("VMAT open firmware for the NanoVNA-H, image 3"))
+        self.assertEqual(info["License"], "GPL-3.0-or-later")
+        self.assertIn("Chips", info)
+
+    def test_scan_mask(self):
+        out = self.lines("scan 100000000 900000000 11 7")
+        self.assertEqual(len(out), 11)
+        freqs = [int(line.split()[0]) for line in out]
+        self.assertEqual(freqs, [100000000 + 80000000 * i for i in range(11)])
+        self.assertTrue(all(len(line.split()) == 5 for line in out))
+        self.assertTrue(all(len(line.split()) == 3 for line in self.lines("scan 100000000 900000000 11 3")))
+        self.assertTrue(all(len(line.split()) == 2 for line in self.lines("scan 100000000 900000000 11 4")))
+        self.assertTrue(all(len(line.split()) == 1 for line in self.lines("scan 100000000 900000000 11 1")))
+        # 16 and 32 (DiSlord's electrical delay and S21 offset) are taken and change nothing.
+        self.assertEqual(len(self.lines("scan 100000000 900000000 11 55")), 11)
+
+    def test_silent_scan_then_read_back(self):
+        """As hugen79's firmware: `scan` without a mask answers nothing; `frequencies` and `data`
+        give the scan."""
+        self.assertEqual(self.lines("scan 50000 1500000000 101"), [])
+        freqs = [int(x) for x in self.lines("frequencies")]
+        self.assertEqual((len(freqs), freqs[0], freqs[-1]), (101, 50000, 1500000000))
+        self.assertEqual(len(self.lines("data 0")), 101)
+        self.assertEqual(len(self.lines("data 1")), 101)
+        self.assertEqual(self.lines("data 9"), ["usage: data [array]"])
+
+    def test_refused(self):
+        usage = ["usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]"]
+        for cmd in ("scan 1", "scan 10000 900000000", "scan 900000000 100000000", "scan 100000000 1600000000",
+                    "scan 100000000 900000000 102", "scan 100000000 900000000 0", "scan 100000000 900000000 11 64",
+                    "scan a b", "scan 100000000 900000000 -5"):
+            self.assertEqual(self.lines(cmd), usage, cmd)
+        self.talk("dut fail on\r")
+        self.assertEqual(self.lines("scan 100000000 900000000 11 7"), ["scan: the receiver didn't answer"])
+
+    def test_sweep(self):
+        self.assertEqual(self.lines("sweep 200000000 400000000 51"), [])
+        self.assertEqual(self.lines("sweep"), ["200000000 400000000 51"])
+        # Zeros leave a value as it is: DiSlord's `sweep 0 0 101`.
+        self.lines("sweep 0 0 101")
+        self.assertEqual(self.lines("sweep"), ["200000000 400000000 101"])
+        self.lines("sweep 300000000")
+        self.assertEqual(self.lines("sweep"), ["300000000 400000000 101"])
+        self.assertEqual(self.lines("sweep 500000000 400000000"), ["usage: sweep {start(Hz)} [stop(Hz)] [points]"])
+        self.assertEqual(self.lines("sweep"), ["300000000 400000000 101"])
+        # A scan doesn't move it.
+        self.lines("scan 100000000 900000000 11 1")
+        self.assertEqual(self.lines("sweep"), ["300000000 400000000 101"])
+
+    def test_ctrl_c_stops_a_scan(self):
+        os.write(self.fd, b"scan 50000 1500000000 101 7\r\x03")
+        buf = b""
+        end = time.monotonic() + 10
+        while not buf.endswith(PROMPT) and time.monotonic() < end:
+            if select.select([self.fd], [], [], 1)[0]:
+                buf += os.read(self.fd, 65536)
+        points = [line for line in buf.decode().split("\r\n")[1:-1]]
+        self.assertLess(len(points), 101, "stopped before the end")
+        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i3"], "and the shell in step afterwards")
+
+    def calibrate(self, start=100000000, stop=900000000, points=101, isoln=True):
+        self.lines(f"sweep {start} {stop} {points}")
+        self.lines("cal reset")
+        for dut, step in (("open", "open"), ("short", "short"), ("load", "load"), ("thru", "thru")) + ((("none", "isoln"),) if isoln else ()):
+            self.talk(f"dut {dut}\r")
+            self.assertEqual(self.lines(f"cal {step}"), [], step)
+        self.assertEqual(self.lines("cal done"), [])
+
+    def readings(self, cmd):
+        return [[complex(float(a), float(b)) for a, b in zip(line.split()[1::2], line.split()[2::2])] for line in self.lines(cmd)]
+
+    def test_calibration(self):
+        self.calibrate()
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln cal'ed"])
+        for dut, s11, s21 in (("load", 0, 0), ("open", 1, 0), ("short", -1, 0)):
+            self.talk(f"dut {dut}\r")
+            for r, t in self.readings("scan 100000000 900000000 21 7"):
+                self.assertAlmostEqual(abs(r - s11), 0, places=4, msg=dut)
+                self.assertAlmostEqual(abs(t - s21), 0, places=4, msg=dut)
+        # The through it was calibrated with reads 1: its cable is part of the calibration.
+        self.talk("dut thru\r")
+        for r, t in self.readings("scan 100000000 900000000 21 7"):
+            self.assertAlmostEqual(abs(t - 1), 0, places=4)
+        # Between the calibration's points: interpolated, close.
+        self.talk("dut antenna\r")
+        raw = self.readings("scan 100000001 899999999 7 15")
+        corrected = self.readings("scan 100000001 899999999 7 7")
+        self.assertTrue(all(abs(c[0]) < 1.01 for c in corrected))
+        self.assertNotEqual(raw, corrected, "mask 8: raw")
+        # Outside it: zeros, so a corrected scan can't pass for a measurement.
+        self.assertEqual(self.readings("scan 950000000 1000000000 3 3"), [[0j]] * 3)
+        # Off and on.
+        self.lines("cal off")
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln"])
+        self.assertEqual(self.readings("scan 100000001 899999999 7 3"), [[r[0]] for r in raw])
+        self.lines("cal on")
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln cal'ed"])
+
+    def test_calibration_refusals(self):
+        self.lines("cal reset")
+        self.assertEqual(self.lines("cal"), ["none"])
+        self.assertEqual(self.lines("cal on"), ["cal on: no calibration to switch on"])
+        self.lines("sweep 100000000 900000000 51")
+        self.talk("dut open\r")
+        self.lines("cal open")
+        self.assertEqual(self.lines("cal done"), ["cal done: the calibration needs open, short and load"])
+        self.lines("sweep 100000000 800000000 51")
+        self.assertEqual(self.lines("cal short"), ["cal short: the sweep changed since the last standard: cal reset first"])
+        self.lines("sweep 100000000 900000000 51")
+        self.talk("dut open\r")  # an "open" as the short and the load too: nothing to solve
+        self.lines("cal short")
+        self.lines("cal load")
+        self.assertEqual(self.lines("cal done"), ["cal done: open, short and load read too much alike"])
+        self.assertEqual(self.lines("cal bogus"), ["usage: cal [load|open|short|thru|isoln|done|reset|on|off]"])
+
+    def test_calibration_data_arrays(self):
+        self.calibrate(points=11)
+        self.assertEqual(len(self.lines("data 2")), 11, "e00")
+        self.assertEqual(len(self.lines("data 6")), 11, "ex")
+
+    def test_reset(self):
+        self.assertEqual(self.lines("dut restarts"), ["0 0"])
+        self.assertEqual(self.lines("reset dfu"), ["Performing reset to DFU mode"])
+        self.lines("reset")
+        self.assertEqual(self.lines("dut restarts"), ["2 1"])
+        self.assertEqual(self.lines("reset now"), ["usage: reset [dfu]"])
+
+    def test_vbat_and_serial(self):
+        self.assertEqual(self.lines("vbat"), ["4012 mV"])
+        self.assertEqual(len(self.lines("SN")[0]), 24)
+
+
+class Image1(Served):
+    IMAGE = 1
+
+    def test_no_measurement(self):
+        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i1"])
+        self.assertEqual(self.lines("scan 100000000 900000000 11 7"), ["scan?"])
+        info = self.lines("info")
+        self.assertFalse(any(line.startswith("Chips") for line in info))
+        self.assertEqual(self.lines("reset dfu"), ["Performing reset to DFU mode"])
+
+
+class Image2(Served):
+    IMAGE = 2
+
+    def test_raw_only(self):
+        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i2"])
+        self.assertEqual(len(self.lines("scan 100000000 900000000 11 7")), 11)
+        self.assertEqual(self.lines("cal"), ["cal?"])
+
+
+class VnaPy(Served):
+    """vna.py's driver against image 3, as against the analyser."""
+    IMAGE = 3
+
+    def setUp(self):
+        super().setUp()
+        self.talk("cal reset\r")
+        self.vna = vna.NanoVNA(self.port)
+        self.addCleanup(self.vna.close)
+
+    def test_identity(self):
+        v = self.vna
+        self.assertEqual(v.identity["model"], vna.MODEL_H)
+        self.assertEqual(v.identity["firmware"], "open-h-0.1.0-i3")
+        self.assertTrue(v.is_h and v.open_h and not v.dislord)
+        self.assertEqual(v.raw_family, "open")
+        self.assertIsNone(v.open_firmware_image, "none of the F V2's open-firmware commands")
+        self.assertTrue(v.has_device_isolation)
+        self.assertAlmostEqual(v.battery_volts(), 4.012)
+
+    def test_sweeps(self):
+        s = self.vna.sweep(100e6, 900e6, 201, raw=True)
+        self.assertEqual(len(s.freqs), 201)
+        self.assertEqual((s.freqs[0], s.freqs[-1]), (100000000, 900000000))
+        self.assertEqual(len(set(s.freqs)), 201, "segments meet without a repeated point")
+        self.assertTrue(all(0.005 < abs(g) < 0.05 for g in s.s11), "a load's raw readings, as an H's")
+        self.assertEqual(s.firmware, "open")
+
+    def test_device_calibration(self):
+        v = self.vna
+        steps = (("open", "open"), ("short", "short"), ("load", "load"), ("thru", "through"), ("none", "isolation"))
+        for i, (dut, standard) in enumerate(steps):
+            self.talk(f"dut {dut}\r")
+            v.device_calibration_step(standard, 200e6, 800e6, 101, first=i == 0)
+        self.assertEqual(v.finish_device_calibration(200e6, 800e6, 101), None)
+        self.assertEqual(sorted(v.device_calibration()), ["isoln", "load", "open", "short", "thru"])
+        self.talk("dut load\r")
+        s = v.sweep(200e6, 800e6, 101)
+        self.assertTrue(all(abs(g) < 1e-4 for g in s.s11), "a load reads 0 after the analyser's calibration")
+        raw = v.sweep(200e6, 800e6, 101, raw=True)
+        self.assertTrue(all(abs(g) > 0.005 for g in raw.s11), "raw=True leaves it out")
+        self.assertEqual(v.finish_device_calibration(200e6, 800e6, 101, slot=0),
+                         "this firmware keeps its calibration until power-off and has no slots yet")
+        with self.assertRaises(vna.DeviceRefused):
+            v.save(1)
+        with self.assertRaises(vna.DeviceRefused):
+            v.recall(1)
+        with self.assertRaises(vna.DeviceRefused):
+            v.update(b"\0" * 2048)
+
+    def test_left_as_found(self):
+        self.talk("sweep 300000000 600000000 51\r")
+        v = vna.NanoVNA(self.port)
+        v.sweep(100e6, 900e6, 101, raw=True)
+        v.sweep(100e6, 900e6, 101)
+        v.close()
+        self.assertEqual(self.lines("sweep"), ["300000000 600000000 51"])
+
+
+if __name__ == "__main__":
+    for i, path in enumerate(sys.argv[1:4], 1):
+        SERVERS[i] = path
+    sys.argv[1:] = sys.argv[4:]
+    unittest.main(verbosity=1)
