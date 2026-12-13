@@ -29,7 +29,7 @@ VMAT VNA is three things that work together:
 
 - **A native Mac app** that finds the analyser on USB, sweeps it, and shows return loss, SWR, impedance, S21 and a Smith chart, with markers, calibration, tuning, comparison and logging.
 - **A command-line tool, a Python library, an MCP server and a local JSON API**, so scripts and AI assistants can measure too.
-- **An open firmware for the analyser itself**, faster and quieter than the stock one, with a touch-screen interface of its own and updates over USB.
+- **An open firmware for the F V2 itself**, faster and quieter than the stock one, with a touch-screen interface of its own and updates over USB.
 
 The app and the tools work with the F V2's stock firmware 0.6.0 as well as with the open one, and with the NanoVNA-H: its 101 points a scan are stitched into longer sweeps, and everything but the firmware updates and the analyser's files works the same. With both plugged in, **Analyser › Connect To** chooses.
 
@@ -37,12 +37,12 @@ The app and the tools work with the F V2's stock firmware 0.6.0 as well as with 
 
 - **Charts that answer the question**: return loss, SWR, S21 gain and phase, group delay, resistance and reactance, |Z| and phase, Q, series L and C, conductance and susceptance, mismatch loss and power delivered, beside a Smith chart (with resistance, reactance, admittance, SWR, return-loss and Q circles to switch on) or a polar chart, with the lowest SWR and the bandwidth below SWR 2 and 1.5 worked out for you.
 - **Markers** by click or drag, up to eight, with large read-outs; one keystroke marks the lowest SWR or the edges of SWR 2.
-- **Calibration** on the Mac (open, short, load and a through, checked as you go) or in the analyser itself, kept in its seven save slots.
+- **Calibration** on the Mac (open, short, load and a through, checked as you go) or in the analyser itself, kept in its save slots (seven on the F V2, five on the H).
 - **Tune** an antenna: a fast, narrow sweep around your band, again and again, telling you which way the dip moves as you trim.
 - **Compare** against kept sweeps or Touchstone files, judge against **limit lines**, and **log** a reading over time to CSV.
 - **Read-outs for filters, cables and components**: insertion loss, bandwidths and Q; a cable's length and loss and the reflections along it; a part's impedance, L or C and Q.
 - **Demo mode** with a simulated analyser, to try everything without one.
-- **Firmware updates** from the app: over USB with the open firmware, through the analyser's drive with any other. The app tells you when a new release is out.
+- **Firmware updates** for the F V2 from the app: over USB with the open firmware, through the analyser's drive with any other. The app tells you when a new release is out.
 
 ## Getting started
 
@@ -53,7 +53,7 @@ The app and the tools work with the F V2's stock firmware 0.6.0 as well as with 
    brew install --cask vmat-vna
    ```
 2. Open it. The app is signed without a paid Apple developer certificate, so the first time macOS asks: right-click it, choose **Open**, then **Open** again.
-3. Plug the analyser in. The app finds it, connects and runs a first sweep. **Help › VMAT VNA Help** describes every feature, and a short tour runs on the first launch.
+3. Plug the analyser in, an F V2 or an H. The app finds it, connects and runs a first sweep. **Help › VMAT VNA Help** describes every feature, and a short tour runs on the first launch.
 
 > [!TIP]
 > No analyser at hand? **Analyser › Demo Mode** connects a simulated one with an antenna, a filter, a cable or a load on its port.
@@ -74,9 +74,9 @@ GitHub builds the app and the firmware and runs every test on each push to `main
   <img src="docs/images/analyser-smith.png" alt="The open firmware's Smith chart with SWR circles and the marker's readings" width="400" />
 </p>
 
-A new firmware for the analyser, written from scratch ([firmware/](firmware/README.md)). On its own screen it shows the sweep as two plots or a Smith chart, with markers, and a touch menu covers range, points, calibration, save slots and averaging. It saves sweeps as Touchstone files on the analyser's drive, and takes updates over USB without the button.
+A new firmware for the NanoVNA-F V2, written from scratch ([firmware/](firmware/README.md)). On its own screen it shows the sweep as two plots or a Smith chart, with markers, and a touch menu covers range, points, calibration, save slots and averaging. It saves sweeps as Touchstone files on the analyser's drive, and takes updates over USB without the button.
 
-Measured against the stock 0.6.0 on the same analyser, with the same cables ([details](firmware/bench/2026-12-12-compare/README.md)):
+Measured against the stock 0.6.0 on the same F V2, with the same cables ([details](firmware/bench/2026-12-12-compare/README.md)):
 
 | | 1 – 130 MHz | 140 – 1000 MHz | 1 – 3 GHz |
 |---|---|---|---|
@@ -97,10 +97,11 @@ Measured against the stock 0.6.0 on the same analyser, with the same cables ([de
 Python 3 with the standard library only, on macOS or Linux. While the app is running, `vna.py` works through it.
 
 ```sh
+python3 vna.py ports                             # the analysers on USB
 python3 vna.py sweep --start 800M --stop 900M --points 201 -o antenna.s1p
 python3 vna.py watch --freq 868M                 # live readings until Ctrl-C
 python3 vna.py capture screen.png                # the analyser's own screen
-python3 vna.py update open-firmware-update.bin   # install firmware over USB
+python3 vna.py update open-firmware-update.bin   # install firmware over USB (F V2)
 ```
 
 ```python
@@ -117,5 +118,5 @@ with open_vna() as vna:
 
 - [VMAT VNA in detail](docs/guide.md): every feature, keyboard shortcuts, the command line, the MCP tools and the API endpoints
 - [The open firmware](firmware/README.md): what each image does, building it, and the [comparison with the stock firmware](firmware/bench/2026-12-12-compare/README.md)
-- [The board](docs/firmware-hardware.md) (receiver, synthesizers, display, storage and the bench results) and [the study](docs/firmware-study.md) (the recovery path and the pin map)
-- [The device protocol](docs/device-protocol.md), as measured
+- [The F V2's board](docs/firmware-hardware.md) (receiver, synthesizers, display, storage and the bench results) and [the study](docs/firmware-study.md) (the recovery path and the pin map)
+- [The device protocol](docs/device-protocol.md) of both analysers, as measured
