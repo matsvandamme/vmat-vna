@@ -601,14 +601,19 @@ static void cmd_touch(int argc, char **argv)
 }
 
 /* `traces [top] [bottom]`: what the sweep view's two plots show (s11db, swr, s11phase, r, x, s21db,
- * s21phase); without words it prints them. */
+ * s21phase, delay, z, zphase, q, l, c, g, b, mismatch, power); without words it prints them. */
 static void cmd_traces(int argc, char **argv)
 {
     for (int slot = 0; slot < argc && slot < 2; slot++) {
         int f = 0;
         while (f < PLOT_FORMATS && strcmp(argv[slot], plot_format_names[f]) != 0) f++;
         if (f == PLOT_FORMATS || argc > 2) {
-            out_line("usage: traces [s11db|swr|s11phase|r|x|s21db|s21phase] [the same, for the lower plot]");
+            out_str("usage: traces [");
+            for (int k = 0; k < PLOT_FORMATS; k++) {
+                if (k) out_char('|');
+                out_str(plot_format_names[k]);
+            }
+            out_line("] [the same, for the lower plot]");
             return;
         }
     }
@@ -622,6 +627,36 @@ static void cmd_traces(int argc, char **argv)
         out_char(' ');
         out_line(plot_format_names[plot_format(1)]);
     }
+}
+
+/* `smith [layer on|off ...]`: the Smith chart's layers (halves, r, x, g, b, swr, rl, q); without
+ * words it prints those that are on. */
+static void cmd_smith(int argc, char **argv)
+{
+    uint8_t l = plot_smith_layers();
+    if (argc % 2) goto usage;
+    for (int i = 0; i < argc; i += 2) {
+        int k = 0;
+        while (k < PLOT_LAYERS && strcmp(argv[i], plot_layer_names[k]) != 0) k++;
+        bool on = strcmp(argv[i + 1], "on") == 0;
+        if (k == PLOT_LAYERS || (!on && strcmp(argv[i + 1], "off") != 0)) goto usage;
+        l = (uint8_t)(on ? l | (1u << k) : l & ~(1u << k));
+    }
+    if (argc) {
+        plot_set_smith_layers(l);
+        return;
+    }
+    bool any = false;
+    for (int k = 0; k < PLOT_LAYERS; k++) {
+        if (!((l >> k) & 1)) continue;
+        if (any) out_char(' ');
+        out_str(plot_layer_names[k]);
+        any = true;
+    }
+    out_line(any ? "" : "none");
+    return;
+usage:
+    out_line("usage: smith [halves|r|x|g|b|swr|rl|q on|off] ...");
 }
 
 /* `marker`: each marker that is on, as "n index frequency" (the point on the sweep shown, -1 when
@@ -708,8 +743,12 @@ static void cmd_trace(int argc, char **argv)
             enum plot_format f = plot_format(slot);
             out_u32((uint32_t)slot);
             out_str(f == PLOT_FORMAT_SWR ? " swr" : f == PLOT_FORMAT_S11PHASE || f == PLOT_FORMAT_S21PHASE ? " phase"
-                    : f == PLOT_FORMAT_R ? " r" : f == PLOT_FORMAT_X ? " x" : " logmag");
-            out_line(f >= PLOT_FORMAT_S21DB ? " 1" : " 0");
+                    : f == PLOT_FORMAT_GROUP_DELAY ? " delay" : f == PLOT_FORMAT_S11DB || f == PLOT_FORMAT_S21DB ? " logmag"
+                    : " ");
+            if (f != PLOT_FORMAT_SWR && f != PLOT_FORMAT_S11PHASE && f != PLOT_FORMAT_S21PHASE && f != PLOT_FORMAT_GROUP_DELAY &&
+                f != PLOT_FORMAT_S11DB && f != PLOT_FORMAT_S21DB)
+                out_str(plot_format_names[f]);
+            out_line(plot_format_uses_s21(f) ? " 1" : " 0");
         }
         return;
     }
@@ -724,7 +763,7 @@ static void cmd_trace(int argc, char **argv)
     }
     int slot = (int)t;
     enum plot_format f = plot_format(slot);
-    bool s21 = f >= PLOT_FORMAT_S21DB;
+    bool s21 = plot_format_uses_s21(f);
     const char *w = argv[1];
     if (strcmp(w, "channel") == 0) {
         if (argc != 3 || !number(argv[2], 0, 1, &ch)) {
@@ -754,10 +793,14 @@ static void cmd_trace(int argc, char **argv)
         plot_set_view(PLOT_VIEW_SWEEP);
     } else if (strcmp(w, "smith") == 0) {
         plot_set_view(PLOT_VIEW_SMITH);
-    } else if (!strcmp(w, "linear") || !strcmp(w, "delay") || !strcmp(w, "scale") || !strcmp(w, "refpos") || !strcmp(w, "off")) {
+    } else if (strcmp(w, "delay") == 0) {
+        /* The stock firmware's delay: S21's group delay. */
+        plot_set_format(slot, PLOT_FORMAT_GROUP_DELAY);
+        plot_set_view(PLOT_VIEW_SWEEP);
+    } else if (!strcmp(w, "linear") || !strcmp(w, "scale") || !strcmp(w, "refpos") || !strcmp(w, "off")) {
         out_str("trace: ");
         out_str(w);
-        out_line(" isn't shown by this firmware (formats: logmag, phase, swr, smith; see traces)");
+        out_line(" isn't shown by this firmware (formats: logmag, phase, swr, delay, smith; see traces)");
     } else {
         out_line(usage);
     }
@@ -1114,6 +1157,7 @@ const struct shell_cmd commands[] = {
     {"restart", "usage: restart: start again through the bootloader (it installs update.bin)", cmd_restart},
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
+    {"smith", "usage: smith [layer on|off] ...: the Smith chart's layers", cmd_smith},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}]", cmd_marker},
     {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
     {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},

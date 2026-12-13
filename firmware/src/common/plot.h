@@ -38,18 +38,43 @@
 enum plot_view { PLOT_VIEW_SWEEP, PLOT_VIEW_SMITH, PLOT_VIEWS };
 extern const char *const plot_view_names[PLOT_VIEWS];
 
-/* What each of the sweep view's two plots shows. |S11| dB, SWR and the phases have fixed scales;
- * R, X and |S21| dB scale themselves to the sweep. */
+/* What each of the sweep view's two plots shows: the quantities VMAT VNA's charts have. |S11|
+ * dB, SWR, the phases and the power delivered have fixed scales; the others scale themselves to
+ * the sweep. The ten from 0.5.10 come after the first seven, so kept settings keep their meaning.
+ * L and C are the series part the reactance is (where it is of that sign; 0 elsewhere), G and B
+ * the admittance in mS, the group delay from S21's phase over two points each side. */
 enum plot_format {
     PLOT_FORMAT_S11DB, PLOT_FORMAT_SWR, PLOT_FORMAT_S11PHASE, PLOT_FORMAT_R, PLOT_FORMAT_X,
-    PLOT_FORMAT_S21DB, PLOT_FORMAT_S21PHASE, PLOT_FORMATS,
+    PLOT_FORMAT_S21DB, PLOT_FORMAT_S21PHASE,
+    PLOT_FORMAT_GROUP_DELAY, PLOT_FORMAT_Z, PLOT_FORMAT_ZPHASE, PLOT_FORMAT_Q, PLOT_FORMAT_L, PLOT_FORMAT_C,
+    PLOT_FORMAT_G, PLOT_FORMAT_B, PLOT_FORMAT_MISMATCH, PLOT_FORMAT_POWER, PLOT_FORMATS,
 };
 extern const char *const plot_format_names[PLOT_FORMATS];   /* for the shell: "s11db" ... */
 extern const char *const plot_format_labels[PLOT_FORMATS];  /* for the menu: "|S11| dB" ... */
+/* The menu's four groups of formats, as VMAT VNA's chart menus have them: Reflection,
+ * Impedance, Admittance, Transmission; each list ended by PLOT_FORMATS. */
+#define PLOT_FORMAT_GROUPS 4
+extern const char *const plot_format_group_names[PLOT_FORMAT_GROUPS];
+extern const uint8_t plot_format_groups[PLOT_FORMAT_GROUPS][8];
 enum plot_format plot_format(int slot);                     /* slot 0 the upper plot, 1 the lower */
 void plot_set_format(int slot, enum plot_format f);
+/* Whether a format is worked out from S21. */
+bool plot_format_uses_s21(enum plot_format f);
 /* Whether a plot shows S21 (then the analyser's own sweep measures it too). */
 bool plot_needs_s21(void);
+
+/* The Smith chart's layers, as VMAT VNA's: the inductive and capacitive halves tinted, the
+ * circles of constant resistance and the arcs of constant reactance, the admittance grid's
+ * conductance circles and susceptance arcs, SWR circles (1.5, 2, 3), return-loss circles (6, 10,
+ * 15, 20 dB) and arcs of constant Q (0.5, 1, 2, 5). One bit each. */
+enum plot_layer {
+    PLOT_LAYER_HALVES, PLOT_LAYER_R, PLOT_LAYER_X, PLOT_LAYER_G, PLOT_LAYER_B, PLOT_LAYER_SWR, PLOT_LAYER_RL, PLOT_LAYER_Q,
+    PLOT_LAYERS,
+};
+#define PLOT_LAYERS_DEFAULT ((1u << PLOT_LAYER_R) | (1u << PLOT_LAYER_X) | (1u << PLOT_LAYER_SWR))
+extern const char *const plot_layer_names[PLOT_LAYERS];  /* for the shell: "halves", "r", ... */
+uint8_t plot_smith_layers(void);
+void plot_set_smith_layers(uint8_t layers);
 
 /* The sweep on the screen, for a file: how many points, whether raw (uncorrected), and whether
  * every point has S21; then point i as measured (frequency, S11, and S21 or zeros), the electrical

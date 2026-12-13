@@ -59,9 +59,9 @@ class Shell(unittest.TestCase):
 
     def test_framing(self):
         self.assertEqual(self.talk("\r"), b"\r\nch> ", "an empty line: a new prompt")
-        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.9-i2\r\nch> ", "echo, reply, CR LF, prompt")
+        self.assertEqual(self.talk("version\r"), b"version\r\nopen-0.5.10-i2\r\nch> ", "echo, reply, CR LF, prompt")
         self.assertEqual(self.talk("bogus\r"), b"bogus\r\nbogus?\r\nch> ")
-        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.9-i2\r\nch> ", "backspace")
+        self.assertEqual(self.talk("versx\bion\r"), b"versx\b \bion\r\nopen-0.5.10-i2\r\nch> ", "backspace")
 
     def test_a_ctrl_c_stops_a_scan(self):
         # Each point takes 20 ms: 301 points would take six seconds.
@@ -84,7 +84,7 @@ class Shell(unittest.TestCase):
         self.assertTrue(5 < len(points) < 301, f"{len(points)} points before the stop")
         # A Ctrl-C at the prompt, or inside a line, changes nothing.
         self.talk("dut slow 0\r")
-        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.9-i2\r\nch> "))
+        self.assertTrue(self.talk("\x03ver\x03sion\r").endswith(b"version\r\nopen-0.5.10-i2\r\nch> "))
         reply = self.talk("scan 800000000 900000000 11 7\r")
         self.assertEqual(len([l for l in reply.decode().split("\r\n") if len(l.split()) == 5 and not l.startswith("scan")]), 11,
                          "the next scan is whole")
@@ -147,7 +147,7 @@ class Driver(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.vna.identity["model"], "NanoVNA-F_V2")
-        self.assertEqual(self.vna.identity["firmware"], "open-0.5.9-i2")
+        self.assertEqual(self.vna.identity["firmware"], "open-0.5.10-i2")
         self.assertEqual(len(self.vna.identity["serial"]), 24)
         self.assertEqual(self.vna.battery_volts(), 3.91)
         self.assertEqual(self.vna.device_calibration(), [])
@@ -162,7 +162,7 @@ class Driver(unittest.TestCase):
             self.vna.command("scan 800000000 900000000 301 7", timeout=20)
         self.assertLess(time.monotonic() - began, 3, "the scan stopped, rather than running six seconds")
         self.vna.command("dut slow 0")
-        self.assertEqual(self.vna.command("version"), ["open-0.5.9-i2"], "the shell is in step afterwards")
+        self.assertEqual(self.vna.command("version"), ["open-0.5.10-i2"], "the shell is in step afterwards")
         self.assertTrue(self.vna.can_stop_scan)
 
     def test_sweep(self):
@@ -191,7 +191,7 @@ class Image1(unittest.TestCase):
         try:
             with vna.NanoVNA(port) as v:
                 self.assertEqual(v.identity["model"], "NanoVNA-F_V2")
-                self.assertEqual(v.identity["firmware"], "open-0.5.9-i1")
+                self.assertEqual(v.identity["firmware"], "open-0.5.10-i1")
                 self.assertEqual(v.sweep_range(), (50000, 900000000, 101))
                 self.assertEqual(v.device_calibration(), [])
                 self.assertIn("scan?", " ".join(v.command("scan 1000000 2000000 11 7")), "no measuring in image 1")
@@ -247,7 +247,7 @@ class Image3(unittest.TestCase):
             self.assertLess(abs(s21 - t), tolerance, f"{what}: S21 at {f}")
 
     def test_identity(self):
-        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.9-i{self.IMAGE}")
+        self.assertEqual(self.vna.identity["firmware"], f"open-0.5.10-i{self.IMAGE}")
         self.assertEqual(self.vna.device_calibration(), [])
 
     def test_calibration_takes_out_the_error_terms(self):
@@ -803,12 +803,13 @@ class Image5(Image4):
         self.assertIn(s21, self.colours(px, self.LEFT, self.S11_TOP, self.LEFT + 721, self.S11_TOP + self.S11_H), "the S21 trace")
         if SCREENSHOT:
             self.save(px, SCREENSHOT.replace(".png", "-formats.png"))
-        # Through the menu: Display, Top plot, R; the analyser's own sweep then draws R.
+        # Through the menu: Display, Top plot, Impedance, R; the analyser's own sweep then draws R.
         self.calibrate_touch()
         self.press(*self.MENU_TAP)
         self.press(*self.button(2))  # Display
         self.press(*self.button(1))  # Top plot
-        self.press(*self.button(3))  # R
+        self.press(*self.button(1))  # Impedance
+        self.press(*self.button(0))  # R
         self.assertEqual(self.vna.command("traces"), ["r s11phase"])
         self.press(*self.MENU_TAP)  # close
         self.vna.command("traces r s21db")
@@ -816,6 +817,90 @@ class Image5(Image4):
         self.vna.command("dut idle 110")  # its own sweep, with S21 since a plot shows it
         px = self.screen()
         self.assertIn(s21, self.colours(px, self.LEFT, self.SWR_TOP, self.LEFT + 721, self.SWR_TOP + self.SWR_H), "S21 measured by itself")
+
+    def test_more_formats(self):
+        """The ten quantities from 0.5.10, as VMAT VNA's charts have them: each draws a trace in its
+        plot, under its title; the menu has them in the app's four groups."""
+        self.vna.command("dut errors off")
+        self.vna.command("dut antenna")
+        self.vna.command("scan 800000000 940000000 101 7")
+        names = ["delay", "z", "zphase", "q", "l", "c", "g", "b", "mismatch", "power"]
+        usage = " ".join(self.vna.command("traces polar"))
+        for name in names:
+            self.assertIn(name, usage)
+        for top, bottom in zip(names[1::2], names[2::2] + ["s11db"]):
+            self.vna.command(f"traces {top} {bottom}")
+            self.assertEqual(self.vna.command("traces"), [f"{top} {bottom}"])
+            px = self.screen()
+            for y0, h in ((self.S11_TOP, self.S11_H), (self.SWR_TOP, self.SWR_H)):
+                plotted = self.colours(px, self.LEFT + 1, y0 + 1, self.LEFT + 720, y0 + h - 1)
+                self.assertGreater(len(plotted - {0, self.rgb565(60, 60, 60)}), 0, f"{top} {bottom}: a trace")
+            if SCREENSHOT and top == "z":
+                self.save(px, SCREENSHOT.replace(".png", "-z.png"))
+        # The group delay needs S21: through the menu, Display, Top plot, S21, Group delay.
+        self.vna.command("dut thru")
+        self.vna.command("traces s11db swr")
+        self.calibrate_touch()
+        self.press(*self.MENU_TAP)
+        self.press(*self.button(2))  # Display
+        self.press(*self.button(1))  # Top plot
+        self.press(*self.button(3))  # S21, port 2
+        self.press(*self.button(2))  # Group delay
+        self.assertEqual(self.vna.command("traces"), ["delay swr"])
+        self.press(*self.MENU_TAP)  # close
+        self.vna.command("scan 800000000 940000000 101 7")
+        px = self.screen()
+        self.assertIn(self.rgb565(120, 200, 255), self.colours(px, self.LEFT, self.S11_TOP, self.LEFT + 721, self.S11_TOP + self.S11_H),
+                      "the group delay's trace")
+
+    def test_smith_layers(self):
+        """The Smith chart's layers, as VMAT VNA's: from the shell and the menu, kept with the settings."""
+        self.assertEqual(self.vna.command("smith"), ["r x swr"], "the grid and the SWR circles, as before 0.5.10")
+        self.assertIn("usage: smith", " ".join(self.vna.command("smith polar on")))
+        self.assertIn("usage: smith", " ".join(self.vna.command("smith q")))
+        self.vna.command("dut errors off")
+        self.vna.command("dut antenna")
+        self.vna.command("view smith")
+        self.vna.command("scan 800000000 940000000 101 7")
+        cx, cy, r = 232, 244, 208
+        inductive, capacitive = self.rgb565(32, 20, 12), self.rgb565(10, 20, 34)
+        rl, admittance, q, swr = self.rgb565(120, 120, 120), self.rgb565(120, 80, 170), self.rgb565(190, 130, 50), self.rgb565(40, 120, 140)
+        chart = lambda px: self.colours(px, cx - r, cy - r, cx + r + 1, cy + r + 1)
+        px = self.screen()
+        self.assertFalse({inductive, capacitive, rl, admittance, q} & chart(px), "none of the new layers yet")
+        self.assertIn(swr, chart(px))
+        self.vna.command("smith halves on g on b on")
+        self.vna.command("smith rl on q on")
+        self.assertEqual(self.vna.command("smith"), ["halves r x g b swr rl q"])
+        px = self.screen()
+        for colour, what in ((inductive, "the inductive half"), (capacitive, "the capacitive half"), (rl, "return loss"),
+                             (admittance, "the admittance grid"), (q, "Q arcs"), (swr, "SWR")):
+            self.assertIn(colour, chart(px), what)
+        self.assertEqual(px(cx - 100, cy - 10), inductive, "above the line, inductive")
+        self.assertEqual(px(cx - 100, cy + 10), capacitive, "below it, capacitive")
+        self.assertEqual(px(cx - r - 3, cy - 100), 0, "outside the chart, nothing")
+        self.assertIn(q, self.colours(px, 464, 290, 800, 360), "the legend names the Q arcs")
+        if SCREENSHOT:
+            self.save(px, SCREENSHOT.replace(".png", "-smith-layers.png"))
+        self.vna.command("smith swr off r off x off")
+        self.assertEqual(self.vna.command("smith"), ["halves g b rl q"])
+        self.assertNotIn(swr, chart(self.screen()))
+        # The menu: Display, Smith layers (in the Smith view), Q arcs off, Impedance on.
+        self.calibrate_touch()
+        self.press(*self.MENU_TAP)
+        self.press(*self.button(2))  # Display
+        self.press(*self.button(1))  # Smith layers
+        self.press(*self.button(5))  # Q arcs
+        self.press(*self.button(1))  # Impedance
+        self.assertEqual(self.vna.command("smith"), ["halves r x g b rl"])
+        # Kept with the settings, and a power-on brings them back.
+        self.press(*self.button(6))  # Back
+        self.press(*self.button(5))  # Keep settings: where it is in the sweep view too
+        self.press(*self.OK)
+        self.vna.command("smith halves off g off b off rl off swr on")
+        self.vna.command("dut boot")
+        self.assertEqual(self.vna.command("smith"), ["halves r x g b rl"])
+        self.vna.command("smith halves off g off b off rl off swr on")
 
     def markers(self):
         return {int(n): (int(i), int(f)) for n, i, f in (line.split() for line in self.vna.command("marker"))}
@@ -889,7 +974,10 @@ class Image5(Image4):
         self.vna.command("trace 0 swr")
         self.assertEqual(self.vna.command("view"), ["sweep"])
         self.assertIn("two traces", " ".join(self.vna.command("trace 2 logmag")))
-        self.assertIn("isn't shown", " ".join(self.vna.command("trace 0 delay")))
+        self.vna.command("trace 0 delay")  # the stock firmware's delay: S21's group delay
+        self.assertEqual(self.vna.command("traces"), ["delay s21phase"])
+        self.assertEqual(self.vna.command("trace")[0], "0 delay 1")
+        self.assertIn("isn't shown", " ".join(self.vna.command("trace 0 linear")))
         self.assertIn("usage: trace", " ".join(self.vna.command("trace x")))
         self.vna.command("cwfreq 868000000")
         self.assertEqual(self.vna.command("sweep")[0].split()[:2], ["868000000", "868000000"])
@@ -1359,7 +1447,7 @@ class Image5(Image4):
             self.assertEqual(int(n[0]), round(f))
             worst = max(worst, abs(complex(float(n[1]), float(n[2])) - s11))
         self.assertLess(worst, 3e-4, f"S11 within the screen's 1/8192: {worst}")
-        self.assertTrue(text.startswith(b"! VMAT VNA open firmware open-0.5.9-i5"), text[:60])
+        self.assertTrue(text.startswith(b"! VMAT VNA open firmware open-0.5.10-i5"), text[:60])
         self.vna.command("edelay 0")
         # Numbered on; then deleted, its clusters free again; another program's file refused.
         self.assertEqual(self.vna.command("file save"), ["SWEEP002.S2P"])

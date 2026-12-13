@@ -211,14 +211,32 @@ static uint16_t marker_color(int n) { return n == active ? PLOT_MARKER : PLOT_RG
 
 /* ---- the sweep view: two plots, each in one of the formats ---- */
 
-const char *const plot_format_names[PLOT_FORMATS] = {"s11db", "swr", "s11phase", "r", "x", "s21db", "s21phase"};
-const char *const plot_format_labels[PLOT_FORMATS] = {"|S11| dB", "SWR", "S11 phase", "R", "X", "|S21| dB", "S21 phase"};
+const char *const plot_format_names[PLOT_FORMATS] = {
+    "s11db", "swr", "s11phase", "r", "x", "s21db", "s21phase",
+    "delay", "z", "zphase", "q", "l", "c", "g", "b", "mismatch", "power",
+};
+const char *const plot_format_labels[PLOT_FORMATS] = {
+    "|S11| dB", "SWR", "S11 phase", "R", "X", "|S21| dB", "S21 phase",
+    "Group delay", "|Z|", "Z phase", "Q", "L series", "C series", "G", "B", "Mismatch", "Power in",
+};
 static const char *const format_titles[PLOT_FORMATS] = {
     "|S11| in dB", "SWR", "S11 phase in degrees", "R in ohm", "X in ohm", "|S21| in dB", "S21 phase in degrees",
+    "S21 group delay in ns", "|Z| in ohm", "Z phase in degrees", "Q (|X| / R)", "Series L in nH", "Series C in pF",
+    "G in mS", "B in mS", "Mismatch loss in dB", "Power delivered in %",
 };
 static const uint16_t format_colors[PLOT_FORMATS] = {
     PLOT_S11_COLOR, PLOT_SWR_COLOR, PLOT_RGB(230, 120, 230), PLOT_RGB(110, 220, 110),
     PLOT_RGB(255, 150, 60), PLOT_RGB(170, 150, 255), PLOT_RGB(90, 210, 190),
+    PLOT_RGB(120, 200, 255), PLOT_RGB(200, 230, 120), PLOT_RGB(240, 160, 200), PLOT_RGB(255, 190, 90),
+    PLOT_RGB(255, 120, 120), PLOT_RGB(120, 170, 255), PLOT_RGB(190, 140, 255), PLOT_RGB(160, 120, 230),
+    PLOT_RGB(230, 200, 140), PLOT_RGB(140, 230, 170),
+};
+const char *const plot_format_group_names[PLOT_FORMAT_GROUPS] = {"Reflection", "Impedance", "Admittance", "S21, port 2"};
+const uint8_t plot_format_groups[PLOT_FORMAT_GROUPS][8] = {
+    {PLOT_FORMAT_S11DB, PLOT_FORMAT_SWR, PLOT_FORMAT_S11PHASE, PLOT_FORMAT_MISMATCH, PLOT_FORMAT_POWER, PLOT_FORMATS},
+    {PLOT_FORMAT_R, PLOT_FORMAT_X, PLOT_FORMAT_Z, PLOT_FORMAT_ZPHASE, PLOT_FORMAT_Q, PLOT_FORMAT_L, PLOT_FORMAT_C, PLOT_FORMATS},
+    {PLOT_FORMAT_G, PLOT_FORMAT_B, PLOT_FORMATS},
+    {PLOT_FORMAT_S21DB, PLOT_FORMAT_S21PHASE, PLOT_FORMAT_GROUP_DELAY, PLOT_FORMATS},
 };
 static enum plot_format slot_format[2] = {PLOT_FORMAT_S11DB, PLOT_FORMAT_SWR};
 static double scale_top[2], scale_bottom[2];   /* each plot's scale, top and bottom */
@@ -229,13 +247,71 @@ static double seen_lo[2], seen_hi[2];          /* what the sweep spans, for a pl
 static int16_t s21_deg[PLOT_MAX_POINTS];
 
 enum plot_format plot_format(int slot) { return slot_format[slot ? 1 : 0]; }
-bool plot_needs_s21(void) { return slot_format[0] >= PLOT_FORMAT_S21DB || slot_format[1] >= PLOT_FORMAT_S21DB; }
+bool plot_format_uses_s21(enum plot_format f)
+{
+    return f == PLOT_FORMAT_S21DB || f == PLOT_FORMAT_S21PHASE || f == PLOT_FORMAT_GROUP_DELAY;
+}
+bool plot_needs_s21(void) { return plot_format_uses_s21(slot_format[0]) || plot_format_uses_s21(slot_format[1]); }
 
-/* Point i in a format; R and X kept within +-10 kohm (an open is "very high", not a number). */
+static double clamp(double v, double limit) { return v > limit ? limit : v < -limit ? -limit : v; }
+
+/* The points the group delay at i is taken over: two each side, fewer at the ends. */
+static void delay_span(uint16_t i, uint16_t *a, uint16_t *b)
+{
+    *a = i >= 2 ? (uint16_t)(i - 2) : 0;
+    *b = i + 2 < count ? (uint16_t)(i + 2) : (uint16_t)(count ? count - 1 : 0);
+}
+
+/* S21's group delay at point i in ns: minus its phase's turning over the span, each step's
+ * difference taken within +-180 degrees, over 360 times the span's frequency. */
+static double group_delay_ns(uint16_t i)
+{
+    uint16_t a, b;
+    delay_span(i, &a, &b);
+    if (b <= a || step_hz <= 0) return 0;
+    double turn = 0;
+    for (uint16_t k = a; k < b; k++) {
+        double d = (s21_deg[k + 1] - s21_deg[k]) / 100.0;
+        while (d > 180) d -= 360;
+        while (d < -180) d += 360;
+        turn += d;
+    }
+    return clamp(-turn / 360 / (step_hz * (b - a)) * 1e9, 1e6);
+}
+
+/* Point i in a format; R and X kept within +-10 kohm (an open is "very high", not a number), and
+ * the others within limits of their own, for the same reason. */
 static double value_of(enum plot_format f, uint16_t i)
 {
     double g, r, x;
+    if (f >= PLOT_FORMAT_Z && f <= PLOT_FORMAT_C) {
+        plot_impedance((struct cplx){(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE}, &r, &x);
+        double w = TWO_PI * frequency_of(i);
+        switch (f) {
+        case PLOT_FORMAT_Z: return clamp(hypot(r, x), 1e4);
+        case PLOT_FORMAT_ZPHASE: return atan2(x, r) * (360 / TWO_PI);
+        case PLOT_FORMAT_Q: return r > 1e-3 ? clamp(fabs(x) / r, 1000) : 1000;
+        case PLOT_FORMAT_L: return x > 0 && w > 0 ? clamp(x / w * 1e9, 1e5) : 0;
+        default: return x < 0 && w > 0 ? clamp(-1 / (w * x) * 1e12, 1e5) : 0;
+        }
+    }
+    if (f == PLOT_FORMAT_G || f == PLOT_FORMAT_B) {
+        /* Y = (1 - G) / (50 (1 + G)), in mS. */
+        struct cplx gm = {(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE};
+        double dr = 1 + gm.re, di = gm.im, d = dr * dr + di * di, nr = 1 - gm.re, ni = -gm.im;
+        if (d < 1e-12) return f == PLOT_FORMAT_G ? 1000 : 0;
+        double yr = (nr * dr + ni * di) / d / 50 * 1000, yi = (ni * dr - nr * di) / d / 50 * 1000;
+        return clamp(f == PLOT_FORMAT_G ? yr : yi, 1000);
+    }
     switch (f) {
+    case PLOT_FORMAT_GROUP_DELAY:
+        return group_delay_ns(i);
+    case PLOT_FORMAT_MISMATCH:
+        g = magnitude(i);
+        return g * g < 1 - 1e-4 ? -10 * log10(1 - g * g) : 40;
+    case PLOT_FORMAT_POWER:
+        g = magnitude(i);
+        return g < 1 ? (1 - g * g) * 100 : 0;
     case PLOT_FORMAT_S11DB:
         g = magnitude(i);
         return g > 1e-5 ? 20 * log10(g) : -100;
@@ -258,9 +334,44 @@ static double value_of(enum plot_format f, uint16_t i)
     }
 }
 
-static bool has_value(enum plot_format f, uint16_t i) { return f < PLOT_FORMAT_S21DB || s21_db[i] != S21_NONE; }
+/* Whether point i has a value in a format: S21 measured there (and round it, for the delay); a
+ * reactance of the part's sign for L and C. Points without one don't set a scale. */
+static bool has_value(enum plot_format f, uint16_t i)
+{
+    if (f == PLOT_FORMAT_GROUP_DELAY) {
+        uint16_t a, b;
+        delay_span(i, &a, &b);
+        for (uint16_t k = a; k <= b; k++)
+            if (s21_db[k] == S21_NONE) return false;
+        return b > a;
+    }
+    if (plot_format_uses_s21(f)) return s21_db[i] != S21_NONE;
+    if (f == PLOT_FORMAT_L || f == PLOT_FORMAT_C) {
+        double r, x;
+        plot_impedance((struct cplx){(double)gamma_re[i] / GAMMA_ONE, (double)gamma_im[i] / GAMMA_ONE}, &r, &x);
+        return f == PLOT_FORMAT_L ? x > 0 : x < 0;
+    }
+    return true;
+}
 
-/* The fixed scales: |S11| 0 to -40 dB, SWR 5 to 1, phase +-180 degrees. */
+/* The least a plot that scales itself spans top to bottom, so a flat trace isn't blown up. */
+static double least_span(enum plot_format f)
+{
+    switch (f) {
+    case PLOT_FORMAT_X: return 40;
+    case PLOT_FORMAT_Q: return 2;
+    case PLOT_FORMAT_G:
+    case PLOT_FORMAT_B: return 4;
+    case PLOT_FORMAT_MISMATCH: return 1;
+    case PLOT_FORMAT_GROUP_DELAY: return 2;
+    case PLOT_FORMAT_L:
+    case PLOT_FORMAT_C: return 10;
+    default: return 20;
+    }
+}
+
+/* The fixed scales: |S11| 0 to -40 dB, SWR 5 to 1, phase +-180 degrees, the impedance's phase
+ * +-90, the power delivered 100 to 0 %. */
 static bool fixed_scale(enum plot_format f, double *top, double *bottom)
 {
     switch (f) {
@@ -276,6 +387,14 @@ static bool fixed_scale(enum plot_format f, double *top, double *bottom)
     case PLOT_FORMAT_S21PHASE:
         *top = 180;
         *bottom = -180;
+        return true;
+    case PLOT_FORMAT_ZPHASE:
+        *top = 90;
+        *bottom = -90;
+        return true;
+    case PLOT_FORMAT_POWER:
+        *top = 100;
+        *bottom = 0;
         return true;
     default:
         return false;
@@ -477,43 +596,96 @@ static uint32_t isqrt(uint32_t v)
     return r;
 }
 
-/* A circle of the chart, in sixteenths of a pixel; `clip`: only its part inside the chart. */
+/* A circle of the chart, in sixteenths of a pixel; `clip`: only its part inside the chart;
+ * `dash`: 0 solid, 1 dashed, 2 dotted. */
 struct ring {
     int32_t x, y, r;
     uint16_t color;
     bool clip;
+    uint8_t dash;
 };
 
-#define RINGS 20
-/* The SWR circles: centred on the chart, radius (SWR - 1) / (SWR + 1). */
+#define RINGS 48
+/* The SWR circles: centred on the chart, radius (SWR - 1) / (SWR + 1); return-loss circles,
+ * radius 10^(-RL / 20); arcs of constant Q through the chart's two ends. */
 static const double swr_circles[] = {1.5, 2, 3};
+static const double rl_circles[] = {6, 10, 15, 20};
+static const double q_arcs[] = {0.5, 1, 2, 5};
 #define SWR_COLOR PLOT_RGB(40, 120, 140)
+#define RL_COLOR PLOT_RGB(120, 120, 120)
+#define ADMITTANCE_COLOR PLOT_RGB(120, 80, 170)
+#define Q_COLOR PLOT_RGB(190, 130, 50)
+#define INDUCTIVE_BG PLOT_RGB(32, 20, 12)
+#define CAPACITIVE_BG PLOT_RGB(10, 20, 34)
+
+static uint8_t layers = PLOT_LAYERS_DEFAULT;
+const char *const plot_layer_names[PLOT_LAYERS] = {"halves", "r", "x", "g", "b", "swr", "rl", "q"};
+uint8_t plot_smith_layers(void) { return layers; }
+static bool layer(enum plot_layer l) { return (layers >> l) & 1; }
 
 static int rings(struct ring *out)
 {
     static const double values[] = {0.2, 0.5, 1, 2, 5};
     const double R = PLOT_SMITH_R * (double)Q, cx = PLOT_SMITH_X * (double)Q, cy = PLOT_SMITH_Y * (double)Q;
     int n = 0;
-    out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)R, PLOT_EDGE, false};
-    /* Drawn after the grid (the rings go last to first), so they stay whole where they cross it. */
-    for (int i = 0; i < 3; i++) {
-        double s = swr_circles[i];
-        out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)lround(R * (s - 1) / (s + 1)), SWR_COLOR, false};
+    out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)R, PLOT_EDGE, false, 0};
+    /* Drawn after the grid (the rings go last to first), so they stay whole where they cross it:
+     * SWR and return loss over Q, Q over the admittance grid, that over the impedance grid. */
+    if (layer(PLOT_LAYER_SWR))
+        for (int i = 0; i < 3; i++) {
+            double s = swr_circles[i];
+            out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)lround(R * (s - 1) / (s + 1)), SWR_COLOR, false, 0};
+        }
+    if (layer(PLOT_LAYER_RL))
+        for (int i = 0; i < 4; i++)
+            out[n++] = (struct ring){(int32_t)cx, (int32_t)cy, (int32_t)lround(R * pow(10, -rl_circles[i] / 20)), RL_COLOR, false, 2};
+    if (layer(PLOT_LAYER_Q))
+        for (int i = 0; i < 4; i++) {
+            /* Q: centre (0, +-1 / Q), radius sqrt(1 + 1 / Q^2), inside the chart only. */
+            double q = q_arcs[i], r = sqrt(1 + 1 / (q * q));
+            out[n++] = (struct ring){(int32_t)cx, (int32_t)lround(cy - R / q), (int32_t)lround(R * r), Q_COLOR, true, 1};
+            out[n++] = (struct ring){(int32_t)cx, (int32_t)lround(cy + R / q), (int32_t)lround(R * r), Q_COLOR, true, 1};
+        }
+    for (int i = 0; i < 5; i++) {
+        double v = values[i];
+        /* Conductance v: centre (-v / (1 + v), 0), radius 1 / (1 + v); susceptance +-v: centre
+         * (-1, +-1 / v), radius 1 / v, inside the chart only: the impedance grid mirrored. */
+        if (layer(PLOT_LAYER_G))
+            out[n++] = (struct ring){(int32_t)lround(cx - R * v / (1 + v)), (int32_t)cy, (int32_t)lround(R / (1 + v)), ADMITTANCE_COLOR, false, 1};
+        if (layer(PLOT_LAYER_B)) {
+            out[n++] = (struct ring){(int32_t)lround(cx - R), (int32_t)lround(cy - R / v), (int32_t)lround(R / v), ADMITTANCE_COLOR, true, 1};
+            out[n++] = (struct ring){(int32_t)lround(cx - R), (int32_t)lround(cy + R / v), (int32_t)lround(R / v), ADMITTANCE_COLOR, true, 1};
+        }
     }
     for (int i = 0; i < 5; i++) {
         double v = values[i];
         /* Resistance v: centre (v / (1 + v), 0), radius 1 / (1 + v). */
-        out[n++] = (struct ring){(int32_t)lround(cx + R * v / (1 + v)), (int32_t)cy, (int32_t)lround(R / (1 + v)), PLOT_GRID, false};
+        if (layer(PLOT_LAYER_R))
+            out[n++] = (struct ring){(int32_t)lround(cx + R * v / (1 + v)), (int32_t)cy, (int32_t)lround(R / (1 + v)), PLOT_GRID, false, 0};
         /* Reactance +v and -v: centre (1, +-1 / v), radius 1 / v, inside the chart only. */
-        out[n++] = (struct ring){(int32_t)lround(cx + R), (int32_t)lround(cy - R / v), (int32_t)lround(R / v), PLOT_GRID, true};
-        out[n++] = (struct ring){(int32_t)lround(cx + R), (int32_t)lround(cy + R / v), (int32_t)lround(R / v), PLOT_GRID, true};
+        if (layer(PLOT_LAYER_X)) {
+            out[n++] = (struct ring){(int32_t)lround(cx + R), (int32_t)lround(cy - R / v), (int32_t)lround(R / v), PLOT_GRID, true, 0};
+            out[n++] = (struct ring){(int32_t)lround(cx + R), (int32_t)lround(cy + R / v), (int32_t)lround(R / v), PLOT_GRID, true, 0};
+        }
     }
     return n;
 }
 
+/* Whether pixel (c, py) of a dashed (1) or dotted (2) circle is left out: counted along the
+ * circle, by x where it runs more across than up and down, by y elsewhere, so the dashes come out
+ * even whichever way it runs. */
+static bool dashed_off(const struct ring *g, int c, int py)
+{
+    int32_t dx = c * Q - g->x, dy = py * Q - g->y;
+    int along = (dy < 0 ? -dy : dy) > (dx < 0 ? -dx : dx) ? c : py;
+    if (g->dash == 1) return (along / 4) % 2 == 1;
+    return along % 3 != 0;
+}
+
 /* Sets rows from y0 to y1 (sixteenths, either order) in a column of the chart, in a colour; with
- * `clip`, only inside the chart's outer circle. */
-static void mark(uint16_t *column, int c, int32_t y0, int32_t y1, uint16_t color, bool clip, int thick)
+ * `clip`, only inside the chart's outer circle; a dashed or dotted ring's pattern from `g`. */
+static void mark_dashed(uint16_t *column, int c, int32_t y0, int32_t y1, uint16_t color, bool clip, int thick,
+                        const struct ring *g)
 {
     if (y0 > y1) {
         int32_t t = y0;
@@ -529,8 +701,14 @@ static void mark(uint16_t *column, int c, int32_t y0, int32_t y1, uint16_t color
         if (i < 0 || i > 2 * PLOT_SMITH_R) continue;
         int dy = py - PLOT_SMITH_Y;
         if (clip && dx * dx + dy * dy > PLOT_SMITH_R * PLOT_SMITH_R) continue;
+        if (g && g->dash && dashed_off(g, c, py)) continue;
         column[i] = color;
     }
+}
+
+static void mark(uint16_t *column, int c, int32_t y0, int32_t y1, uint16_t color, bool clip, int thick)
+{
+    mark_dashed(column, c, y0, y1, color, clip, thick, NULL);
 }
 
 /* A circle where it crosses column c: each half (above and below its centre) from its height at
@@ -554,8 +732,8 @@ static void ring_column(uint16_t *column, int c, const struct ring *g)
         if (ys[i] < lo) lo = ys[i];
         if (ys[i] > hi) hi = ys[i];
     }
-    mark(column, c, g->y - hi, g->y - lo, g->color, g->clip, 0);
-    mark(column, c, g->y + lo, g->y + hi, g->color, g->clip, 0);
+    mark_dashed(column, c, g->y - hi, g->y - lo, g->color, g->clip, 0, g);
+    mark_dashed(column, c, g->y + lo, g->y + hi, g->color, g->clip, 0, g);
 }
 
 static struct ring ring[RINGS];
@@ -578,7 +756,16 @@ static void smith_point(uint16_t i)
 static void smith_column(int c)
 {
     uint16_t column[2 * PLOT_SMITH_R + 1];
-    for (int i = 0; i <= 2 * PLOT_SMITH_R; i++) column[i] = PLOT_BG;
+    if (layer(PLOT_LAYER_HALVES)) {
+        /* Inside the chart, the inductive half (above the line) warm, the capacitive one cool. */
+        int dx = c - PLOT_SMITH_X;
+        for (int i = 0; i <= 2 * PLOT_SMITH_R; i++) {
+            int dy = i - PLOT_SMITH_R;
+            column[i] = dx * dx + dy * dy > PLOT_SMITH_R * PLOT_SMITH_R ? PLOT_BG : dy < 0 ? INDUCTIVE_BG : CAPACITIVE_BG;
+        }
+    } else {
+        for (int i = 0; i <= 2 * PLOT_SMITH_R; i++) column[i] = PLOT_BG;
+    }
     mark(column, c, PLOT_SMITH_Y * Q, PLOT_SMITH_Y * Q, PLOT_GRID, true, 0);  /* the real axis */
     for (int k = nrings - 1; k >= 0; k--) ring_column(column, c, &ring[k]);  /* the outer circle last */
     /* The trace: each stretch between two points, where it crosses this column. */
@@ -614,7 +801,25 @@ static void smith_column(int c)
 
 static void smith_scales(void)
 {
-    plot_text(PANEL_X, 344, "SWR circles: 1.5, 2, 3", SWR_COLOR, PLOT_BG, 1);
+    /* What the layers on are, each in its colour, above the hints. */
+    static const struct {
+        uint8_t layer;
+        const char *text;
+        uint16_t color;
+    } legend[] = {
+        {PLOT_LAYER_SWR, "SWR circles: 1.5, 2, 3", SWR_COLOR},
+        {PLOT_LAYER_RL, "Return loss: 6, 10, 15, 20 dB", RL_COLOR},
+        {PLOT_LAYER_Q, "Q arcs: 0.5, 1, 2, 5", Q_COLOR},
+        {PLOT_LAYER_G, "Admittance grid (G, B)", ADMITTANCE_COLOR},
+        {PLOT_LAYER_HALVES, "Warm: inductive, cool: capacitive", PLOT_RGB(200, 160, 120)},
+    };
+    uint16_t y = 360;
+    for (int i = (int)(sizeof legend / sizeof legend[0]) - 1; i >= 0; i--) {
+        bool on = layer((enum plot_layer)legend[i].layer) || (legend[i].layer == PLOT_LAYER_G && layer(PLOT_LAYER_B));
+        if (!on) continue;
+        y = (uint16_t)(y - 12);
+        plot_text(PANEL_X, y, legend[i].text, legend[i].color, PLOT_BG, 1);
+    }
     plot_text(PANEL_X, 376, "Tap the chart: marker", DIM_COLOR, PLOT_BG, 1);
     plot_text(PANEL_X, 392, "Tap here: menu", DIM_COLOR, PLOT_BG, 1);
     plot_text(PANEL_X, 408, "Middle button: sweep view", DIM_COLOR, PLOT_BG, 1);
@@ -633,7 +838,7 @@ static void smith_text(void)
 {
     /* Each SWR circle's value, just below it on the left. */
     static const char *const labels[] = {"1.5", "2", "3"};
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3 && layer(PLOT_LAYER_SWR); i++) {
         double s = swr_circles[i];
         int r = (int)lround(PLOT_SMITH_R * (s - 1) / (s + 1));
         plot_text((uint16_t)(PLOT_SMITH_X - r - 26), (uint16_t)(PLOT_SMITH_Y + 3), labels[i], SWR_COLOR, PLOT_BG, 1);
@@ -894,11 +1099,14 @@ static void step(void)
             for (int slot = 0; slot < 2; slot++)
                 if (!fixed_scale(slot_format[slot], &scale_top[slot], &scale_bottom[slot])) {
                     if (seen_lo[slot] > seen_hi[slot]) {
-                        seen_lo[slot] = -80;  /* nothing measured: an empty S21 plot */
-                        seen_hi[slot] = 0;
+                        /* No point with a value: an empty S21 plot from -80 dB, or (L, C, the
+                         * delay) one from 0. */
+                        bool db = slot_format[slot] == PLOT_FORMAT_S21DB;
+                        seen_lo[slot] = db ? -80 : 0;
+                        seen_hi[slot] = db ? 0 : least_span(slot_format[slot]);
                     }
-                    /* At least 20 dB, 20 ohm (R) or 40 ohm (X) top to bottom: a flat trace isn't blown up. */
-                    double least = slot_format[slot] == PLOT_FORMAT_X ? 40 : 20, mid = (seen_lo[slot] + seen_hi[slot]) / 2;
+                    /* At least least_span top to bottom: a flat trace isn't blown up. */
+                    double least = least_span(slot_format[slot]), mid = (seen_lo[slot] + seen_hi[slot]) / 2;
                     if (seen_hi[slot] - seen_lo[slot] < least) {
                         seen_lo[slot] = mid - least / 2;
                         seen_hi[slot] = mid + least / 2;
@@ -1134,6 +1342,14 @@ void plot_set_format(int slot, enum plot_format f)
 {
     if (f >= PLOT_FORMATS) return;
     slot_format[slot ? 1 : 0] = f;
+    start();
+}
+
+void plot_set_smith_layers(uint8_t l)
+{
+    if (l == layers) return;
+    layers = l;
+    clear_mode = CLEAR_ALL;  /* the legend changes with them */
     start();
 }
 
