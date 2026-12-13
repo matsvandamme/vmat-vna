@@ -13,8 +13,12 @@
 #include "../../common/out.h"
 #include "../../target/usb_cdc.h"
 #include "../dsp_h.h"
+#include "../flash_window_h.h"
 #include "board_h.h"
 #include "engine_h.h"
+#if IMAGE >= 4
+#include "flash_h.h"
+#endif
 #include "hw_h.h"
 #include "lcd_h.h"
 
@@ -293,6 +297,22 @@ void h_restart(bool dfu)
 void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) { lcd_h_fill(x, y, w, h, color); }
 void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px) { lcd_h_blit(x, y, w, h, px); }
 bool h_host_connected(void) { return usb_cdc_configured(); }
+
+const uint8_t *h_flash_map(uint32_t addr)
+{
+    return addr >= H_FLASH_WINDOW_START && addr < H_FLASH_WINDOW_END ? (const uint8_t *)addr : 0;
+}
+
+#if IMAGE >= 4
+const char *h_flash_write_page(uint32_t addr, const uint8_t *data) { return flash_write_page(addr, data); }
+#else
+const char *h_flash_write_page(uint32_t addr, const uint8_t *data)
+{
+    (void)addr;
+    (void)data;
+    return "this image doesn't write flash";
+}
+#endif
 
 void h_diag(int what)
 {

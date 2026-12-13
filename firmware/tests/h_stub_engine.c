@@ -119,7 +119,7 @@ void h_restart(bool dfu)
 
 void h_diag(int what) { (void)what; }
 
-uint16_t h_stub_screen[H_SCREEN_H][H_SCREEN_W];
+uint16_t h_stub_screen[H_SCREEN_H][H_SCREEN_W] = {{0}};
 
 void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
@@ -135,3 +135,30 @@ void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 }
 
 bool h_host_connected(void) { return true; }
+
+/* The flash window, 32 KB, erased to begin with; a write can be made to fail after n pages. */
+uint8_t h_stub_flash[32 * 1024] = {0};
+int h_stub_flash_writes, h_stub_flash_fail_after = -1;
+static bool flash_ready;
+
+const uint8_t *h_flash_map(uint32_t addr)
+{
+    if (!flash_ready) {
+        memset(h_stub_flash, 0xFF, sizeof h_stub_flash);
+        flash_ready = true;
+    }
+    return addr >= 0x08018000u && addr < 0x08020000u ? h_stub_flash + (addr - 0x08018000u) : 0;
+}
+
+const char *h_flash_write_page(uint32_t addr, const uint8_t *data)
+{
+    uint8_t *at = (uint8_t *)h_flash_map(addr);
+    if (!at || addr % 2048) return "refused: outside the calibration area";
+    if (h_stub_flash_fail_after >= 0 && h_stub_flash_writes >= h_stub_flash_fail_after) {
+        memset(at, 0xFF, 2048);  /* erased, then the power went */
+        return "programming failed";
+    }
+    h_stub_flash_writes++;
+    memcpy(at, data, 2048);
+    return 0;
+}

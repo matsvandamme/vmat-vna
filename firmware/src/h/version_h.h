@@ -15,9 +15,12 @@
 #elif IMAGE == 2
 #define H_FW_VERSION_STRING "open-h-" H_FW_VERSION "-i2"
 #define H_FW_DESCRIPTION "VMAT open firmware for the NanoVNA-H, image 2: raw scans, no calibration"
-#else
+#elif IMAGE == 3
 #define H_FW_VERSION_STRING "open-h-" H_FW_VERSION "-i3"
 #define H_FW_DESCRIPTION "VMAT open firmware for the NanoVNA-H, image 3: scans and calibration (kept in RAM until power-off)"
+#else
+#define H_FW_VERSION_STRING "open-h-" H_FW_VERSION "-i4"
+#define H_FW_DESCRIPTION "VMAT open firmware for the NanoVNA-H, image 4: scans, calibration and five saved slots"
 #endif
 
 #endif

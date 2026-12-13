@@ -48,4 +48,9 @@ void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 /* Whether a host has the USB port open (configured). */
 bool h_host_connected(void);
 
+/* The flash the slots live in (image 4, src/h/flash_window_h.h): where to read an address (NULL
+ * outside the window), and the one writer, a 2 KB page at a time (NULL, or why not). */
+const uint8_t *h_flash_map(uint32_t addr);
+const char *h_flash_write_page(uint32_t addr, const uint8_t *data);
+
 #endif

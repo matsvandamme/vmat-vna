@@ -16,7 +16,7 @@
 //
 // The open firmware for the H (firmware/src/h, "open-h-0.1.0-i3") answers DiSlord's masked scan,
 // measures each standard itself over its own sweep as DiSlord's does, keeps its calibration in RAM
-// (image 3) and has no save slots yet. A scan doesn't change its own sweep.
+// (image 3) and from image 4 in five save slots. A scan doesn't change its own sweep.
 
 import Foundation
 
@@ -236,13 +236,15 @@ final class NanoVNAH: VNADevice {
 
     func recall(slot: Int) throws -> (range: SweepPlan.Segment, changed: Bool) {
         guard model.slots.contains(slot) else { throw VNAError.refused(model.slotsText) }
-        if firmware == .open { throw VNAError.refused("The H's open firmware has no save slots yet") }
+        if firmware == .open, !identity.kind.hasSlots { throw VNAError.refused("The H's open firmware has save slots from image 4") }
         try restore()
         let before = (try sweepNow(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
         // It pauses, loads the slot and sweeps again by itself. DiSlord's says "Err, default load"
         // for an empty slot, and loads nothing.
         let reply = try shell.command("recall \(slot)", timeout: 5)
-        if let problem = reply.first, !(firmware == .dislord && problem.hasPrefix("Err")) { throw VNAError.refused(problem) }
+        // The H's open firmware says "recall: the slot is empty", and loads nothing either.
+        if let problem = reply.first, !(firmware == .dislord && problem.hasPrefix("Err")),
+           !(firmware == .open && problem.hasSuffix("the slot is empty")) { throw VNAError.refused(problem) }
         let after = (try sweepNow(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
         home = after.0
         correctionOn = try shell.command("cal", timeout: 3).joined(separator: " ").contains("cal'ed")
@@ -255,7 +257,7 @@ final class NanoVNAH: VNADevice {
 
     func save(slot: Int) throws {
         guard model.slots.contains(slot) else { throw VNAError.refused(model.slotsText) }
-        if firmware == .open { throw VNAError.refused("The H's open firmware has no save slots yet") }
+        if firmware == .open, !identity.kind.hasSlots { throw VNAError.refused("The H's open firmware has save slots from image 4") }
         if unsaved {
             // As it is: resuming first would work the calibration out again from the slot saved
             // last. Its correction goes on, so the slot keeps it switched on.

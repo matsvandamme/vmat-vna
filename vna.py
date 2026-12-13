@@ -503,6 +503,13 @@ class NanoVNA:
         return self.is_h or (self.open_firmware_image or 0) >= 3
 
     @property
+    def open_h_image(self):
+        """The H's open firmware's image number (4 for "open-h-0.1.0-i4"), or None."""
+        fw = self.identity.get("firmware", "")
+        tail = fw.rsplit("-i", 1)[1] if self.open_h and "-i" in fw else ""
+        return int(tail) if tail.isdigit() else None
+
+    @property
     def is_h(self):
         return self.identity["model"] == MODEL_H
 
@@ -713,12 +720,17 @@ class NanoVNA:
         two can't be told apart, so `changed` is False for both.
         """
         self._check_slot(slot)  # the F V2's firmware reads a word that isn't a number as slot 0
-        if self.open_h:
-            raise DeviceRefused("the H's open firmware has no save slots yet")
+        if self.open_h and self.open_h_image < 4:
+            raise DeviceRefused("the H's open firmware has save slots from image 4")
         if self.is_h:
             self.restore()
         before = (self._range_now(), self.device_calibration(), self.command("data 2"))
-        self.checked(f"recall {slot:d}")
+        try:
+            self.checked(f"recall {slot:d}")
+        except DeviceRefused as e:
+            # The H's open firmware says so for an empty slot, and loads nothing, as the others do.
+            if not (self.open_h and "empty" in str(e)):
+                raise
         after = (self._range_now(), self.device_calibration(), self.command("data 2"))
         self.home, self._moved = after[0], False  # the device keeps this range now
         if self.is_h:
@@ -736,7 +748,13 @@ class NanoVNA:
         """Keep the device's own calibration and sweep in save slot 0-6 (0-4 on the H), replacing what it held."""
         self._check_slot(slot)
         if self.open_h:
-            raise DeviceRefused("the H's open firmware has no save slots yet")
+            if self.open_h_image < 4:
+                raise DeviceRefused("the H's open firmware has save slots from image 4")
+            # It keeps the calibration in use, its correction on or off as it is: on, as the
+            # app leaves it.
+            self.restore()
+            self.checked(f"save {slot:d}", timeout=10)
+            return
         if self.is_h:
             if self._unsaved:
                 # As it is: resuming first would work the calibration out again from the slot saved
@@ -814,7 +832,12 @@ class NanoVNA:
             self.home = self.sweep_range()
             self._moved = self._correction_off = False
             self._correction_was_on = True
-            return None if slot is None else "this firmware keeps its calibration until power-off and has no slots yet"
+            if slot is None:
+                return None
+            if self.open_h_image < 4:
+                return "this firmware keeps its calibration until power-off; its slots come with image 4"
+            self.save(slot)
+            return None
         if self.is_h:
             # It follows a slot: whenever the range changes, the firmware works the calibration out
             # again from the slot saved or recalled last. So it goes in one, before anything resumes.

@@ -3,7 +3,7 @@
 // identity, raw and corrected scans, the calibration "in the analyser" made the way the app makes
 // it, and the slots it doesn't have yet.
 //
-//   swiftc ... firmware/tests/AppAgainstH.swift -o app_vs_h && app_vs_h path/to/h_host_shell_3
+//   swiftc ... firmware/tests/AppAgainstH.swift -o app_vs_h && app_vs_h path/to/h_host_shell_N N   (3 or 4)
 
 import Foundation
 
@@ -14,20 +14,21 @@ struct AppAgainstH {
         server.executableURL = URL(fileURLWithPath: CommandLine.arguments[1])
         let out = Pipe()
         server.standardOutput = out
+        let image = Int(CommandLine.arguments.dropFirst(2).first ?? "3") ?? 3
         do {
             try server.run()
-            try run(out)
+            try run(out, image: image)
         } catch {
-            print("FAIL app_vs_h: \(error)")
+            print("FAIL app_vs_h\(image): \(error)")
             server.terminate()
             exit(1)
         }
         server.terminate()
         server.waitUntilExit()
-        finish("app_vs_h")
+        finish("app_vs_h\(image)")
     }
 
-    static func run(_ out: Pipe) throws {
+    static func run(_ out: Pipe, image: Int) throws {
         var first = Data()
         while !first.contains(0x0A) { first.append(out.fileHandleForReading.availableData) }
         let path = String(decoding: first.prefix { $0 != 0x0A }, as: UTF8.self)
@@ -36,14 +37,15 @@ struct AppAgainstH {
 
         let vna = try NanoVNAH(shell: shell)
         check(vna.firmware == .open, "told apart from hugen79's and DiSlord's")
-        equal(vna.identity.firmware, "open-h-0.1.0-i3")
+        equal(vna.identity.firmware, "open-h-0.1.0-i\(image)")
         equal(vna.identity.rawFamily, "open")
-        equal(vna.identity.kind.hOpenImage, 3)
+        equal(vna.identity.kind.hOpenImage, image)
         check(!vna.identity.kind.isOpen, "none of the F V2's open-firmware abilities")
-        check(vna.identity.kind.hasOwnCalibration && !vna.identity.kind.hasSlots, "its own calibration, no slots")
+        check(vna.identity.kind.hasOwnCalibration, "its own calibration")
+        equal(vna.identity.kind.hasSlots, image >= 4, "slots from image 4")
         check(vna.identity.hasDeviceIsolation, "an isolation step")
         equal(vna.identity.deviceCalibrationProblem(slot: nil), nil)
-        check(vna.identity.deviceCalibrationProblem(slot: 0) != nil, "a slot refused before anything is measured")
+        equal(vna.identity.deviceCalibrationProblem(slot: 0) == nil, image >= 4, "a slot refused before image 4")
         equal(try vna.batteryVolts(), 4.012)
 
         // A raw scan: an H's small raw readings, its points where the app asked.
@@ -71,11 +73,25 @@ struct AppAgainstH {
         check(try vna.scan(range, raw: false).s11.allSatisfy { ($0 - Complex(1)).magnitude < 1e-4 }, "an open reads 1")
         check(try vna.scan(range, raw: true).s11.allSatisfy { ($0 - Complex(1)).magnitude > 0.5 }, "raw leaves it out")
 
-        // No slots in this image: both ways refused, and its calibration still on.
-        var refused = 0
-        do { try vna.save(slot: 0) } catch VNAError.refused { refused += 1 }
-        do { _ = try vna.recall(slot: 0) } catch VNAError.refused { refused += 1 }
-        equal(refused, 2)
+        if image < 4 {
+            // No slots in this image: both ways refused, and its calibration still on.
+            var refused = 0
+            do { try vna.save(slot: 0) } catch VNAError.refused { refused += 1 }
+            do { _ = try vna.recall(slot: 0) } catch VNAError.refused { refused += 1 }
+            equal(refused, 2)
+        } else {
+            // Kept in slot 2, forgotten at a power-off, recalled with its range; an empty slot
+            // loads nothing and isn't an error.
+            try vna.save(slot: 2)
+            _ = try shell.command("dut poweroff", timeout: 3)
+            equal(try vna.deviceCalibration(), [])
+            let (back, changed) = try vna.recall(slot: 2)
+            check(changed, "the slot changed what is loaded")
+            equal(back, range)
+            _ = try shell.command("dut load", timeout: 3)
+            check(try vna.scan(range, raw: false).s11.allSatisfy { $0.magnitude < 1e-4 }, "corrected after the recall")
+            equal(try vna.recall(slot: 4).changed, false, "an empty slot")
+        }
         try vna.restore()
         check(try shell.command("cal", timeout: 3).joined().contains("cal'ed"), "still on after the app lets go")
     }

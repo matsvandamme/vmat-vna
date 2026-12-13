@@ -15,6 +15,9 @@
 #if IMAGE >= 3
 #include "../common/calibration.h"
 #endif
+#if IMAGE >= 4
+#include "slots_h.h"
+#endif
 
 #if IMAGE >= 2
 /* The analyser's own sweep: what `sweep` sets and the calibration steps measure over. */
@@ -488,6 +491,65 @@ usage:
 }
 #endif
 
+#if IMAGE >= 4
+/* `save n`: the calibration worked out (its terms, range and state) into slot n (0 to 4).
+ * `recall n`: slot n's calibration in place of the one in use, and its range the analyser's own
+ * sweep. A refusal starts with the command and a colon. */
+static bool slot_number(int argc, char **argv, uint32_t *n)
+{
+    return argc == 1 && parse_u32(argv[0], n) && *n < H_SLOTS;
+}
+
+static void cmd_save(int argc, char **argv)
+{
+    uint32_t n;
+    if (!slot_number(argc, argv, &n)) {
+        out_line("usage: save {slot 0-4}");
+        return;
+    }
+    if (!cal_solved) {
+        out_line("save: no calibration to keep (cal done first)");
+        return;
+    }
+    struct slot_h_cal c = {cal_start, cal_stop, cal_points, cal_taken, cal_applied, cal};
+    const char *why = slots_h_save((int)n, &c);
+    if (why) {
+        out_str("save: ");
+        out_line(why);
+    }
+}
+
+static void cmd_recall(int argc, char **argv)
+{
+    uint32_t n;
+    if (!slot_number(argc, argv, &n)) {
+        out_line("usage: recall {slot 0-4}");
+        return;
+    }
+    /* Read into the arrays only once it is known whole: a damaged slot leaves the one in use. */
+    struct slot_h_cal c = {0, 0, 0, 0, false, cal};
+    int r = slots_h_load((int)n, &c);
+    if (r == 1) {
+        out_line("recall: the slot is empty");
+        return;
+    }
+    if (r < 0) {
+        out_line("recall: the slot is damaged or from another version");
+        return;
+    }
+    cal_start = c.start;
+    cal_stop = c.stop;
+    cal_points = c.points;
+    cal_taken = c.taken;
+    cal_solved = true;
+    cal_applied = c.applied;
+    sweep_start = c.start;
+    sweep_stop = c.stop;
+    sweep_points = c.points;
+    screen_h_changed();
+}
+#endif
+
 const struct shell_cmd h_commands[] = {
     {"help", "usage: help", cmd_help},
     {"version", "usage: version", cmd_version},
@@ -507,6 +569,10 @@ const struct shell_cmd h_commands[] = {
 #endif
 #if IMAGE >= 3
     {"cal", "usage: cal [load|open|short|thru|isoln|done|reset|on|off]", cmd_cal},
+#endif
+#if IMAGE >= 4
+    {"save", "usage: save {slot 0-4}: the calibration in a slot", cmd_save},
+    {"recall", "usage: recall {slot 0-4}: a slot's calibration and range", cmd_recall},
 #endif
     {NULL, NULL, NULL},
 };

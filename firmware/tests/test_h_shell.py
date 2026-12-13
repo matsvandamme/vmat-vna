@@ -2,7 +2,7 @@
 pseudo-terminal (tests/h_host_shell.c): its replies are checked, and vna.py's driver is run
 against it as it would run against the analyser.
 
-    python3 tests/test_h_shell.py path/to/h_host_shell_1 path/to/h_host_shell_2 path/to/h_host_shell_3
+    python3 tests/test_h_shell.py path/to/h_host_shell_1 ... path/to/h_host_shell_4 [screen.png]
 """
 import os
 import select
@@ -129,7 +129,7 @@ class Image3(Served):
                 buf += os.read(self.fd, 65536)
         points = [line for line in buf.decode().split("\r\n")[1:-1]]
         self.assertLess(len(points), 101, "stopped before the end")
-        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i3"], "and the shell in step afterwards")
+        self.assertEqual(self.lines("version"), [f"open-h-0.1.0-i{self.IMAGE}"], "and the shell in step afterwards")
 
     def calibrate(self, start=100000000, stop=900000000, points=101, isoln=True):
         self.lines(f"sweep {start} {stop} {points}")
@@ -249,6 +249,80 @@ class Screen(Served):
         self.assertFalse(self.has(px, (88, 64, 300, 76), self.GREEN), "the status gone")
 
 
+class VnaPy4(Served):
+    """vna.py's driver against image 4: the slots."""
+    IMAGE = 4
+
+    def setUp(self):
+        super().setUp()
+        self.talk("cal reset\r")
+        self.vna = vna.NanoVNA(self.port)
+        self.addCleanup(self.vna.close)
+
+    def test_slots(self):
+        v = self.vna
+        self.assertEqual(v.open_h_image, 4)
+        steps = (("open", "open"), ("short", "short"), ("load", "load"), ("thru", "through"))
+        for i, (dut, standard) in enumerate(steps):
+            self.talk(f"dut {dut}\r")
+            v.device_calibration_step(standard, 200e6, 800e6, 101, first=i == 0)
+        self.assertIsNone(v.finish_device_calibration(200e6, 800e6, 101, slot=1), "kept in slot 1")
+        self.talk("dut poweroff\r")
+        self.assertEqual(v.device_calibration(), [])
+        rng, changed = v.recall(1)
+        self.assertEqual((rng, changed), ((200000000, 800000000, 101), True))
+        self.talk("dut load\r")
+        self.assertTrue(all(abs(g) < 1e-4 for g in v.sweep(200e6, 800e6, 101).s11))
+        # An empty slot loads nothing, as on the other firmwares.
+        self.assertEqual(v.recall(4)[1], False)
+        self.assertEqual(sorted(v.device_calibration()), ["load", "open", "short", "thru"])
+        v.save(0)
+        self.assertEqual(v.recall(0)[1], False, "the same calibration again")
+
+
+class Image4(Image3):
+    """Image 4: everything image 3 does, and five slots in flash."""
+    IMAGE = 4
+
+    def test_identity(self):
+        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i4"])
+
+    def test_slots(self):
+        self.lines("cal reset")
+        self.assertEqual(self.lines("save 0"), ["save: no calibration to keep (cal done first)"])
+        self.assertEqual(self.lines("recall 4"), ["recall: the slot is empty"])
+        for bad in ("save 5", "save", "recall x", "recall -1"):
+            self.assertTrue(self.lines(bad)[0].startswith("usage:"), bad)
+        self.calibrate(start=200000000, stop=800000000, points=51)
+        writes = int(self.lines("dut flash writes")[0])
+        self.assertEqual(self.lines("save 2"), [])
+        self.assertEqual(int(self.lines("dut flash writes")[0]), writes + 3, "three pages")
+        # A power-off forgets the calibration in RAM; the slot brings it back, with its range.
+        self.lines("sweep 100000000 900000000 101")
+        self.talk("dut poweroff\r")
+        self.assertEqual(self.lines("cal"), ["none"])
+        self.assertEqual(self.lines("recall 2"), [])
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln cal'ed"])
+        self.assertEqual(self.lines("sweep"), ["200000000 800000000 51"])
+        self.talk("dut load\r")
+        self.assertTrue(all(abs(r[0]) < 1e-4 for r in self.readings("scan 200000000 800000000 11 3")), "corrected again")
+        # Off when kept off.
+        self.lines("cal off")
+        self.lines("save 3")
+        self.lines("cal on")
+        self.lines("recall 3")
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln"])
+        # A save cut off by a power loss (its second page written, erased): refused, and the
+        # calibration in use stays.
+        self.lines("cal on")
+        self.lines("dut flash fail 1")
+        self.assertEqual(self.lines("save 2"), ["save: programming failed"])
+        self.lines("dut flash fail -1")
+        self.assertEqual(self.lines("recall 2"), ["recall: the slot is damaged or from another version"])
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln cal'ed"])
+        self.assertEqual(self.lines("recall 3"), [], "the other slots untouched")
+
+
 class Image1(Served):
     IMAGE = 1
 
@@ -311,7 +385,7 @@ class VnaPy(Served):
         raw = v.sweep(200e6, 800e6, 101, raw=True)
         self.assertTrue(all(abs(g) > 0.005 for g in raw.s11), "raw=True leaves it out")
         self.assertEqual(v.finish_device_calibration(200e6, 800e6, 101, slot=0),
-                         "this firmware keeps its calibration until power-off and has no slots yet")
+                         "this firmware keeps its calibration until power-off; its slots come with image 4")
         with self.assertRaises(vna.DeviceRefused):
             v.save(1)
         with self.assertRaises(vna.DeviceRefused):
@@ -329,9 +403,9 @@ class VnaPy(Served):
 
 
 if __name__ == "__main__":
-    for i, path in enumerate(sys.argv[1:4], 1):
+    for i, path in enumerate(sys.argv[1:5], 1):
         SERVERS[i] = path
-    if len(sys.argv) > 4 and sys.argv[4].endswith(".png"):
-        SERVERS["png"] = sys.argv.pop(4)
-    sys.argv[1:] = sys.argv[4:]
+    if len(sys.argv) > 5 and sys.argv[5].endswith(".png"):
+        SERVERS["png"] = sys.argv.pop(5)
+    sys.argv[1:] = sys.argv[5:]
     unittest.main(verbosity=1)

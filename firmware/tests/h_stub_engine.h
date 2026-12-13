@@ -15,6 +15,10 @@ extern bool h_stub_fail;
 extern long h_stub_measurements;
 /* Restarts asked for, and how many of them into DFU. */
 extern int h_stub_restarts, h_stub_dfu;
+/* The simulated flash window (0x08018000 on), the pages written, and a write that fails (and
+ * leaves its page erased) once that many have been written; -1: none fails. */
+extern uint8_t h_stub_flash[32 * 1024];
+extern int h_stub_flash_writes, h_stub_flash_fail_after;
 /* The simulated display, row by row. */
 extern uint16_t h_stub_screen[240][320];
 /* h_stop_requested asks this (the host shell's next byte, if it is a Ctrl-C). */

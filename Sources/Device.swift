@@ -42,7 +42,7 @@ struct DeviceIdentity: Equatable {
 /// What the analyser's firmware can do, read from its version: the stock firmware ("0.6.0"), or the
 /// open firmware ("open-0.4.0-i4", image 4), whose images add abilities one by one. The NanoVNA-H's
 /// open firmware ("open-h-0.1.0-i3", firmware/src/h) is a firmware of its own: none of the F V2's
-/// open-firmware abilities, its calibration from image 3, no slots yet.
+/// open-firmware abilities, its calibration from image 3, its slots from image 4.
 struct FirmwareKind: Equatable {
     /// The open firmware's image number, or nil for the stock firmware (and the H's).
     let openImage: Int?
@@ -72,8 +72,8 @@ struct FirmwareKind: Equatable {
     /// The analyser's own calibration: the stock firmware, and the open firmware from image 3 (the
     /// H's too).
     var hasOwnCalibration: Bool { (hOpenImage ?? openImage).map { $0 >= 3 } ?? true }
-    /// Save slots for it: the stock firmware, and the open firmware from image 4 (the H's: none yet).
-    var hasSlots: Bool { hOpenImage != nil ? false : openImage.map { $0 >= 4 } ?? true }
+    /// Save slots for it: the stock firmware, and the open firmware from image 4 (the H's too).
+    var hasSlots: Bool { (hOpenImage ?? openImage).map { $0 >= 4 } ?? true }
     /// Each point measured several times and averaged on the analyser (`avg`): the open firmware
     /// from image 3.
     var hasPointAveraging: Bool { (openImage ?? 0) >= 3 }

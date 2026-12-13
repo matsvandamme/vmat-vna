@@ -1,6 +1,6 @@
 # The NanoVNA-H open firmware
 
-Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image3/`. **Not yet run on the analyser.** Everything below marked *tested* was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
+Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image4/`. **Not yet run on the analyser.** Everything below marked *tested* was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
 
 Sources for the hardware: hugen79's NanoVNA-H firmware at commit `8ac9166` (GPL-3.0, the firmware the user's H shipped with, v0.2.3) and its schematic `doc/Schematic_nanovna_3.3.1.png`, both read for facts: pins, register values, timings. The code here is written from scratch, as the F V2's was; where a value comes from hugen79's source it says so. Our firmware is GPL-3.0-or-later too, so nothing stands in the way of reading it.
 
@@ -27,7 +27,7 @@ The firmware sets these up in `firmware/src/h/target/board_h.c` and `engine_h.c`
 
 ## 2. Flash, RAM, and the ways back to DFU
 
-The H has no bootloader of its own: the image starts the flash at `0x08000000`, written there by ST's DFU loader in ROM (`0x1FFFC800`) with `dfu-util`. The image stays under 96 KB (`ld/nanovna-h.ld`); the top 32 KB (`0x08018000` on) are left for settings and calibration slots, which this firmware doesn't write yet. **It has no flash-writing code at all**, and never writes the option bytes (`tools/check_image.py --board h` refuses an image with the keys).
+The H has no bootloader of its own: the image starts the flash at `0x08000000`, written there by ST's DFU loader in ROM (`0x1FFFC800`) with `dfu-util`. The image stays under 96 KB (`ld/nanovna-h.ld`); the top 32 KB (`0x08018000` on) are for calibration slots. Images 1 to 3 have **no flash-writing code at all**. Image 4 has one writer, `flash_write_page` (`src/h/target/flash_h.c`), the only code with the unlock keys (`tools/check_sources.py` and `check_image.py --board h` refuse them anywhere else, and the option-byte keys anywhere at all): it erases and programs one 2 KB page, refuses before unlocking anything every page outside `0x08018000`-`0x08020000` and any chip that isn't a 128 KB STM32F07x, and reads each half-word back. Five slots of three pages from the window's start (`src/h/slots_h.c`): a header (range, points, standards, on or off) and the five terms as floats, a CRC over both, the pages written last to first so a save cut off leaves the slot refused, never wrong. On the user's H this area holds DiSlord's settings and slots now: they are in the whole-flash backup of section 8, step 2.
 
 RAM: 16 KB. Variables and stack below `0x20003F00`; `0x20003F00` to `0x20004000` is kept across a restart (the start-up never clears it): the count of failed starts, how the last run ended, and at `0x20003FF0` the DFU word, at the address hugen79's and DiSlord's firmwares use.
 
@@ -76,8 +76,9 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 | `settle [blocks]` | 2 | the wait before a reading |
 | `cal [load\|open\|short\|thru\|isoln\|done\|reset\|on\|off]` | 3 | each standard measured by the analyser over its own sweep; `done` works out the terms (the F V2's maths, `src/common/calibration.c`); in RAM until power-off. `cal` alone lists what is measured and `cal'ed` when applied. Outside its range a corrected reading is zero |
 | `data 2..6` | 3 | the calibration's arrays (e00, e11, delta, et, ex after `done`) |
+| `save n`, `recall n` | 4 | five slots in flash (section 2); `recall` makes the slot's range the analyser's own sweep |
 
-**vna.py** drives it as a third H firmware (`open_h`, raw family `"open"`, so calibration sets from hugen79's or DiSlord's aren't used on it): mask scans, the device calibration measured by the analyser, slots refused ("no save slots yet"), no firmware update over USB. *Tested*: 17 tests against the firmware's own command code with a simulated H (`firmware/tests/test_h_shell.py`), including a whole calibration through vna.py. **VMAT VNA** (Sources/NanoVNAH.swift, Device.swift) knows it too: a third H firmware (`.open`), DiSlord's masked scans and calibration steps, raw family "open", no slots ("No slot" in the wizard), none of the F V2's open-firmware abilities. *Tested*: the app's own H code against image 3 (`firmware/tests/AppAgainstH.swift`, 20 checks: identity, raw and corrected scans, a whole calibration in the analyser, slots refused).
+**vna.py** drives it as a third H firmware (`open_h`, raw family `"open"`, so calibration sets from hugen79's or DiSlord's aren't used on it): mask scans, the device calibration measured by the analyser, slots from image 4 (an empty one loads nothing, as on the others), no firmware update over USB. *Tested*: 17 tests against the firmware's own command code with a simulated H (`firmware/tests/test_h_shell.py`), including a whole calibration through vna.py. **VMAT VNA** (Sources/NanoVNAH.swift, Device.swift) knows it too: a third H firmware (`.open`), DiSlord's masked scans and calibration steps, raw family "open", slots from image 4 ("No slot" in the wizard before it), none of the F V2's open-firmware abilities. *Tested*: the app's own H code against images 3 and 4 (`firmware/tests/AppAgainstH.swift`, 21 and 25 checks: identity, raw and corrected scans, a whole calibration in the analyser, slots refused by 3, kept, recalled after a power-off and empty by 4).
 
 ## 5. The screen
 
@@ -89,7 +90,7 @@ An independent review of the H code against the hardware (2026-12-14, an agent r
 
 ## 7. Decisions made overnight (without the owner)
 
-- Scope: images 1 to 3, a status screen but no sweep screen. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
+- Scope: images 1 to 4, a status screen but no sweep screen. Image 4's slots were added after the review; its writer follows the F V2's, which has run on that analyser. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
 - The DFU ways of section 2, all four, and the failed-start count at 3.
 - hugen79's Si5351 plan and codec set-up kept as they are (proven on this H), except the rounding and the crystal-load bits (section 3).
 - The protocol: DiSlord's masked `scan` (one reply) and hugen79's silent one, both; refusals as the F V2's open firmware.
@@ -106,13 +107,12 @@ The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore
 2. **Back up DiSlord's whole flash, with its slots**: `h_bench.py backup h-flash-dislord-1.2.46` (that is `dfu-util -a 0 -s 0x08000000:131072 -U`, twice, compared).
 3. Install **image 1** only: `h_bench.py install build/firmware/h-image1/firmware.bin` (`dfu-util -a 0 -s 0x08000000:leave -D`). Expected: the LED flashes every 2 s; the display shows "VMAT open firmware" and the status; the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
 4. **Try every way back before anything else**: `reset dfu` (the Mac sees 0483:df11), off and on (the firmware again); the jog switch held while switching on (DFU), off and on; `diag fault` (it restarts, `info` says where), `diag stall` (back in about 10 s).
-5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB).
+5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB); then image 4: `save 0`, off and on, `recall 0`, and the load again.
 6. To go back: DFU, then `h_bench.py restore build/h-firmware/h-flash-dislord-1.2.46-read1.bin` (with its slots). `h_bench.py check` says who answers after each step.
 
 ## 9. Next
 
 - The bench session above.
-- Saved calibration slots in the top 32 KB, through one fenced writer as on the F V2.
 - The sweep screen and a menu, sized for 320 x 240 and 16 KB of RAM (the status screen is there).
 - A Si5351 plan that keeps the PLLs within 600-900 MHz, measured against hugen79's.
 - More points per scan (201) and averaging.

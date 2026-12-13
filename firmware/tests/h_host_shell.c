@@ -94,6 +94,25 @@ static void cmd_dut(int argc, char **argv)
         screen_h_draw();
         return;
     }
+    /* `dut flash fail {n}`: the n-th page written from now fails (-1: none); `dut flash writes`;
+     * `dut poweroff`: what a power-off forgets (the calibration in RAM), the flash kept. */
+    if (argc == 3 && strcmp(argv[0], "flash") == 0 && strcmp(argv[1], "fail") == 0) {
+        int k = atoi(argv[2]);
+        h_stub_flash_fail_after = k < 0 ? -1 : h_stub_flash_writes + k;
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "flash") == 0 && strcmp(argv[1], "writes") == 0) {
+        out_u32((uint32_t)h_stub_flash_writes);
+        out_crlf();
+        return;
+    }
+    if (argc == 1 && strcmp(argv[0], "poweroff") == 0) {
+        static char reset_cmd[] = "reset";
+        char *args[] = {reset_cmd, NULL};
+        for (int i = 0; h_commands[i].name; i++)
+            if (strcmp(h_commands[i].name, "cal") == 0) h_commands[i].run(1, args);
+        return;
+    }
     if (argc == 1 && strcmp(argv[0], "restarts") == 0) {
         out_u32((uint32_t)h_stub_restarts);
         out_char(' ');
