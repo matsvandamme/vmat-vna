@@ -11,8 +11,8 @@
 set -e
 cd "$(dirname "$0")"
 
-VERSION=0.3.0
-BUILD_NUMBER=3
+VERSION=0.3.1
+BUILD_NUMBER=4
 
 INSTALL=1
 RELEASE=0
