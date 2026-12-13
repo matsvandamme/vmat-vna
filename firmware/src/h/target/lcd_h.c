@@ -45,7 +45,7 @@ static void send8(uint8_t v)
 static void send16(uint16_t v)
 {
     wait_tx_room();
-    SPI_DR(SPI1) = v;
+    *(volatile uint16_t *)&SPI_DR(SPI1) = v;  /* written at the size of its frames */
 }
 
 static void command(uint8_t cmd, int len, const uint8_t *data)

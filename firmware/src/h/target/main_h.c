@@ -15,12 +15,12 @@ static void to_usb(const char *s, size_t n) { usb_cdc_write(s, n); }
 int main(void)
 {
     board_init();
+    watchdog_arm();  /* from here on, a hang ends in a restart (and counts as a start that failed) */
     usb_cdc_init();
     out_set(to_usb);
     commands_h_init();
     engine_h_init();
     screen_h_draw();
-    watchdog_arm();
     uint32_t beat = millis();
     for (;;) {
         watchdog_feed();

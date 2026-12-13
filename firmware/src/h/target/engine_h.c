@@ -2,6 +2,7 @@
  * battery, the chip's identity, restarts (docs/h-firmware.md, section 3). */
 #include "../h_engine.h"
 
+#include <libopencm3/cm3/cortex.h>
 #include <libopencm3/cm3/nvic.h>
 #include <libopencm3/stm32/adc.h>
 #include <libopencm3/stm32/dma.h>
@@ -36,7 +37,8 @@ void dma1_channel4_7_dma2_channel3_5_isr(void)
     const int16_t *half = 0;
     if (isr & DMA_ISR_HTIF(DMA_CHANNEL4)) half = rx;
     if (isr & DMA_ISR_TCIF(DMA_CHANNEL4)) half = rx + 2 * DSP_H_SAMPLES;
-    DMA1_IFCR = DMA_IFCR_CGIF(DMA_CHANNEL4);
+    /* Only the flags seen: one that comes after the read stays for the next interrupt. */
+    DMA1_IFCR = isr & (DMA_ISR_HTIF(DMA_CHANNEL4) | DMA_ISR_TCIF(DMA_CHANNEL4) | DMA_ISR_GIF(DMA_CHANNEL4) | DMA_ISR_TEIF(DMA_CHANNEL4));
     if (!half) return;
     blocks_seen++;
     if (wait_blocks > 0) {
@@ -45,45 +47,80 @@ void dma1_channel4_7_dma2_channel3_5_isr(void)
     }
 }
 
-/* I2S2 as the codec's slave, receiving, 16 bits in Philips framing; the DMA (channel 4) round
- * and round the two halves. Started on a right-channel word, so each frame is left then right. */
-static bool i2s_start(void)
+#define I2S_DR (*(volatile uint16_t *)&SPI_DR(SPI2))  /* read at the size of its words */
+#define SR_FRE (1u << 8)                              /* an I2S frame error (slave) */
+
+/* I2S2 as the codec's slave, receiving, 16 bits in Philips framing (the codec sends 32 bit clocks
+ * a frame, 16 a channel); the DMA (channel 4) round and round the two halves. Started on a
+ * right-channel word, so each frame is left then right. Run again whenever the codec's clock has
+ * stopped (a change of band turns the Si5351's outputs off, the codec's master clock with them):
+ * a word cut short then could leave the two channels swapped for good. */
+static bool i2s_restart(void)
 {
-    rcc_periph_clock_enable(RCC_SPI2);
-    rcc_periph_clock_enable(RCC_DMA1);
-    gpio_mode_setup(GPIOB, GPIO_MODE_AF, GPIO_PUPD_NONE, GPIO12 | GPIO13 | GPIO15);
-    gpio_set_af(GPIOB, GPIO_AF0, GPIO12 | GPIO13 | GPIO15);
+    nvic_disable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
+    SPI_CR2(SPI2) &= ~SPI_CR2_RXDMAEN;
+    SPI_I2SCFGR(SPI2) = 0;
+    DMA_CCR(DMA1, DMA_CHANNEL4) = 0;
+    (void)I2S_DR;
+    (void)SPI_SR(SPI2);  /* DR then SR: an overrun cleared */
 
     SPI_I2SCFGR(SPI2) = SPI_I2SCFGR_I2SMOD | (SPI_I2SCFGR_I2SCFG_SLAVE_RECEIVE << SPI_I2SCFGR_I2SCFG_LSB);
-    DMA_CCR(DMA1, DMA_CHANNEL4) = 0;
     DMA_CPAR(DMA1, DMA_CHANNEL4) = (uint32_t)&SPI_DR(SPI2);
     DMA_CMAR(DMA1, DMA_CHANNEL4) = (uint32_t)rx;
     DMA_CNDTR(DMA1, DMA_CHANNEL4) = sizeof rx / sizeof rx[0];
     DMA_CCR(DMA1, DMA_CHANNEL4) = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_MSIZE_16BIT | DMA_CCR_PSIZE_16BIT |
                                   DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_PL_HIGH;
     DMA_CCR(DMA1, DMA_CHANNEL4) |= DMA_CCR_EN;
-
     SPI_I2SCFGR(SPI2) |= SPI_I2SCFGR_I2SE;
-    bool aligned = false;
-    for (int words = 0; words < 64 && !aligned; words++) {
+
+    /* The codec's clocks back: up to 30 ms for its PLL after its master clock returns. */
+    uint32_t t0 = millis();
+    while (!(SPI_SR(SPI2) & SPI_SR_RXNE)) {
+        if (millis() - t0 > 30) return false;  /* no bit clock: the codec isn't running */
+    }
+    /* Word by word to a right one; from reading it to the DMA taking over, nothing may come in
+     * between (a word lasts 10 us), so with interrupts off, one word at a time. */
+    for (int words = 0; words < 64; words++) {
+        cm_disable_interrupts();
         uint32_t i = 0;
         while (!(SPI_SR(SPI2) & SPI_SR_RXNE)) {
-            if (++i > 20000) return false;  /* no bit clock: the codec isn't running */
+            if (++i > 2000) {
+                cm_enable_interrupts();
+                return false;  /* the clock stopped again */
+            }
         }
         uint32_t sr = SPI_SR(SPI2);
-        (void)SPI_DR(SPI2);
-        aligned = (sr & SPI_SR_CHSIDE) != 0;  /* a right word just came: the next is left */
+        (void)I2S_DR;
+        if (sr & SPI_SR_CHSIDE) {  /* a right word just came: the next is left */
+            SPI_CR2(SPI2) |= SPI_CR2_RXDMAEN;
+            cm_enable_interrupts();
+            nvic_set_priority(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ, 0x80);
+            nvic_enable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
+            return true;
+        }
+        cm_enable_interrupts();
     }
-    if (!aligned) return false;
-    SPI_CR2(SPI2) |= SPI_CR2_RXDMAEN;
-    nvic_set_priority(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ, 0x80);
-    nvic_enable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
-    return true;
+    return false;
+}
+
+static void i2s_pins(void)
+{
+    rcc_periph_clock_enable(RCC_SPI2);
+    rcc_periph_clock_enable(RCC_DMA1);
+    gpio_mode_setup(GPIOB, GPIO_MODE_AF, GPIO_PUPD_NONE, GPIO12 | GPIO13 | GPIO15);
+    gpio_set_af(GPIOB, GPIO_AF0, GPIO12 | GPIO13 | GPIO15);
 }
 
 /* One reading: the detector over the last of `blocks` blocks. */
 static bool capture(uint32_t blocks, float out[2])
 {
+    /* An overrun or a frame error since the last reading: the channels may have slipped. */
+    if (SPI_SR(SPI2) & (SPI_SR_OVR | SR_FRE)) {
+        if (!i2s_restart()) {
+            i2s_ok = false;
+            return false;
+        }
+    }
     nvic_disable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
     acc = (struct dsp_h_acc){0, 0, 0, 0};
     wait_blocks = (int)blocks;
@@ -111,6 +148,27 @@ uint32_t h_settle_blocks(uint32_t set)
     return settle;
 }
 
+/* The Si5351, the codec and the I2S capture brought up, tried for about 100 ms: at the start, and
+ * again from h_measure while one of them isn't up. A chip that doesn't take its writes is
+ * reported as not answering; nothing here waits without a limit. */
+static void bring_up(void)
+{
+    for (int tries = 0; tries < 4 && !(si_ok && codec_ok && i2s_ok); tries++) {
+        if (!si_ok) {
+            si_ok = hw_h_si5351_init();
+            codec_ok = i2s_ok = false;
+            delay_ms(10);  /* the codec's 8 MHz settles */
+        }
+        if (si_ok && !codec_ok) {
+            codec_ok = hw_h_codec_init();
+            i2s_ok = false;
+            gain_stretch = -1;
+        }
+        if (codec_ok && !i2s_ok) i2s_ok = i2s_restart();
+        if (!(si_ok && codec_ok && i2s_ok)) delay_ms(15);
+    }
+}
+
 #endif
 
 int h_measure(uint32_t freq, float s11[2], float s21[2])
@@ -121,7 +179,9 @@ int h_measure(uint32_t freq, float s11[2], float s21[2])
     (void)s21;
     return -1;
 #else
-    if (!(si_ok && codec_ok && i2s_ok) || freq < H_MIN_HZ || freq > H_MAX_HZ) return -1;
+    if (freq < H_MIN_HZ || freq > H_MAX_HZ) return -1;
+    if (!(si_ok && codec_ok && i2s_ok)) bring_up();
+    if (!(si_ok && codec_ok && i2s_ok)) return -1;
     uint32_t blocks = settle;
     int stretch = (int)(freq / HARMONIC_HZ);
     if (stretch > 5) stretch = 5;
@@ -133,9 +193,19 @@ int h_measure(uint32_t freq, float s11[2], float s21[2])
         gain_stretch = stretch;
         blocks += 10;
     }
-    int extra = hw_h_si5351_set(freq, IF_OFFSET_HZ, freq > HARMONIC_HZ ? 3 : 0);
-    if (extra < 0) return -1;
+    bool band_changed;
+    int extra = hw_h_si5351_set(freq, IF_OFFSET_HZ, freq > HARMONIC_HZ ? 3 : 0, &band_changed);
+    if (extra < 0) {
+        si_ok = false;  /* brought up again at the next reading */
+        return -1;
+    }
     blocks += (uint32_t)extra;
+    /* The outputs were off for the change of band, the codec's clock with them: the capture
+     * started again on a right word. */
+    if (band_changed && !i2s_restart()) {
+        i2s_ok = false;
+        return -1;
+    }
     if (!hw_h_codec_select(HW_H_REFLECTION) || !capture(blocks, s11)) return -1;
     if (!hw_h_codec_select(HW_H_TRANSMISSION) || !capture(blocks + 1, s21)) return -1;
     watchdog_feed();
@@ -237,9 +307,7 @@ void engine_h_init(void)
     adc_start();
 #if IMAGE >= 2
     hw_h_init();
-    si_ok = hw_h_si5351_ok() && hw_h_si5351_init();
-    delay_ms(10);  /* the codec's 8 MHz settles */
-    codec_ok = si_ok && hw_h_codec_ok() && hw_h_codec_init();
-    i2s_ok = codec_ok && i2s_start();
+    i2s_pins();
+    bring_up();
 #endif
 }

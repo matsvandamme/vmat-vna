@@ -16,8 +16,9 @@ bool hw_h_codec_ok(void);
 
 /* Outputs off, PLL A at 832 MHz, the codec's 8 MHz clock on. */
 bool hw_h_si5351_init(void);
-/* The stimulus at f, the LO at f + offset. Returns the extra 1 ms blocks to wait, or -1. */
-int hw_h_si5351_set(uint32_t f, uint32_t offset, uint8_t drive);
+/* The stimulus at f, the LO at f + offset. Returns the extra 1 ms blocks to wait, or -1;
+ * *band_changed: the outputs were turned off and on (the codec's master clock with them). */
+int hw_h_si5351_set(uint32_t f, uint32_t offset, uint8_t drive, bool *band_changed);
 
 bool hw_h_codec_init(void);
 bool hw_h_codec_select(int channel);

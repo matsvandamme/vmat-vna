@@ -1,4 +1,4 @@
-"""The NanoVNA-H's firmware on the bench (docs/h-firmware.md, section 7): back up its whole flash,
+"""The NanoVNA-H's firmware on the bench (docs/h-firmware.md, section 8): back up its whole flash,
 install one image, check what answers, put a backup back. Each step on its own, run by hand with
 the analyser's owner there; nothing here runs another step by itself.
 

@@ -15,12 +15,15 @@
 #define USB_IRQ NVIC_USB_IRQ
 #define TX_BYTES 1024
 #define RX_BYTES 256
+/* The Cortex-M0 faults on an unaligned word access: the buffers libopencm3 is handed on words. */
+#define USB_ALIGNED __attribute__((aligned(4)))
 #else
 #include "board.h"
 #define USB_DRIVER st_usbfs_v1_usb_driver
 #define USB_IRQ NVIC_USB_LP_CAN_RX0_IRQ
 #define TX_BYTES 2048
 #define RX_BYTES 512
+#define USB_ALIGNED
 #endif
 
 #define EP_DATA_OUT 0x01
@@ -154,13 +157,13 @@ static const char *const strings[] = {USB_VENDOR, USB_PRODUCT, serial};
 static const char *const strings[] = {USB_VENDOR, USB_PRODUCT, USB_SERIAL};
 #endif
 
-static uint8_t control_buffer[128];
+static uint8_t control_buffer[128] USB_ALIGNED;
 
 /* Received bytes, written by the USB interrupt and read by the main loop. */
-static volatile uint8_t rx[RX_BYTES];
+static volatile uint8_t rx[RX_BYTES] USB_ALIGNED;
 static volatile uint16_t rx_head, rx_tail;
 /* Bytes for the host, written by the main loop and sent by the interrupt. */
-static volatile uint8_t tx[TX_BYTES];
+static volatile uint8_t tx[TX_BYTES] USB_ALIGNED;
 static volatile uint16_t tx_head, tx_tail;
 static volatile bool tx_busy;
 /* The last packet sent was a full one: the host's read isn't over until a shorter packet comes. */

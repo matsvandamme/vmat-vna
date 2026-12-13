@@ -110,7 +110,7 @@ static bool codec(uint8_t reg, uint8_t v)
 
 /* The codec's start-up, register by register as edy555's and hugen79's tlv320aic3204.c has it:
  * its PLL from the 8 MHz on MCLK to 86.016 MHz, ADCs at 48 kHz (OSR 128), BCLK and WCLK driven
- * by the codec (64 bits a frame), the left ADC on IN2 (the reference mixer) and the right on IN3
+ * by the codec (32 bit clocks a frame, 16 a channel), the left ADC on IN2 (the reference mixer) and the right on IN3
  * (reflection) or IN1 (transmission), 10 kohm inputs, the PGAs at their lowest gain. A page
  * change is register 0. 0xFF marks the 40 ms the references need. */
 static const uint8_t codec_init[][2] = {
@@ -121,7 +121,7 @@ static const uint8_t codec_init[][2] = {
     {0x0D, 0x00}, {0x0E, 0x80},                 /* DAC OSR 128 */
     {0x3C, 0x08},                               /* DAC processing block 8 */
     {0x1B, 0x0C},                               /* I2S, 16 bits, BCLK and WCLK outputs */
-    {0x1E, 0x80 + 28},                          /* BCLK divider 28: 3.072 MHz */
+    {0x1E, 0x80 + 28},                          /* BCLK = DAC_CLK (43.008 MHz) / 28: 1.536 MHz, 32 a frame */
     {0x25, 0xEE},                               /* DAC power */
     {0x00, 0x01},                               /* page 1 */
     {0x01, 0x08},                               /* crude AVdd off */
@@ -181,11 +181,12 @@ bool hw_h_si5351_init(void)
     return n > 0 && si_apply(w, n);
 }
 
-int hw_h_si5351_set(uint32_t f, uint32_t offset, uint8_t drive)
+int hw_h_si5351_set(uint32_t f, uint32_t offset, uint8_t drive, bool *band_changed)
 {
     struct si5351h_write w[24];
-    int extra = 0;
+    int extra = 0, was = band;
     int n = si5351h_plan(f, offset, drive, &band, &extra, w, 24);
+    *band_changed = band != was;
     if (n < 0) return -1;
     if (!si_apply(w, n)) {
         band = SI5351H_NO_BAND;  /* the next plan starts from scratch */

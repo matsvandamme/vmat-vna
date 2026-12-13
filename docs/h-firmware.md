@@ -54,9 +54,9 @@ Two differences from hugen79's, both deliberate:
 
 **Known**: like hugen79's, the plan runs a PLL outside the chip's 600-900 MHz at 96 of the 138 test frequencies: in the upper bands a PLL is 4 or 6 times its output, so a 300 MHz output needs 1.2 GHz, and the LO's PLL in harmonic mode runs as low as 360 MHz. It works on the analyser with hugen79's firmware (our bench test, 2026-12-13, calibrated fine to 1 GHz); a plan within the chip's range is for later.
 
-**Codec** (`hw_h.c`, register by register from hugen79's `tlv320aic3204.c`): its PLL from the 8 MHz to 86.016 MHz; ADCs at 48 kHz (OSR 128), I2S 16 bits, 64 bit clocks a frame, the codec driving BCLK and WCLK; the left ADC on IN2 (the reference mixer), the right on IN3 (reflection, port 1) or IN1 (transmission, port 2), switched per reading; PGA gains by stretch of 300 MHz: (5, 5), (42, 40), (52, 50), (80, 78), (90, 88), (95, 93) half-dB steps, left and right; a change of gain waits 10 blocks more.
+**Codec** (`hw_h.c`, register by register from hugen79's `tlv320aic3204.c`): its PLL from the 8 MHz to 86.016 MHz; ADCs at 48 kHz (OSR 128), I2S 16 bits, the codec driving BCLK and WCLK (BCLK = 43.008 MHz / 28 = 1.536 MHz: 32 bit clocks a frame, 16 a channel, which is what the STM32's 16-bit I2S frame expects); the left ADC on IN2 (the reference mixer), the right on IN3 (reflection, port 1) or IN1 (transmission, port 2), switched per reading; PGA gains by stretch of 300 MHz: (5, 5), (42, 40), (52, 50), (80, 78), (90, 88), (95, 93) half-dB steps, left and right; a change of gain waits 10 blocks more.
 
-**Detector** (`dsp_h.c`): I2S2 as the codec's slave, receiving into a DMA ring of two halves of 48 stereo frames (1 ms each); reception starts on a right-channel word (`CHSIDE`) so each frame is left then right. A reading waits `settle` blocks (2 by default, plus the extras above), then correlates the last block with a sine and cosine of 5 cycles per 48 samples (the table is hugen79's numbers, which are 32768 sin/cos of 2π·5(i+½)/48) and divides the measured channel's phasor by the reference's. Transmission waits one block more. Raw readings are on hugen79's scale (a load about 0.015), *Inferred*; the simulated H is built to give such readings.
+**Detector** (`dsp_h.c`): I2S2 as the codec's slave, receiving into a DMA ring of two halves of 48 stereo frames (1 ms each); reception starts on a right-channel word (`CHSIDE`) so each frame is left then right, with interrupts off from reading that word to the DMA taking over (a word lasts 10 µs). It starts again that way after every change of band, since the Si5351's outputs, the codec's master clock among them, are off for it and a word cut short could swap the channels for good; and before a reading after an overrun or a frame error. The Si5351, the codec and the capture are brought up for up to about 100 ms at the start, and again from a reading while one of them isn't up; the I2C writes themselves say whether a chip answers. A reading waits `settle` blocks (2 by default, plus the extras above), then correlates the last block with a sine and cosine of 5 cycles per 48 samples (the table is hugen79's numbers, which are 32768 sin/cos of 2π·5(i+½)/48) and divides the measured channel's phasor by the reference's. Transmission waits one block more. Raw readings are on hugen79's scale (a load about 0.015), *Inferred*; the simulated H is built to give such readings.
 
 A point takes about 7 ms (two readings of 3 blocks and the I2C writes): a 101-point scan about 0.7 s, *Inferred*.
 
@@ -83,7 +83,11 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 
 No sweep screen yet: a status screen (`firmware/src/h/screen_h.c`, `target/lcd_h.c`), in the 8 x 8 font, drawn at the start and again when something on it changes (checked every half second): the firmware and its image, whether a host has the USB port, the battery, why it started, which chips answer (image 2 on), the scans so far and the last one's range, the calibration (image 3), and how to get to DFU. `reset dfu` puts up a DFU message before the restart, which stays on the display while the loader runs. The jog switch's way to DFU and the failed-start count act before the display is set up, so they show nothing new. *Tested* against the simulated display (`dut screen`, `build/firmware/host/h_screen.png`); not on the panel.
 
-## 6. Decisions made overnight (without the owner)
+## 6. Reviewed
+
+An independent review of the H code against the hardware (2026-12-14, an agent reading the sources, hugen79's, libopencm3 and the disassembled image 3) found nothing that would keep the analyser from DFU or hang its start, and confirmed against hugen79's: the vector table and the jump (MSP `0x20002250`, the vector at `0x1FFFC804`), the check order in `reset_handler`, no variable used before RAM is set up, the noinit region, the jog switch's pulls and sense, DMA1 channel 4 for SPI2 RX, the I2S framing and channel order, pins and alternate functions, I2C timing and bits, the 40 codec writes, the Si5351 start-up and band plan, the detector, the ADC, the ILI9341 sequence. Its five robustness points are fixed: the watchdog armed before the start-up rather than after; the USB buffers word-aligned (the M0 faults on an unaligned word); the bring-up retried; the I2S capture realigned after a change of band and an overrun, interrupts off for the hand-over; the DMA flags cleared only as read. Also: SPI's data register accessed at 16 bits, and the bit clock's comment corrected. Left as hugen79 has it: the ROM loader runs with our flash at address 0 (the M0 has no VTOR; hugen79's works so). Unverified until the bench: the address-only I2C probe used by `Chips:`.
+
+## 7. Decisions made overnight (without the owner)
 
 - Scope: images 1 to 3, a status screen but no sweep screen. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
 - The DFU ways of section 2, all four, and the failed-start count at 3.
@@ -92,7 +96,7 @@ No sweep screen yet: a status screen (`firmware/src/h/screen_h.c`, `target/lcd_h
 - USB vendor "VMAT", not ST's or hugen79's names.
 - Nothing was sent to the H.
 
-## 7. First install, with the owner
+## 8. First install, with the owner
 
 The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore images: `build/h-firmware/h-flash-hugen79-v0.2.3-read1.bin` (hugen79's whole flash) and `build/h-firmware/dislord-1.2.46/`.
 
@@ -105,7 +109,7 @@ The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore
 5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB).
 6. To go back: DFU, then `h_bench.py restore build/h-firmware/h-flash-dislord-1.2.46-read1.bin` (with its slots). `h_bench.py check` says who answers after each step.
 
-## 8. Next
+## 9. Next
 
 - The bench session above.
 - Saved calibration slots in the top 32 KB, through one fenced writer as on the F V2.
