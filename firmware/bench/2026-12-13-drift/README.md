@@ -37,3 +37,30 @@ still runs.
 
 An earlier run that night (`antenna-not-drift`, not kept here) had the 868 MHz antenna on the
 port instead of a cable, and logged the antenna's surroundings rather than the analyser.
+
+## Two hours on 0.5.8
+
+The same set-up with open firmware 0.5.8 (watchdog, `info` saying how the last run ended), every
+2 minutes from 19:31 to 21:29 (`through-058.jsonl.gz`, `through-058.log`). `drift.py` now also
+logs `info`'s `Reset:` and `Last run:` lines; the first rounds still show the `diag stall` tried
+on the bench before the run.
+
+50 rounds over 116 minutes, battery 3.97 to 4.20 V (charging from USB):
+
+| | S21 | S11 |
+|---|---|---|
+| Corrected, largest change from the first round, any point | 0.043 dB, 0.62° | 0.0013 |
+| Raw | 0.046 dB, 0.57° | 0.0011 |
+
+At 868 MHz the corrected through read +0.08 to +0.11 dB, and its S11 −34 dB, the whole time.
+
+No hang and no restart the analyser did by itself: `Reset:` stayed what it was. Ten rounds were
+skipped. One, at 20:11, found no port: the analyser had lost power (the next round said
+`Reset: power-on`, with no record of how the run ended), with nobody near it; its USB hub is
+the suspect. The other nine got no prompt to `info` within 3 s, the analyser fine at the next
+round. Opening the port 40 times in a row did it 9 times: the reply always stopped after 98
+bytes. Its remaining 192 bytes were 3 full 64-byte packets, and the firmware sent no empty
+packet after them, so macOS kept them until the next byte came (a carriage return brought them
+all). Open firmware 0.5.9 sends that empty packet; on it, 40 openings in a row had no failure, though after its
+install `info` answered 323 bytes (with a `Last run:` line), not the 290 that failed: the exact case
+wants `info` after a power-on.

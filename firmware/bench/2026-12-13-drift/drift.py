@@ -29,13 +29,15 @@ while time.time() < end:
                 raise OSError(f"{port} is a {v.identity['model']}, not the F V2")
             row = {"t": began, "firmware": v.identity["firmware"], "volts": v.battery_volts(),
                    "avg": v.command("avg")[0] if v.open_firmware_image else None}
+            # From 0.5.8: why it last started and how the run before ended (a watchdog restart).
+            row["info"] = [l for l in v.command("info") if l.startswith(("Reset", "Last run"))]
             for raw in (False, True):
                 s = v.sweep(768e6, 968e6, 201, raw=raw)
                 row["raw" if raw else "corrected"] = {"f": s.freqs, "s11": [[g.real, g.imag] for g in s.s11],
                                                         "s21": [[g.real, g.imag] for g in s.s21]}
         with open(out, "a") as f:
             f.write(json.dumps(row) + "\n")
-        print(time.strftime("%H:%M:%S"), "ok", row["volts"], flush=True)
+        print(time.strftime("%H:%M:%S"), "ok", row["volts"], *row["info"], flush=True)
     except Exception as e:  # busy port, or the analyser away for a moment: try again next round
         print(time.strftime("%H:%M:%S"), "skipped:", e, flush=True)
     time.sleep(max(5, every - (time.time() - began)))

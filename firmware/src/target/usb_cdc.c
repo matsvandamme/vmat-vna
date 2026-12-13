@@ -144,6 +144,8 @@ static volatile uint16_t rx_head, rx_tail;
 static volatile uint8_t tx[2048];
 static volatile uint16_t tx_head, tx_tail;
 static volatile bool tx_busy;
+/* The last packet sent was a full one: the host's read isn't over until a shorter packet comes. */
+static volatile bool tx_full;
 
 static enum usbd_request_return_codes control(usbd_device *d, struct usb_setup_data *req, uint8_t **buf, uint16_t *len,
                                               usbd_control_complete_callback *complete)
@@ -166,8 +168,19 @@ static enum usbd_request_return_codes control(usbd_device *d, struct usb_setup_d
  * USB interrupt masked. */
 static void kick(void)
 {
-    if (tx_busy || !configured || tx_head == tx_tail) return;
+    if (tx_busy || !configured) return;
     uint8_t packet[PACKET];
+    if (tx_head == tx_tail) {
+        /* Nothing more to send after a full packet: an empty one ends the host's read. Without
+         * it macOS held a reply that ended on a packet boundary until the next byte came
+         * (`info` after a power-on: 290 bytes, sent as 64 + 34 + 3 x 64; 2026-12-13). */
+        if (tx_full) {
+            usbd_ep_write_packet(dev, EP_DATA_IN, NULL, 0);
+            tx_full = false;
+            tx_busy = true;
+        }
+        return;
+    }
     uint16_t n = 0, t = tx_tail;
     while (n < PACKET && t != tx_head) {
         packet[n++] = tx[t];
@@ -175,6 +188,7 @@ static void kick(void)
     }
     if (usbd_ep_write_packet(dev, EP_DATA_IN, packet, n) == n) {
         tx_tail = t;
+        tx_full = n == PACKET;
         tx_busy = true;
     }
 }
@@ -212,6 +226,7 @@ static void set_config(usbd_device *d, uint16_t value)
     usbd_register_control_callback(d, USB_REQ_TYPE_CLASS | USB_REQ_TYPE_INTERFACE,
                                    USB_REQ_TYPE_TYPE | USB_REQ_TYPE_RECIPIENT, control);
     tx_busy = false;
+    tx_full = false;
     configured = true;
 }
 
@@ -220,6 +235,7 @@ static void on_reset(void)
 {
     configured = false;
     tx_busy = false;
+    tx_full = false;
     tx_head = tx_tail = 0;
 }
 
