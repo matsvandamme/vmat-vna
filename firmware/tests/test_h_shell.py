@@ -203,6 +203,52 @@ class Image3(Served):
         self.assertEqual(len(self.lines("SN")[0]), 24)
 
 
+class Screen(Served):
+    """The status screen (src/h/screen_h.c), drawn into the simulated display."""
+    IMAGE = 3
+    YELLOW, GREEN = (255, 214, 10), (110, 220, 110)
+
+    def setUp(self):
+        super().setUp()
+        self.talk("dut boot\r")
+
+    def screen(self):
+        path = os.path.join(os.path.dirname(SERVERS[3]), "h_screen.ppm")
+        self.talk(f"dut screen {path}\r")
+        data = open(path, "rb").read()
+        px = data[data.index(b"255\n") + 4:]
+        self.assertEqual(len(px), 320 * 240 * 3)
+        return lambda x, y: tuple(px[3 * (y * 320 + x):3 * (y * 320 + x) + 3])
+
+    def colours(self, px, x0, y0, x1, y1):
+        return {px(x, y) for x in range(x0, x1) for y in range(y0, y1)}
+
+    @staticmethod
+    def near(c, want):
+        return all(abs(a - b) <= 8 for a, b in zip(c, want))
+
+    def has(self, px, box, want):
+        return any(self.near(c, want) for c in self.colours(px, *box))
+
+    def test_status(self):
+        px = self.screen()
+        self.assertTrue(self.has(px, (8, 8, 160, 24), self.YELLOW), "the title")
+        self.assertTrue(self.has(px, (88, 64, 300, 76), self.GREEN), "USB: a host has the port")
+        before = self.colours(px, 8, 120, 312, 146)
+        self.lines("scan 100000000 900000000 51 1")
+        px = self.screen()
+        self.assertNotEqual(self.colours(px, 8, 120, 312, 146), before, "the scan line drawn again")
+        if SERVERS.get("png"):
+            subprocess.run(["sips", "-s", "format", "png", os.path.join(os.path.dirname(SERVERS[3]), "h_screen.ppm"),
+                            "--out", SERVERS["png"]], capture_output=True)
+
+    def test_dfu_message(self):
+        self.assertEqual(self.lines("reset dfu"), ["Performing reset to DFU mode"])
+        px = self.screen()
+        self.assertTrue(self.has(px, (8, 8, 60, 24), self.YELLOW), "DFU, in the title's place")
+        self.assertFalse(self.has(px, (88, 64, 300, 76), self.GREEN), "the status gone")
+
+
 class Image1(Served):
     IMAGE = 1
 
@@ -285,5 +331,7 @@ class VnaPy(Served):
 if __name__ == "__main__":
     for i, path in enumerate(sys.argv[1:4], 1):
         SERVERS[i] = path
+    if len(sys.argv) > 4 and sys.argv[4].endswith(".png"):
+        SERVERS["png"] = sys.argv.pop(4)
     sys.argv[1:] = sys.argv[4:]
     unittest.main(verbosity=1)

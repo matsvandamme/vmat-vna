@@ -118,3 +118,20 @@ void h_restart(bool dfu)
 }
 
 void h_diag(int what) { (void)what; }
+
+uint16_t h_stub_screen[H_SCREEN_H][H_SCREEN_W];
+
+void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
+{
+    for (uint16_t r = y; r < y + h && r < H_SCREEN_H; r++)
+        for (uint16_t c = x; c < x + w && c < H_SCREEN_W; c++) h_stub_screen[r][c] = color;
+}
+
+void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px)
+{
+    for (uint16_t r = 0; r < h; r++)
+        for (uint16_t c = 0; c < w; c++)
+            if (y + r < H_SCREEN_H && x + c < H_SCREEN_W) h_stub_screen[y + r][x + c] = px[r * w + c];
+}
+
+bool h_host_connected(void) { return true; }

@@ -19,7 +19,8 @@ Status words as in [firmware-hardware.md](firmware-hardware.md): **Established**
 | TLV320AIC3204 | I2C 0x18; I2S out to SPI2 as I2S: PB12 WCLK, PB13 BCLK, PB15 data, AF0; the codec is the clock master | Established |
 | Jog switch | PA1 (down), PA2 (push), PA3 (up): inputs with pull-downs, high while held (hugen79's `ui.c` reads bit 2 as the push) | Established |
 | LED | PC13, high = on | Established |
-| Display | ILI9341 on SPI1 (PB3 SCK, PB4 MISO, PB5 MOSI), CS PB6, D/C PB7, reset PA15; touch on PA6/PA7/PB0/PB1 (ADC) | Established; not driven yet |
+| Display | ILI9341 on SPI1 (PB3 SCK, PB4 MISO, PB5 MOSI) at 24 MHz, mode 0, CS PB6, D/C PB7, reset PA15, landscape; hugen79's start-up sequence | Established; driven (section 5) |
+| Touch | PA6/PA7/PB0/PB1 (ADC) | Established; not driven yet |
 | Battery | through diode D2 to the VBAT pin; read by the ADC's VBAT channel (half the voltage) against VREFINT | Established; the diode's drop isn't taken off (**Not determined**: how much it is) |
 
 The firmware sets these up in `firmware/src/h/target/board_h.c` and `engine_h.c`. The USB driver is the F V2's (`firmware/src/target/usb_cdc.c`, now built for both boards behind `NANOVNA_H_BOARD`; the F V2's images are byte-identical to before). Its USB names: vendor "VMAT", product "NanoVNA-H VMAT open firmware", serial the chip's 96-bit ID; vna.py and the app find an H by "NanoVNA" in the product name.
@@ -78,31 +79,35 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 
 **vna.py** drives it as a third H firmware (`open_h`, raw family `"open"`, so calibration sets from hugen79's or DiSlord's aren't used on it): mask scans, the device calibration measured by the analyser, slots refused ("no save slots yet"), no firmware update over USB. *Tested*: 17 tests against the firmware's own command code with a simulated H (`firmware/tests/test_h_shell.py`), including a whole calibration through vna.py. **The app (Swift) doesn't know it yet**: it would take it for hugen79's (no `[p:`), whose commands this firmware also answers (silent `scan`, `frequencies`, `data`, `cal off`), so it should sweep, but its calibration sets would be labelled hugen79's.
 
-## 5. Decisions made overnight (without the owner)
+## 5. The screen
 
-- Scope: images 1 to 3, no screen. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
+No sweep screen yet: a status screen (`firmware/src/h/screen_h.c`, `target/lcd_h.c`), in the 8 x 8 font, drawn at the start and again when something on it changes (checked every half second): the firmware and its image, whether a host has the USB port, the battery, why it started, which chips answer (image 2 on), the scans so far and the last one's range, the calibration (image 3), and how to get to DFU. `reset dfu` puts up a DFU message before the restart, which stays on the display while the loader runs. The jog switch's way to DFU and the failed-start count act before the display is set up, so they show nothing new. *Tested* against the simulated display (`dut screen`, `build/firmware/host/h_screen.png`); not on the panel.
+
+## 6. Decisions made overnight (without the owner)
+
+- Scope: images 1 to 3, a status screen but no sweep screen. The 16 KB of RAM and 96 KB of flash leave room for a screen later; the sweep screen of the F V2's image 5 is 90 KB on an M3 and won't fit as it is.
 - The DFU ways of section 2, all four, and the failed-start count at 3.
 - hugen79's Si5351 plan and codec set-up kept as they are (proven on this H), except the rounding and the crystal-load bits (section 3).
 - The protocol: DiSlord's masked `scan` (one reply) and hugen79's silent one, both; refusals as the F V2's open firmware.
 - USB vendor "VMAT", not ST's or hugen79's names.
 - Nothing was sent to the H.
 
-## 6. First install, with the owner
+## 7. First install, with the owner
 
 The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore images: `build/h-firmware/h-flash-hugen79-v0.2.3-read1.bin` (hugen79's whole flash) and `build/h-firmware/dislord-1.2.46/`.
 
 1. Put the H in DFU mode (DiSlord's menu: CONFIG › DFU). `dfu-util -l` shows `0483:df11`.
 2. **Back up DiSlord's whole flash, with its slots**: `dfu-util -a 0 -s 0x08000000:131072 -U build/h-firmware/h-flash-dislord-1.2.46-read1.bin`, twice, and compare.
-3. Install **image 1** only: `dfu-util -a 0 -s 0x08000000:leave -D build/firmware/h-image1/firmware.bin`. Expected: the LED flashes every 2 s; the display stays dark or white (not driven); the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
+3. Install **image 1** only: `dfu-util -a 0 -s 0x08000000:leave -D build/firmware/h-image1/firmware.bin`. Expected: the LED flashes every 2 s; the display shows "VMAT open firmware" and the status; the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
 4. **Try every way back before anything else**: `reset dfu` (the Mac sees 0483:df11), off and on (the firmware again); the jog switch held while switching on (DFU), off and on; `diag fault` (it restarts, `info` says where), `diag stall` (back in about 10 s).
 5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB).
 6. To go back: DFU, then `dfu-util -a 0 -s 0x08000000:leave -D` the DiSlord backup of step 2 (with its slots).
 
-## 7. Next
+## 8. Next
 
 - The bench session above.
 - The app (Swift): recognise "open-h-", its calibration family, its slots.
 - Saved calibration slots in the top 32 KB, through one fenced writer as on the F V2.
-- The screen: the sweep and a menu, sized for 320 x 240 and 16 KB of RAM.
+- The sweep screen and a menu, sized for 320 x 240 and 16 KB of RAM (the status screen is there).
 - A Si5351 plan that keeps the PLLs within 600-900 MHz, measured against hugen79's.
 - More points per scan (201) and averaging.

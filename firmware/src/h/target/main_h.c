@@ -6,6 +6,7 @@
 #include "../../common/shell.h"
 #include "../../target/usb_cdc.h"
 #include "../commands_h.h"
+#include "../screen_h.h"
 #include "board_h.h"
 #include "engine_h.h"
 
@@ -18,6 +19,7 @@ int main(void)
     out_set(to_usb);
     commands_h_init();
     engine_h_init();
+    screen_h_draw();
     watchdog_arm();
     uint32_t beat = millis();
     for (;;) {
@@ -26,6 +28,7 @@ int main(void)
         int c = usb_cdc_getc();
         if (c >= 0) shell_input((char)c);
         board_run_ok();
+        screen_h_poll(millis());
         /* Alive: the LED flashes for 50 ms every 2 s (and stays lit through a scan). */
         uint32_t t = millis() - beat;
         if (t >= 2000) beat = millis();

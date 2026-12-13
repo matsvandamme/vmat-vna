@@ -76,10 +76,11 @@ H_CFLAGS := $(H_ARCH) -Os -g -std=c11 -Wall -Wextra -Wshadow -Wno-unused-paramet
 H_LDFLAGS = $(H_ARCH) -nostartfiles --specs=nano.specs -Wl,--gc-sections -Tld/nanovna-h.ld \
 	-L$(OPENCM3)/lib -L$(OPENCM3)/lib/stm32/f0 -Wl,-Map,$(OUT)/h-image$*.map
 H_LIBS := -lopencm3_stm32f0 -lm
-H_SOURCES := src/common/out.c src/common/shell.c src/common/calibration.c src/h/commands_h.c src/h/dsp_h.c \
-	src/h/si5351_h.c src/h/target/board_h.c src/h/target/hw_h.c src/h/target/engine_h.c src/h/target/main_h.c \
-	src/target/usb_cdc.c src/target/syscalls.c
-H_HEADERS := $(wildcard src/h/*.h src/h/target/*.h) src/common/out.h src/common/shell.h src/common/calibration.h src/target/usb_cdc.h
+H_SOURCES := src/common/out.c src/common/shell.c src/common/calibration.c src/common/font8x8.c src/h/commands_h.c \
+	src/h/dsp_h.c src/h/si5351_h.c src/h/screen_h.c src/h/target/board_h.c src/h/target/hw_h.c src/h/target/lcd_h.c \
+	src/h/target/engine_h.c src/h/target/main_h.c src/target/usb_cdc.c src/target/syscalls.c
+H_HEADERS := $(wildcard src/h/*.h src/h/target/*.h) src/common/out.h src/common/shell.h src/common/calibration.h \
+	src/common/font8x8.h src/target/usb_cdc.h
 
 $(OPENCM3)/lib/libopencm3_stm32f0.a:
 	PREFIX=$(PREFIX) TOOLCHAIN_BIN=$(TOOLCHAIN_BIN) tools/fetch-libopencm3.sh

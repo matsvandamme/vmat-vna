@@ -66,11 +66,11 @@ fi
 # The NanoVNA-H's firmware.
 $CC $CFLAGS -o "$OUT/si5351_h_dump" tests/si5351_h_dump.c src/h/si5351_h.c
 python3 tests/si5351_h_check.py "$OUT/si5351_h_dump" || status=1
-H_SOURCES="tests/h_host_shell.c tests/h_stub_engine.c src/h/commands_h.c src/common/out.c src/common/shell.c src/common/calibration.c"
+H_SOURCES="tests/h_host_shell.c tests/h_stub_engine.c src/h/commands_h.c src/h/screen_h.c src/common/out.c src/common/shell.c src/common/calibration.c src/common/font8x8.c"
 for i in 1 2 3; do
     $CC $CFLAGS -UIMAGE -DIMAGE=$i -o "$OUT/h_host_shell_$i" $H_SOURCES -lm
 done
-if python3 tests/test_h_shell.py "$OUT/h_host_shell_1" "$OUT/h_host_shell_2" "$OUT/h_host_shell_3" 2>"$OUT/test_h_shell.log"; then
+if python3 tests/test_h_shell.py "$OUT/h_host_shell_1" "$OUT/h_host_shell_2" "$OUT/h_host_shell_3" "$OUT/h_screen.png" 2>"$OUT/test_h_shell.log"; then
     echo "ok   test_h_shell: $(grep -Eo '^Ran [0-9]+ tests' "$OUT/test_h_shell.log" | grep -Eo '[0-9]+') tests"
 else
     status=1

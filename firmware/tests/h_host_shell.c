@@ -13,6 +13,8 @@
 #include "../src/common/out.h"
 #include "../src/common/shell.h"
 #include "../src/h/commands_h.h"
+#include "../src/h/h_engine.h"
+#include "../src/h/screen_h.h"
 #include "h_stub_engine.h"
 
 static int master;
@@ -65,6 +67,33 @@ static void cmd_dut(int argc, char **argv)
         out_crlf();
         return;
     }
+    /* `dut screen {path}`: the screen as a PPM file; `dut pixel x y`: one pixel, RGB565 in hex. */
+    if (argc == 2 && strcmp(argv[0], "screen") == 0) {
+        FILE *f = fopen(argv[1], "wb");
+        if (f) {
+            fprintf(f, "P6\n320 240\n255\n");
+            for (int y = 0; y < 240; y++)
+                for (int x = 0; x < 320; x++) {
+                    uint16_t v = h_stub_screen[y][x];
+                    unsigned char rgb[3] = {(unsigned char)((v >> 11) * 255 / 31), (unsigned char)(((v >> 5) & 63) * 255 / 63),
+                                            (unsigned char)((v & 31) * 255 / 31)};
+                    fwrite(rgb, 1, 3, f);
+                }
+            fclose(f);
+        }
+        return;
+    }
+    if (argc == 3 && strcmp(argv[0], "pixel") == 0) {
+        int x = atoi(argv[1]), y = atoi(argv[2]);
+        out_hex(x >= 0 && x < 320 && y >= 0 && y < 240 ? h_stub_screen[y][x] : 0, 4);
+        out_crlf();
+        return;
+    }
+    /* `dut boot`: the screen as a start draws it (after `reset`, which the analyser would do). */
+    if (argc == 1 && strcmp(argv[0], "boot") == 0) {
+        screen_h_draw();
+        return;
+    }
     if (argc == 1 && strcmp(argv[0], "restarts") == 0) {
         out_u32((uint32_t)h_stub_restarts);
         out_char(' ');
@@ -104,12 +133,15 @@ int main(void)
     out_set(to_pty);
     shell_init(table);
     h_stub_stop_hook = stop_requested;
+    screen_h_draw();
     for (;;) {
-        receive(-1);
+        receive(100);
+        screen_h_poll(h_millis());
         if (head == tail) {
             usleep(10000);
             continue;
         }
         while (head < tail) shell_input(pending[head++]);
+        screen_h_flush();  /* as the main loop would draw before the next command */
     }
 }

@@ -15,6 +15,7 @@
 #include "board_h.h"
 #include "engine_h.h"
 #include "hw_h.h"
+#include "lcd_h.h"
 
 /* The LO this far above the stimulus: the 5 kHz the detector looks for. */
 #define IF_OFFSET_HZ DSP_H_IF_HZ
@@ -219,6 +220,10 @@ void h_restart(bool dfu)
     board_restart();
 }
 
+void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) { lcd_h_fill(x, y, w, h, color); }
+void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px) { lcd_h_blit(x, y, w, h, px); }
+bool h_host_connected(void) { return usb_cdc_configured(); }
+
 void h_diag(int what)
 {
     delay_ms(20);
@@ -228,6 +233,7 @@ void h_diag(int what)
 
 void engine_h_init(void)
 {
+    lcd_h_init();
     adc_start();
 #if IMAGE >= 2
     hw_h_init();

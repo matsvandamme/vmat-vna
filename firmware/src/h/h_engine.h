@@ -40,4 +40,12 @@ void h_restart(bool dfu);
 /* For the bench: 0, a deliberate fault; 1, a stall. Both restart it. */
 void h_diag(int what);
 
+/* The display, 320 x 240 (RGB565): a rectangle of one colour, a rectangle of pixels row by row. */
+#define H_SCREEN_W 320
+#define H_SCREEN_H 240
+void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
+void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px);
+/* Whether a host has the USB port open (configured). */
+bool h_host_connected(void);
+
 #endif

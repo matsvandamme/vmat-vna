@@ -10,6 +10,7 @@
 #include "../common/out.h"
 #include "../common/shell.h"
 #include "h_engine.h"
+#include "screen_h.h"
 #include "version_h.h"
 #if IMAGE >= 3
 #include "../common/calibration.h"
@@ -25,6 +26,7 @@ static bool paused;
 static uint32_t freqs[H_MAX_POINTS];
 static float meas[2][H_MAX_POINTS][2];
 static uint16_t meas_points;
+static uint32_t scans;
 
 /* Scan output mask bits, as DiSlord's firmware has them. 16 and 32 (its electrical delay and S21
  * offset) are taken and ignored: this firmware has neither. */
@@ -145,10 +147,49 @@ static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
         if (h_stop_requested()) break;
     }
     h_led(false);
+    scans++;
+    screen_h_changed();
     return meas_points;
 }
 
 #endif
+
+/* The words of `cal`'s answer, into out. */
+void commands_h_cal_text(char *out, size_t n)
+{
+    size_t at = 0;
+    out[0] = 0;
+#if IMAGE >= 3
+    const char *words[CAL_N + 1];
+    int w = 0;
+    for (int k = 0; k < CAL_N; k++)
+        if (cal_taken & (1u << k)) words[w++] = cal_names[k];
+    if (cal_applied) words[w++] = "cal'ed";
+    if (!w) words[w++] = "none";
+    for (int i = 0; i < w; i++) {
+        for (const char *p = i ? " " : ""; *p && at + 1 < n; p++) out[at++] = *p;
+        for (const char *p = words[i]; *p && at + 1 < n; p++) out[at++] = *p;
+    }
+    out[at] = 0;
+#else
+    (void)at;
+    (void)n;
+#endif
+}
+
+void commands_h_last_scan(uint32_t *n, uint16_t *points, uint32_t *start, uint32_t *stop)
+{
+#if IMAGE >= 2
+    *n = scans;
+    *points = meas_points;
+    *start = meas_points ? freqs[0] : 0;
+    *stop = meas_points ? freqs[meas_points - 1] : 0;
+#else
+    *n = 0;
+    *points = 0;
+    *start = *stop = 0;
+#endif
+}
 
 static void cmd_help(int argc, char **argv)
 {
@@ -216,6 +257,7 @@ static void cmd_reset(int argc, char **argv)
 {
     if (argc == 1 && strcmp(argv[0], "dfu") == 0) {
         out_line("Performing reset to DFU mode");
+        screen_h_dfu();
         h_restart(true);
         return;
     }
@@ -348,20 +390,9 @@ static void cmd_settle(int argc, char **argv)
 #if IMAGE >= 3
 static void cal_status(void)
 {
-    bool any = false;
-    for (int k = 0; k < CAL_N; k++) {
-        if (!(cal_taken & (1u << k))) continue;
-        if (any) out_char(' ');
-        out_str(cal_names[k]);
-        any = true;
-    }
-    if (cal_applied) {
-        if (any) out_char(' ');
-        out_str("cal'ed");
-        any = true;
-    }
-    if (!any) out_str("none");
-    out_crlf();
+    char t[48];
+    commands_h_cal_text(t, sizeof t);
+    out_line(t);
 }
 
 static void cal_done(void)
@@ -434,8 +465,10 @@ static void cmd_cal(int argc, char **argv)
             }
         }
         cal_taken |= (uint8_t)(1u << k);
+        screen_h_changed();
         return;
     }
+    screen_h_changed();
     if (strcmp(argv[0], "done") == 0) {
         cal_done();
     } else if (strcmp(argv[0], "reset") == 0) {
