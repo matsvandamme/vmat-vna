@@ -96,12 +96,14 @@ No sweep screen yet: a status screen (`firmware/src/h/screen_h.c`, `target/lcd_h
 
 The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore images: `build/h-firmware/h-flash-hugen79-v0.2.3-read1.bin` (hugen79's whole flash) and `build/h-firmware/dislord-1.2.46/`.
 
-1. Put the H in DFU mode (DiSlord's menu: CONFIG › DFU). `dfu-util -l` shows `0483:df11`.
-2. **Back up DiSlord's whole flash, with its slots**: `dfu-util -a 0 -s 0x08000000:131072 -U build/h-firmware/h-flash-dislord-1.2.46-read1.bin`, twice, and compare.
-3. Install **image 1** only: `dfu-util -a 0 -s 0x08000000:leave -D build/firmware/h-image1/firmware.bin`. Expected: the LED flashes every 2 s; the display shows "VMAT open firmware" and the status; the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
+`firmware/tools/h_bench.py` does each step on its own (`devices`, `backup`, `install`, `check`, `restore`), checking first what it can: an image it installs must pass `check_image --board h`; a backup is read twice and compared; a restore takes only a whole-flash backup.
+
+1. Put the H in DFU mode (DiSlord's menu: CONFIG › DFU). `h_bench.py devices` shows the loader.
+2. **Back up DiSlord's whole flash, with its slots**: `h_bench.py backup h-flash-dislord-1.2.46` (that is `dfu-util -a 0 -s 0x08000000:131072 -U`, twice, compared).
+3. Install **image 1** only: `h_bench.py install build/firmware/h-image1/firmware.bin` (`dfu-util -a 0 -s 0x08000000:leave -D`). Expected: the LED flashes every 2 s; the display shows "VMAT open firmware" and the status; the Mac sees "NanoVNA-H VMAT open firmware"; `info` and `version` answer.
 4. **Try every way back before anything else**: `reset dfu` (the Mac sees 0483:df11), off and on (the firmware again); the jog switch held while switching on (DFU), off and on; `diag fault` (it restarts, `info` says where), `diag stall` (back in about 10 s).
 5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB).
-6. To go back: DFU, then `dfu-util -a 0 -s 0x08000000:leave -D` the DiSlord backup of step 2 (with its slots).
+6. To go back: DFU, then `h_bench.py restore build/h-firmware/h-flash-dislord-1.2.46-read1.bin` (with its slots). `h_bench.py check` says who answers after each step.
 
 ## 8. Next
 
