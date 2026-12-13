@@ -19,7 +19,8 @@
 #   NanoVNA-H (docs/h-firmware.md):
 #   si5351_h        the H's Si5351 plans decoded back to stimulus, LO, IF and the codec's clock
 #   test_h_shell    the H firmware's shell (images 1 to 3) on a pseudo-terminal with a simulated H,
-#                   and vna.py's driver against it
+#                   its status screen, and vna.py's driver against it
+#   app_vs_h        VMAT VNA's own NanoVNA-H code against the H firmware's image 3
 #   h images        the three H images build and pass tools/check_image.py --board h
 #   qemu_h_boot     the H image's start in QEMU: the ways back to the DFU loader, failed starts, a
 #                   fault recorded (skipped without qemu-system-arm)
@@ -87,6 +88,16 @@ if command -v swiftc >/dev/null; then
         "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_3" 3 || status=1
         "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_4" 4 || status=1
         "$OUT/app_vs_image3" "$(cd "$OUT" && pwd)/host_shell_5" 5 || status=1
+        # And its NanoVNA-H code against the H's open firmware, image 3.
+        if swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" $APP/RFMath.swift $APP/Format.swift $APP/Analysis.swift \
+            $APP/Sweep.swift $APP/Calibration.swift $APP/CalibrationRun.swift $APP/Prefs.swift $APP/Simulator.swift $APP/Device.swift \
+            $APP/Serial.swift $APP/NanoVNAH.swift ../Tests/Support.swift tests/AppAgainstH.swift -o "$OUT/app_vs_h" 2>"$OUT/app_vs_h.log"; then
+            "$OUT/app_vs_h" "$(cd "$OUT" && pwd)/h_host_shell_3" || status=1
+        else
+            cat "$OUT/app_vs_h.log"
+            echo "FAIL app_vs_h: didn't compile"
+            status=1
+        fi
     else
         cat "$OUT/app_vs_image3.log"
         echo "FAIL app_vs_image3: didn't compile"

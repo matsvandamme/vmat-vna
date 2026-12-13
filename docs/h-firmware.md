@@ -77,7 +77,7 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 | `cal [load\|open\|short\|thru\|isoln\|done\|reset\|on\|off]` | 3 | each standard measured by the analyser over its own sweep; `done` works out the terms (the F V2's maths, `src/common/calibration.c`); in RAM until power-off. `cal` alone lists what is measured and `cal'ed` when applied. Outside its range a corrected reading is zero |
 | `data 2..6` | 3 | the calibration's arrays (e00, e11, delta, et, ex after `done`) |
 
-**vna.py** drives it as a third H firmware (`open_h`, raw family `"open"`, so calibration sets from hugen79's or DiSlord's aren't used on it): mask scans, the device calibration measured by the analyser, slots refused ("no save slots yet"), no firmware update over USB. *Tested*: 17 tests against the firmware's own command code with a simulated H (`firmware/tests/test_h_shell.py`), including a whole calibration through vna.py. **The app (Swift) doesn't know it yet**: it would take it for hugen79's (no `[p:`), whose commands this firmware also answers (silent `scan`, `frequencies`, `data`, `cal off`), so it should sweep, but its calibration sets would be labelled hugen79's.
+**vna.py** drives it as a third H firmware (`open_h`, raw family `"open"`, so calibration sets from hugen79's or DiSlord's aren't used on it): mask scans, the device calibration measured by the analyser, slots refused ("no save slots yet"), no firmware update over USB. *Tested*: 17 tests against the firmware's own command code with a simulated H (`firmware/tests/test_h_shell.py`), including a whole calibration through vna.py. **VMAT VNA** (Sources/NanoVNAH.swift, Device.swift) knows it too: a third H firmware (`.open`), DiSlord's masked scans and calibration steps, raw family "open", no slots ("No slot" in the wizard), none of the F V2's open-firmware abilities. *Tested*: the app's own H code against image 3 (`firmware/tests/AppAgainstH.swift`, 20 checks: identity, raw and corrected scans, a whole calibration in the analyser, slots refused).
 
 ## 5. The screen
 
@@ -106,7 +106,6 @@ The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore
 ## 8. Next
 
 - The bench session above.
-- The app (Swift): recognise "open-h-", its calibration family, its slots.
 - Saved calibration slots in the top 32 KB, through one fenced writer as on the F V2.
 - The sweep screen and a menu, sized for 320 x 240 and 16 KB of RAM (the status screen is there).
 - A Si5351 plan that keeps the PLLs within 600-900 MHz, measured against hugen79's.
