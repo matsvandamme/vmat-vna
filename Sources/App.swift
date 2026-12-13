@@ -103,7 +103,8 @@ struct AnalyserMenu: View {
                     Text("\(a.model.title) on \(a.port.replacingOccurrences(of: "/dev/cu.", with: ""))").tag(a.port)
                 }
             }
-            .disabled(m.demo || m.sweeping || m.calibrating || m.updatingFirmware)
+            // Open while a sweep runs too: choosing then stops it (chooseAnalyser).
+            .disabled(m.demo || m.calibrating || m.updatingFirmware)
             Divider()
         }
         // A simulated analyser, for trying the app without one. Not offered while a real one

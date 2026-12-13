@@ -301,7 +301,13 @@ final class VNAModel: ObservableObject {
     func chooseAnalyser(port: String) {
         Prefs.store.set(port, forKey: "analyserPort")
         guard port != selectedPort, analyserPorts.contains(where: { $0.port == port }) else { return }
-        if connected, !demo { dropConnection("Changing to the analyser on \(port.replacingOccurrences(of: "/dev/cu.", with: ""))") }
+        if connected, !demo {
+            // A sweep under way stops rather than the choice being lost, and the analyser let go
+            // is left as it was found, as when the app quits: its own range, its correction on.
+            stopSweeping()
+            queue.async { try? self.device?.restore() }
+            dropConnection("Changing to the analyser on \(port.replacingOccurrences(of: "/dev/cu.", with: ""))")
+        }
         selectedPort = port
         nextRetry = Date()
     }
