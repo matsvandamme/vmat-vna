@@ -75,8 +75,12 @@ struct CalibrationRun {
     var onDevice = false
     private(set) var measurements: [CalStandard: CalMeasurement] = [:]
 
+    /// Made in the analyser, whose firmware has an isolation step (DeviceIdentity.hasDeviceIsolation).
+    var deviceIsolation = false
+
     var steps: [CalStandard] {
-        withThrough ? (onDevice ? [.open, .short, .load, .through] : CalStandard.allCases) : [.open, .short, .load]
+        guard withThrough else { return [.open, .short, .load] }
+        return onDevice && !deviceIsolation ? [.open, .short, .load, .through] : CalStandard.allCases
     }
     /// The standard to measure now: the first one not measured yet.
     var next: CalStandard? { steps.first { measurements[$0] == nil } }

@@ -64,6 +64,7 @@ final class CalWizard: ObservableObject {
         r.points = onDevice ? (m.identity?.deviceCalibrationPoints(points) ?? min(points, DeviceCal.maxPoints)) : points
         r.withThrough = withThrough
         r.onDevice = onDevice
+        r.deviceIsolation = m.identity?.hasDeviceIsolation ?? false
         run = r
         stage = .standards
     }
@@ -148,6 +149,7 @@ final class CalWizard: ObservableObject {
         r.points = points
         r.withThrough = through
         r.onDevice = device
+        r.deviceIsolation = m.identity?.hasDeviceIsolation ?? false
         run = r
         stage = .standards
         return nil

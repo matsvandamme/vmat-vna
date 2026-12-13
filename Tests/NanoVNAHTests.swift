@@ -112,7 +112,7 @@ final class FakeH: Shell {
             case "on": applied = true
             case "off": applied = false
             case "reset": cal = Cal(); applied = false
-            case "load", "open", "short", "thru":
+            case "load", "open", "short", "thru", "isoln":
                 cal.status.insert(words[1])
                 if words[1] == "open" || words[1] == "short" { applied = false }
             case "done":
@@ -231,7 +231,7 @@ final class FakeD: Shell {
             case "on": applied = true
             case "off": applied = false
             case "reset": status = []; applied = false; made = "none"
-            case "load", "open", "short", "thru":
+            case "load", "open", "short", "thru", "isoln":
                 // A new range or point count empties what was taken.
                 if own != calRange { status = []; calRange = own }
                 if words[1] != "load" { status.subtract(["Es", "Er"]) }
@@ -394,6 +394,13 @@ final class FakeD: Shell {
             equal(shell.log, [], "\(why): nothing sent")
         }
 
+        // An isolation step in the analyser: both of the H's firmwares, the open firmware from image
+        // 3; not SYSJOINT's stock firmware.
+        check(vna.identity.hasDeviceIsolation, "the H")
+        check(!DeviceIdentity(model: "NanoVNA-F_V2", firmware: "0.6.0", build: "", serial: "").hasDeviceIsolation, "stock: none")
+        check(DeviceIdentity(model: "NanoVNA-F_V2", firmware: "open-0.5.7-i5", build: "", serial: "").hasDeviceIsolation, "open firmware")
+        check(!DeviceIdentity(model: "NanoVNA-F_V2", firmware: "open-0.1.1-i2", build: "", serial: "").hasDeviceIsolation, "image 2: no calibration")
+
         // The model's limits, and long sweeps stitched from 101-point scans.
         let h = AnalyserModel.h
         equal(h.maxHz, 1.5e9)
@@ -440,6 +447,10 @@ final class FakeD: Shell {
             check(shell.correctedWith == nil, "standards are measured raw")
             try vna.takeStandard(standard)
         }
+        _ = try vna.scan(range, raw: true)
+        shell.log = []
+        try vna.takeStandard(.isolation)
+        equal(shell.log, ["cal isoln"], "its isolation step")
         do {
             try vna.finishCalibration(.init(start: 100_000_000, stop: 200_000_000, points: 51))
             check(false, "51 points should be refused")
@@ -447,7 +458,7 @@ final class FakeD: Shell {
         shell.log = []
         try vna.finishCalibration(range)
         equal(shell.log, ["sweep 100000000 200000000", "cal done"])
-        equal(try vna.deviceCalibration(), ["load", "open", "short", "thru"])
+        equal(try vna.deviceCalibration(), ["load", "open", "short", "thru", "isoln"])
         check(shell.paused, "not resumed before it is saved")
         shell.log = []
         try vna.idle()

@@ -278,16 +278,18 @@ class DriverDiSlord(unittest.TestCase):
 
     def test_own_calibration_measured_over_the_range(self):
         v = self.open()
-        for k, standard in enumerate(("open", "short", "load", "through")):
+        for k, standard in enumerate(("open", "short", "load", "isolation", "through")):
             v.device_calibration_step(standard, 100e6, 200e6, 101, first=k == 0)
-        self.assertEqual(self.device.steps_at, [(100_000_000, 200_000_000, 101)] * 4)
+        self.assertEqual(self.device.steps_at, [(100_000_000, 200_000_000, 101)] * 5)
+        self.assertIn("cal isoln", self.device.log)
+        self.device.log.clear()
         self.device.log.clear()
         v.finish_device_calibration(100e6, 200e6, 101, slot=2)
         self.assertEqual(self.device.log[:2], ["sweep 100000000 200000000 101", "cal done"])
         self.assertIn("save 2", self.device.log)
         self.assertEqual(self.device.h_slots[2][0], (100_000_000, 200_000_000, 101))
         self.assertEqual(self.device.h_slots[2][2], "made here")
-        self.assertEqual(v.device_calibration(), ["load", "open", "short", "thru"])
+        self.assertEqual(v.device_calibration(), ["load", "open", "short", "thru", "isoln"])
         v.sweep(120e6, 180e6, 51)
         self.assertEqual(self.device.corrected_with, "made here")
 

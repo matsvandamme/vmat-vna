@@ -24,6 +24,10 @@ struct DeviceIdentity: Equatable {
         return kind.deviceCalibrationProblem(slot: slot)
     }
 
+    /// The analyser's own calibration has an isolation step (`cal isoln`): the open firmware from
+    /// image 3 and both of the H's firmwares do; SYSJOINT's stock firmware has none.
+    var hasDeviceIsolation: Bool { analyser == .h || (kind.isOpen && kind.hasOwnCalibration) }
+
     /// The points the analyser's own calibration takes for a sweep of this many: the H's always
     /// covers its 101.
     func deviceCalibrationPoints(_ points: Int) -> Int {
@@ -170,7 +174,7 @@ enum DeviceCal {
         case .short: return "short"
         case .load: return "load"
         case .through: return "thru"
-        case .isolation: return nil
+        case .isolation: return "isoln"
         }
     }
 }
@@ -345,7 +349,9 @@ final class NanoVNAF2: VNADevice {
     }
 
     func takeStandard(_ standard: CalStandard) throws {
-        guard let step = DeviceCal.step(standard) else { throw VNAError.refused("The analyser has no \(standard.rawValue) step") }
+        guard let step = DeviceCal.step(standard), standard != .isolation || identity.hasDeviceIsolation else {
+            throw VNAError.refused("This firmware's own calibration has no \(standard.rawValue) step")
+        }
         // The open firmware measures the standard here (the stock one copies the last scan), up to
         // 301 points with up to 16 measurements each: about 45 s at the most.
         try checked("cal \(step)", timeout: 90)

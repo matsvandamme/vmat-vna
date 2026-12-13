@@ -174,7 +174,7 @@ class Driver(unittest.TestCase):
             v.device_calibration_step(standard, 400e6, 500e6, 51)
         self.assertEqual(self.device.taken, ["load", "open", "short", "thru"])
         self.assertEqual(self.device.log.count("cal reset"), 1, "only the first step empties the old calibration")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(vna.DeviceRefused):  # the stock firmware has no isolation step
             v.device_calibration_step("isolation", 400e6, 500e6, 51)
         with self.assertRaises(ValueError):
             v.device_calibration_step("open", 400e6, 500e6, 401)

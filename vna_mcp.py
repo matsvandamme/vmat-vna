@@ -143,8 +143,8 @@ TOOLS = [
                        "standard to ask the person for. Then call measure_standard once per standard, and "
                        "save_calibration at the end. A set over the whole band (the default) serves any narrower sweep. "
                        "on_device=true makes the analyser's own calibration instead (no name; at most 301 points, exactly 101 "
-                       "on a NanoVNA-H, which also needs a save_slot; no "
-                       "isolation step): it corrects inside the analyser, on its own screen too, but only over that "
+                       "on a NanoVNA-H, which also needs a save_slot; "
+                       "an isolation step too, except on the F V2's stock firmware): it corrects inside the analyser, on its own screen too, but only over that "
                        "range, and it replaces the analyser's calibration as soon as the first standard is measured. "
                        "save_slot keeps it in one of the analyser's slots 0-6 (0-4 on a NanoVNA-H), overwriting what the slot held: only on "
                        "the person's say-so.",
@@ -361,9 +361,10 @@ def app():
 
 
 def direct_limits():
-    """The limits of the analyser on the serial port (vna.MODELS): the F V2's or the H's."""
+    """The limits of the analyser on the serial port (vna.MODELS): the F V2's or the H's, and
+    whether its own calibration has an isolation step."""
     with V.NanoVNA() as vna:
-        return vna.limits
+        return dict(vna.limits, device_isolation=vna.has_device_isolation)
 
 
 def need_connected(status):
@@ -489,10 +490,11 @@ def last_sweep(client):
 # Making a calibration without the app: one raw sweep for each standard
 
 def run_steps(run):
-    """The standards of a calibration being made: the analyser's own has no isolation step."""
+    """The standards of a calibration being made: the analyser's own has an isolation step only
+    where its firmware has one (not SYSJOINT's stock firmware)."""
     if not run["through"]:
         return STANDARDS[:3]
-    return ["open", "short", "load", "through"] if run.get("on_device") else STANDARDS
+    return ["open", "short", "load", "through"] if run.get("on_device") and not run.get("device_isolation") else STANDARDS
 
 
 def making_state(run):
@@ -608,7 +610,8 @@ def call_tool(name, a):
                 raise ValueError("the NanoVNA-H's own calibration goes in a save_slot (0 to 4)")
             STATE["making"] = {"name": "the analyser's own", "start": int(a.get("start_hz", V.MIN_HZ)),
                                "stop": int(a.get("stop_hz", limits["max_hz"])), "points": int(a.get("points", 101)),
-                               "through": bool(a.get("through", False)), "raw": {}, "on_device": True, "slot": slot}
+                               "through": bool(a.get("through", False)), "raw": {}, "on_device": True, "slot": slot,
+                               "device_isolation": limits["device_isolation"]}
             state = making_state(STATE["making"])
         else:
             cname = a["name"].strip()

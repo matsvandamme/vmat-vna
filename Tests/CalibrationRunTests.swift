@@ -103,6 +103,15 @@ func measure(_ sim: SimulatedVNA, _ standard: CalStandard, _ run: CalibrationRun
         wrong.record(loose, for: .open)
         check(wrong.doubt(about: .open)?.contains("0.30") == true, "sweeps that differ")
 
+        // In the analyser, the isolation step only where the firmware has one.
+        var inDevice = CalibrationRun()
+        (inDevice.onDevice, inDevice.withThrough) = (true, true)
+        equal(inDevice.steps, [.open, .short, .load, .through], "stock: no isolation")
+        inDevice.deviceIsolation = true
+        equal(inDevice.steps, [.open, .short, .load, .isolation, .through], "as on the Mac")
+        inDevice.withThrough = false
+        equal(inDevice.steps, [.open, .short, .load], "nor without a through")
+
         // The H's raw open reflects about 0.07, its load about 0.01: the open doubted by that.
         var onH = CalibrationRun()
         onH.analyser = .h

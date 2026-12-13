@@ -67,7 +67,7 @@ UPDATE_MAX = 229376  # the largest update.bin the bootloader takes
 UPDATE_PIECE = 256  # bytes the analyser acknowledges at a time (its receive buffer holds 512)
 # The device's own calibration: seven save slots, and the word its `cal` command takes per standard.
 SLOTS = range(7)
-DEVICE_STEPS = {"open": "open", "short": "short", "load": "load", "through": "thru"}
+DEVICE_STEPS = {"open": "open", "short": "short", "load": "load", "isolation": "isoln", "through": "thru"}
 # What each analyser can do: the F V2's figures above, the NanoVNA-H's 50 kHz to 1.5 GHz in scans
 # of up to 101 points, five slots and a 320 x 240 screen sent high byte first.
 MODELS = {
@@ -483,6 +483,12 @@ class NanoVNA:
         }
 
     @property
+    def has_device_isolation(self):
+        """The device's own calibration has an isolation step (`cal isoln`): both of the H's
+        firmwares and the open firmware from image 3; SYSJOINT's stock firmware has none."""
+        return self.is_h or (self.open_firmware_image or 0) >= 3
+
+    @property
     def is_h(self):
         return self.identity["model"] == MODEL_H
 
@@ -733,7 +739,9 @@ class NanoVNA:
         correction off (first=True empties the old calibration instead), one scan, the step.
         """
         if standard not in DEVICE_STEPS:
-            raise ValueError("the device's own calibration takes open, short, load and through")
+            raise ValueError("the device's own calibration takes open, short, load, isolation and through")
+        if standard == "isolation" and not self.has_device_isolation:
+            raise DeviceRefused("this firmware's own calibration has no isolation step (SYSJOINT's stock firmware)")
         if self.is_h:
             # The H copies its whole 101-point arrays: the calibration covers its 101 points. After
             # the reset its correction is off, so the scan is raw.
@@ -1280,9 +1288,9 @@ def write_sweep(sweep, path):
 
 def measure_device_calibration(vna, start, stop, points, through=False, slot=None, prompt=input):
     """Walk through the standards on port 1 (and a through) for the device's own calibration."""
-    steps = ["open", "short", "load"] + (["through"] if through else [])
+    steps = ["open", "short", "load"] + ((["isolation"] if vna.has_device_isolation else []) + ["through"] if through else [])
     words = {"open": "the OPEN on port 1", "short": "the SHORT on port 1", "load": "the LOAD on port 1",
-             "through": "port 1 to port 2 with the through cable"}
+             "isolation": "the LOAD on port 1 and nothing on port 2", "through": "port 1 to port 2 with the through cable"}
     for k, standard in enumerate(steps):
         prompt(f"Connect {words[standard]}, then press Return. ")
         vna.device_calibration_step(standard, start, stop, points, first=k == 0)
@@ -1337,7 +1345,7 @@ def main_through_app(app, args):
         state = app.call("POST", "/calibration/start", {"on_device": True, "start_hz": args.start, "stop_hz": args.stop,
                                                         "points": args.points, "through": args.through, "save_slot": args.save})
         words = {"open": "the OPEN on port 1", "short": "the SHORT on port 1", "load": "the LOAD on port 1",
-                 "through": "port 1 to port 2 with the through cable"}
+                 "isolation": "the LOAD on port 1 and nothing on port 2", "through": "port 1 to port 2 with the through cable"}
         try:
             while state["next"]:
                 input(f"Connect {words[state['next']]}, then press Return. ")

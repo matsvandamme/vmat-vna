@@ -318,7 +318,7 @@ class FakeH(FakeDevice):
                 self.applied = False
             elif args[0] == "reset":
                 self.status, self.made, self.applied = set(), "none", False
-            elif args[0] in ("load", "open", "short", "thru"):
+            elif args[0] in ("load", "open", "short", "thru", "isoln"):
                 self.status.add(args[0])
                 if args[0] in ("open", "short"):
                     self.applied = False
@@ -421,7 +421,7 @@ class FakeD(FakeH):
                                for f, (a, b) in zip(fs, pairs))
         elif name in ("pause", "resume"):
             self.paused = name == "pause"
-        elif name == "cal" and args and args[0] in ("load", "open", "short", "thru"):
+        elif name == "cal" and args and args[0] in ("load", "open", "short", "thru", "isoln"):
             here = (*self.home, self.points)
             if here != self.cal_range_d:  # a new range or point count empties what was taken
                 self.status, self.cal_range_d = set(), here
