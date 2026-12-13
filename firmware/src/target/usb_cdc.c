@@ -8,6 +8,7 @@
 #include <libopencm3/usb/usbd.h>
 
 #include "board.h"
+#include "../common/out.h"
 
 #define EP_DATA_OUT 0x01
 #define EP_DATA_IN 0x81
@@ -239,7 +240,86 @@ static void on_reset(void)
     tx_head = tx_tail = 0;
 }
 
-void usb_lp_can_rx0_isr(void) { usbd_poll(dev); }
+/* What the USB interrupt has had to put right, for `info`: receptions the USB block left VALID,
+ * and interrupt storms broken; the registers when the last storm was. */
+static volatile uint32_t left_valid, storms, storm_regs[5];
+/* The interrupt's entries since the main loop last came by (usb_cdc_getc, _take, _write). */
+static volatile uint32_t entries;
+
+void usb_lp_can_rx0_isr(void)
+{
+    /* ST's USB block puts an endpoint to NAK when a packet arrives; libopencm3 counts on that, and
+     * reads nothing (leaving the reception flagged, so the interrupt comes back for ever) when it
+     * still says VALID. This analyser's chip (Artery's AT32F403A, by its ID) can leave it VALID:
+     * three stalls of 0.5.9 overnight on 2026-12-13/14 were the processor in this interrupt, its
+     * main loop never running. So it is put to NAK here first, as ST's would be. */
+    uint16_t istr = *USB_ISTR_REG;
+    if ((istr & USB_ISTR_CTR) && (istr & USB_ISTR_DIR)) {
+        uint8_t ep = istr & USB_ISTR_EP_ID;
+        uint16_t r = *USB_EP_REG(ep);
+        if ((r & USB_EP_RX_CTR) && (r & USB_EP_RX_STAT) == USB_EP_RX_STAT_VALID) {
+            USB_SET_EP_RX_STAT(ep, USB_EP_RX_STAT_NAK);
+            left_valid++;
+        }
+    }
+    usbd_poll(dev);
+    /* Still coming back with the main loop not running once in 20000 entries (a few
+     * milliseconds): whatever is flagged is dropped, rather than the watchdog restarting it. */
+    if (++entries > 20000) {
+        storm_regs[0] = *USB_ISTR_REG;
+        for (int ep = 0; ep < 3; ep++) storm_regs[1 + ep] = *USB_EP_REG(ep);
+        storm_regs[4] = *USB_CNTR_REG;
+        for (int ep = 0; ep < 3; ep++) {
+            USB_CLR_EP_RX_CTR(ep);
+            USB_CLR_EP_TX_CTR(ep);
+        }
+        storms++;
+        entries = 0;
+    }
+}
+
+void usb_cdc_registers(uint32_t r[5])
+{
+    r[0] = *USB_ISTR_REG;
+    for (int ep = 0; ep < 3; ep++) r[1 + ep] = *USB_EP_REG(ep);
+    r[4] = *USB_CNTR_REG;
+}
+
+static size_t put(char *out, size_t at, size_t n, const char *s)
+{
+    while (*s && at + 1 < n) out[at++] = *s++;
+    out[at] = 0;
+    return at;
+}
+
+static size_t put_u32(char *out, size_t at, size_t n, uint32_t v)
+{
+    char b[12];
+    b[fmt_u32(b, v)] = 0;
+    return put(out, at, n, b);
+}
+
+static size_t put_hex(char *out, size_t at, size_t n, uint32_t v)
+{
+    char b[8];
+    b[fmt_hex(b, v, 4)] = 0;
+    return put(out, at, n, b);
+}
+
+void usb_cdc_report(char *out, size_t n)
+{
+    size_t at = put_u32(out, 0, n, left_valid);
+    at = put(out, at, n, " receptions left VALID, ");
+    at = put_u32(out, at, n, storms);
+    at = put(out, at, n, " interrupt storms");
+    if (!storms) return;
+    static const char *const names[5] = {" (istr ", " ep0 ", " ep1 ", " ep2 ", " cntr "};
+    for (int i = 0; i < 5; i++) {
+        at = put(out, at, n, names[i]);
+        at = put_hex(out, at, n, storm_regs[i]);
+    }
+    put(out, at, n, ")");
+}
 
 void usb_cdc_init(void)
 {
@@ -262,6 +342,7 @@ bool usb_cdc_configured(void) { return configured; }
 
 int usb_cdc_getc(void)
 {
+    entries = 0;  /* the main loop came by */
     if (rx_head == rx_tail) return -1;
     watchdog_feed();  /* the host is sending: an update's pieces, however long they take */
     uint8_t c = rx[rx_tail];
@@ -271,6 +352,7 @@ int usb_cdc_getc(void)
 
 bool usb_cdc_take(char c)
 {
+    entries = 0;
     if (rx_head == rx_tail || rx[rx_tail] != (uint8_t)c) return false;
     rx_tail = (uint16_t)((rx_tail + 1) % sizeof rx);
     return true;
@@ -278,6 +360,7 @@ bool usb_cdc_take(char c)
 
 void usb_cdc_write(const char *s, size_t n)
 {
+    entries = 0;
     watchdog_feed();  /* output going out: a capture or a drive read, however long it runs */
     uint32_t waited_from = millis();
     while (n) {

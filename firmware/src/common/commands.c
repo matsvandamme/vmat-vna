@@ -59,11 +59,14 @@ static void cmd_info(int argc, char **argv)
     /* Why it last started, and what ended the run before (a fault, a stall the watchdog ended). */
     out_str("Reset:        ");
     out_line(engine_reset_cause());
-    char why[200];
+    char why[320];
     if (engine_last_end(why, sizeof why)) {
         out_str("Last run:     ");
         out_line(why);
     }
+    engine_usb_report(why, sizeof why);
+    out_str("USB:          ");
+    out_line(why);
 #if IMAGE >= 4
     /* Which chip: the core's ID register and the flash size it reports (the writer refuses
      * anything but 512 KB). */

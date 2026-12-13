@@ -10,6 +10,7 @@
 #include <libopencm3/stm32/rcc.h>
 
 #include "../common/out.h"
+#include "usb_cdc.h"
 
 /* The flash access control register's address only: setting the wait states is the one thing
  * this firmware does with the flash interface. It never unlocks or programs it. */
@@ -77,6 +78,8 @@ struct run_end {
     uint32_t why;    /* END_CLEAN, END_FAULT or END_STALL */
     uint32_t stage;  /* four characters: what the main loop was doing */
     uint32_t pc, lr, cfsr, hfsr, mmfar, bfar, uptime_ms;
+    uint32_t xpsr;     /* its exception number: non-zero when it was in an interrupt */
+    uint32_t usb[5];   /* ISTR, EP0R to EP2R, CNTR: what a USB interrupt was doing (0.5.11) */
     uint32_t sum;
 };
 #define END_MAGIC 0x564D4154u  /* "VMAT" */
@@ -113,6 +116,8 @@ static void end_run(uint32_t why, const uint32_t *frame)
     ended.mmfar = SCB_MMFAR;
     ended.bfar = SCB_BFAR;
     ended.uptime_ms = ticks;
+    ended.xpsr = frame ? frame[7] : 0;
+    usb_cdc_registers(ended.usb);
     ended.sum = end_sum(&ended);
 }
 
@@ -210,6 +215,17 @@ size_t board_last_end(char *out, size_t n)
     b[fmt_u32(b, last.uptime_ms / 1000)] = 0;
     at = put(out, at, n, b);
     at = put(out, at, n, " s");
+    if (last.xpsr & 0x1FF) {
+        /* In an interrupt (16 and on: an IRQ; 36 the USB one): the USB block's state. */
+        at = put(out, at, n, "; in exception ");
+        b[fmt_u32(b, last.xpsr & 0x1FF)] = 0;
+        at = put(out, at, n, b);
+        static const char *const names[5] = {", istr ", " ep0 ", " ep1 ", " ep2 ", " cntr "};
+        for (int i = 0; i < 5; i++) {
+            at = put(out, at, n, names[i]);
+            at = put_hex(out, at, n, last.usb[i]);
+        }
+    }
     if (last.why == END_FAULT) {
         at = put(out, at, n, "; cfsr ");
         at = put_hex(out, at, n, last.cfsr);

@@ -76,6 +76,8 @@ void engine_restart(void);
  * fault, a stall the watchdog ended, a restart asked for): 0 characters when nothing is known. */
 const char *engine_reset_cause(void);
 size_t engine_last_end(char *out, size_t n);
+/* What the USB interrupt has had to put right (0.5.11), as text. */
+void engine_usb_report(char *out, size_t n);
 /* For testing the watchdog on the bench: 0, a deliberate fault; 1, a stall. Both restart it. */
 void engine_diag(int what);
 /* The beeper, on until switched off (image 5). */

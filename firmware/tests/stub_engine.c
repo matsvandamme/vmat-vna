@@ -33,6 +33,13 @@ int stub_restarts;
 void engine_restart(void) { stub_restarts++; }
 const char *engine_reset_cause(void) { return "power-on"; }
 size_t engine_last_end(char *out, size_t n) { if (n) out[0] = 0; return 0; }
+void engine_usb_report(char *out, size_t n)
+{
+    const char *s = "0 receptions left VALID, 0 interrupt storms";
+    size_t i = 0;
+    for (; s[i] && i + 1 < n; i++) out[i] = s[i];
+    if (n) out[i] = 0;
+}
 void engine_diag(int what) { (void)what; }
 
 uint16_t stub_screen[480][800];

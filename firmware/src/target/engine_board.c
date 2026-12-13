@@ -77,6 +77,7 @@ void engine_restart(void)
 const char *engine_reset_cause(void) { return board_reset_cause(); }
 
 size_t engine_last_end(char *out, size_t n) { return board_last_end(out, n); }
+void engine_usb_report(char *out, size_t n) { usb_cdc_report(out, n); }
 
 void engine_diag(int what)
 {
