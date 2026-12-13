@@ -333,3 +333,93 @@ class FakeH(FakeDevice):
         else:
             text = f"{name} ?\r\n"
         return text.encode("ascii")
+
+
+class FakeD(FakeH):
+    """DiSlord's firmware on the H (v1.2.46), from its source and not yet measured: `scan start stop
+    points mask` prints what the mask asks for, a scan's point count becomes the analyser's own, a
+    calibration step measures the standard over the analyser's own sweep, the calibration stays in
+    memory whatever the range, and an empty slot answers "Err, default load"."""
+
+    board = "NanoVNA"
+    lcd = "320x240"
+
+    def __init__(self):
+        self.points = 101
+        self.cal_range_d = (500_000_000, 900_000_000, 101)
+        self.steps_at = []
+        self.edelay = True  # an electrical delay set on the analyser: readings with it are off
+        self.commas = False  # Settings › decimal comma
+        super().__init__()
+
+    def _num(self, x):
+        text = f"{x:.9f}"
+        return text.replace(".", ",") if self.commas else text
+
+    def _reply(self, cmd):
+        words = cmd.split()
+        if not words:
+            return b""
+        name, args = words[0], words[1:]
+        text = ""
+        if name == "info":
+            text = (f"Board: {self.board}\r\n2019-2024 Copyright @DiSlord (based on @edy555 source)\r\nLicensed under GPL.\r\n"
+                    f"  https://github.com/DiSlord/NanoVNA-D\r\nVersion: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:{self.lcd}]\r\n"
+                    "Build Time: Aug 19 2025 - 21:12:40\r\n")
+        elif name == "version":
+            text = "1.2.46\r\n"
+        elif name == "sweep":
+            if not args:
+                text = "%d %d %d\r\n" % (*self.home, self.points)
+            else:
+                start = int(args[0])
+                stop = max(int(args[1]), start) if len(args) > 1 else self.home[1]
+                self.home = (start, stop)
+                if len(args) > 2:
+                    self.points = min(max(int(args[2]), 21), 101)
+        elif name == "scan":
+            if not 2 <= len(args) <= 4:
+                return b"usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]\r\n"
+            start, stop = int(args[0]), int(args[1])
+            if not 0 < start <= stop:
+                return b"frequency range is invalid\r\n"
+            points = int(args[2]) if len(args) > 2 else self.points
+            if not 0 < points <= 101:
+                return b"sweep points exceeds range 101\r\n"
+            mask = int(args[3]) if len(args) > 3 else 0
+            self.points, self.paused = points, True
+            corrected = self.applied and not mask & 8 and self.made != "none"
+            self.corrected_with = self.made if corrected else None
+            fs = [start + (i * (stop - start) + (points - 1) // 2) // max(points - 1, 1) for i in range(points)]
+            turn = cmath.rect(1, 0.3) if self.edelay and not mask & 16 else 1
+            pairs = [(self.s11(f) * turn, self.s21(f)) if corrected else (self.raw(f)[0] * turn, self.raw(f)[1]) for f in fs]
+            self.measured = ([a for a, _ in pairs], [b for _, b in pairs])
+            if mask & 7:
+                text = "".join(f"{f} {self._num(a.real)} {self._num(a.imag)} {self._num(b.real)} {self._num(b.imag)} \r\n"
+                               for f, (a, b) in zip(fs, pairs))
+        elif name in ("pause", "resume"):
+            self.paused = name == "pause"
+        elif name == "cal" and args and args[0] in ("load", "open", "short", "thru"):
+            here = (*self.home, self.points)
+            if here != self.cal_range_d:  # a new range or point count empties what was taken
+                self.status, self.cal_range_d = set(), here
+            if args[0] != "load":
+                self.status -= {"Es", "Er"}
+            self.status.add(args[0])
+            self.applied = False
+            self.steps_at.append(here)
+        elif name in ("save", "recall"):
+            n = int(args[0]) if args and args[0].isdigit() else -1
+            if not 0 <= n < 5:
+                return f"usage: {name} 0..4\r\n".encode("ascii")
+            if name == "save":
+                self.h_slots[n] = ((*self.home, self.points), set(self.status), self.made)
+            elif n not in self.h_slots:
+                return b"Err, default load\r\n"
+            else:
+                own, status, self.made = self.h_slots[n]
+                self.home, self.points = own[:2], own[2] if len(own) > 2 else 101
+                self.status, self.applied = set(status), True
+        else:
+            return super()._reply(cmd)
+        return text.encode("ascii")

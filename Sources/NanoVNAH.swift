@@ -6,13 +6,26 @@
 // doesn't change the analyser's own sweep, so `resume` puts it back exactly as it was. Its
 // calibration follows a save slot: whenever the range changes, the firmware works the
 // calibration out again from the slot it saved or recalled last.
+//
+// DiSlord's firmware (NanoVNA-D, and hugen79's later releases, built from it) has a shell of its
+// own, read from its source at v1.2.46 and not yet tried on an H: `scan start stop points mask`
+// answers the readings at once, and a mask bit leaves its correction out, so a raw scan doesn't
+// switch it off. A scan's point count becomes the analyser's own, so `sweep` puts that back before
+// `resume`. A calibration step measures the standard itself, over the analyser's own sweep. The
+// calibration stays in memory whatever the range, as on the F V2.
 
 import Foundation
 
 final class NanoVNAH: VNADevice {
+    /// Whose firmware answers: the two shells differ in `scan` and the calibration.
+    enum Firmware { case hugen79, dislord }
+
     let identity: DeviceIdentity
+    let firmware: Firmware
     private let shell: Shell
     private let model = AnalyserModel.h
+    /// DiSlord's firmware: the last scan, the range a calibration step measures.
+    private var lastScan: SweepPlan.Segment?
     /// The analyser's own sweep when the app connected.
     private var home: (start: Int, stop: Int, points: Int)
     /// A scan left the analyser paused: `resume` restarts its own sweeping.
@@ -34,7 +47,15 @@ final class NanoVNAH: VNADevice {
                 line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         // "Board: NanoVNA-H" (the H4 says "NanoVNA-H 4": a different board, not driven here).
-        guard info["board"] == model.rawValue else { throw VNAError.wrongModel(info["board"] ?? info["model"] ?? "nothing") }
+        // DiSlord's says "Board: NanoVNA" and "Version: 1.2.46 [p:101, IF:12k, ADC:192k,
+        // Lcd:320x240]"; hugen79's of 2019 has no such line. Its H4 build's screen is 480x320.
+        let version = info["version"] ?? ""
+        firmware = version.contains("[p:") ? .dislord : .hugen79
+        let board = info["board"] ?? ""
+        guard board == model.rawValue || (firmware == .dislord && board == "NanoVNA"),
+              firmware == .hugen79 || version.contains("Lcd:320x240") else {
+            throw VNAError.wrongModel(info["board"] ?? info["model"] ?? "nothing")
+        }
         // It has no serial number command.
         identity = DeviceIdentity(model: model.rawValue, firmware: try shell.command("version", timeout: 3).joined(separator: " "),
                                   build: info["build time"] ?? "", serial: "")
@@ -66,6 +87,7 @@ final class NanoVNAH: VNADevice {
         guard Double(s.start) >= model.minHz, Double(s.stop) <= model.maxHz, s.start <= s.stop else {
             throw VNAError.refused("The NanoVNA-H covers \(Fmt.hz(model.minHz)) to \(Fmt.hz(model.maxHz))")
         }
+        if firmware == .dislord { return try scanDiSlord(s, raw: raw) }
         if raw, correctionOn, !correctionOff {
             _ = try shell.command("cal off", timeout: 3)
             correctionOff = true
@@ -99,6 +121,32 @@ final class NanoVNAH: VNADevice {
         return sweep
     }
 
+    private func scanDiSlord(_ s: SweepPlan.Segment, raw: Bool) throws -> Sweep {
+        paused = true
+        lastScan = s
+        // Frequency, S11 and S21 (1, 2, 4), without its electrical delay or S21 offset (16, 32),
+        // and raw without its correction (8). Its bandwidth sets the time: up to about 0.3 s a point.
+        let mask = 0b11_0111 | (raw ? 0b1000 : 0)
+        let lines = try shell.command("scan \(s.start) \(s.stop) \(s.points) \(mask)", timeout: 5 + Double(s.points) * 0.3)
+        var freqs: [Double] = [], s11: [Complex] = [], s21: [Complex] = []
+        for line in lines {
+            // Its numbers take a comma when the analyser is set to show one.
+            let n = line.replacingOccurrences(of: ",", with: ".").split(separator: " ").compactMap { Double($0) }
+            guard n.count == 5 else {
+                if freqs.isEmpty { throw VNAError.refused("The analyser refused the scan: \(line)") }
+                throw VNAError.io("Unexpected reply to scan: \(line)")
+            }
+            freqs.append(n[0])
+            s11.append(Complex(n[1], n[2]))
+            s21.append(Complex(n[3], n[4]))
+        }
+        guard freqs.count == s.points else { throw VNAError.io("The scan returned \(freqs.count) of \(s.points) points") }
+        if let first = freqs.first, let last = freqs.last, Int(first) != s.start || Int(last) != s.stop {
+            throw VNAError.io("The analyser's points don't match the scan asked for")
+        }
+        return Sweep(freqs: freqs, s11: s11, s21: s21, raw: raw)
+    }
+
     /// The H finishes every scan it starts (one is under a second).
     func stopScan() {}
 
@@ -120,6 +168,15 @@ final class NanoVNAH: VNADevice {
 
     func takeStandard(_ standard: CalStandard) throws {
         guard let step = DeviceCal.step(standard) else { throw VNAError.refused("The analyser has no \(standard.rawValue) step") }
+        if firmware == .dislord {
+            // It measures the standard itself, over its own sweep: that becomes the range just
+            // scanned. At least 100 Hz of bandwidth, so a few seconds.
+            guard let r = lastScan else { throw VNAError.refused("Scan the calibration's range before taking a standard") }
+            _ = try shell.command("sweep \(r.start) \(r.stop) \(r.points)", timeout: 3)
+            let reply = try shell.command("cal \(step)", timeout: 60)
+            if let problem = reply.first { throw VNAError.refused(problem) }
+            return
+        }
         // It copies the last scan (all of its 101 points): the calibration's range was just scanned.
         let reply = try shell.command("cal \(step)", timeout: 5)
         if let problem = reply.first { throw VNAError.refused(problem) }
@@ -131,15 +188,15 @@ final class NanoVNAH: VNADevice {
         }
         // Its own sweep becomes the calibration's range (its correction is off since the reset,
         // so nothing is worked out again from a slot), then the calibration is worked out.
-        _ = try shell.command("sweep \(range.start) \(range.stop)", timeout: 3)
+        _ = try shell.command("sweep \(range.start) \(range.stop)" + (firmware == .dislord ? " \(range.points)" : ""), timeout: 3)
         let reply = try shell.command("cal done", timeout: 10)
         if let problem = reply.first { throw VNAError.refused(problem) }
         correctionOn = true
         correctionOff = false
-        unsaved = true
-        home = (range.start, range.stop, home.points)
-        // Left paused until it is saved: resuming works the calibration out again from the slot
-        // saved or recalled last, which would replace this one.
+        home = (range.start, range.stop, firmware == .dislord ? range.points : home.points)
+        // hugen79's: left paused until it is saved, as resuming works the calibration out again
+        // from the slot saved or recalled last, which would replace this one. DiSlord's keeps it.
+        unsaved = firmware == .hugen79
         paused = true
     }
 
@@ -147,9 +204,10 @@ final class NanoVNAH: VNADevice {
         guard model.slots.contains(slot) else { throw VNAError.refused(model.slotsText) }
         try restore()
         let before = (try sweepNow(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
-        // It pauses, loads the slot and sweeps again by itself.
+        // It pauses, loads the slot and sweeps again by itself. DiSlord's says "Err, default load"
+        // for an empty slot, and loads nothing.
         let reply = try shell.command("recall \(slot)", timeout: 5)
-        if let problem = reply.first { throw VNAError.refused(problem) }
+        if let problem = reply.first, !(firmware == .dislord && problem.hasPrefix("Err")) { throw VNAError.refused(problem) }
         let after = (try sweepNow(), try deviceCalibration(), try shell.command("data 2", timeout: 5))
         home = after.0
         correctionOn = try shell.command("cal", timeout: 3).joined(separator: " ").contains("cal'ed")
@@ -197,7 +255,9 @@ final class NanoVNAH: VNADevice {
             correctionOff = false
         }
         if paused {
-            // Its own sweep again, and its calibration worked out for it from its slot.
+            // DiSlord's: a scan left its point count as its own.
+            if firmware == .dislord { _ = try shell.command("sweep \(home.start) \(home.stop) \(home.points)", timeout: 3) }
+            // Its own sweep again, and (hugen79's) its calibration worked out for it from its slot.
             _ = try shell.command("resume", timeout: 3)
             paused = false
         }

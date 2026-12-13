@@ -21,7 +21,7 @@
 </div>
 
 > [!IMPORTANT]
-> For the **SYSJOINT NanoVNA-F V2** (the 4.3-inch, metal-cased model, 50 kHz to 3 GHz) and the **NanoVNA-H** (nanovna.com, 2.8-inch, 50 kHz to 1.5 GHz, with hugen79's firmware). The open firmware is for the F V2 only. The NanoRFE "NanoVNA V2" (S-A-A-2), the NanoVNA-H4 and other models are different devices and are refused. Not affiliated with SYSJOINT or nanovna.com.
+> For the **SYSJOINT NanoVNA-F V2** (the 4.3-inch, metal-cased model, 50 kHz to 3 GHz) and the **NanoVNA-H** (nanovna.com, 2.8-inch, 50 kHz to 1.5 GHz, with hugen79's or DiSlord's firmware). The open firmware is for the F V2 only. The NanoRFE "NanoVNA V2" (S-A-A-2), the NanoVNA-H4 and other models are different devices and are refused. Not affiliated with SYSJOINT or nanovna.com.
 
 ## Overview
 

@@ -129,6 +129,119 @@ final class FakeH: Shell {
     }
 }
 
+/// DiSlord's firmware on the H, written from its source (DiSlord/NanoVNA-D at v1.2.46) and not yet
+/// measured: `scan start stop points mask` prints what the mask asks for, a scan's point count
+/// becomes the analyser's own, a calibration step measures the standard over the analyser's own
+/// sweep, the calibration stays in memory whatever the range, and an empty slot loads nothing.
+final class FakeD: Shell {
+    var log: [String] = []
+    var board = "NanoVNA"
+    var lcd = "320x240"
+    /// frequency0, frequency1 and sweep_points.
+    var own = (start: 500_000_000, stop: 900_000_000, points: 101)
+    var paused = false
+    var applied = true
+    var status: Set<String> = ["load", "Es", "Er"]
+    var made = "slot 0"
+    var calRange = (start: 500_000_000, stop: 900_000_000, points: 101)
+    var slots: [Int: (own: (Int, Int, Int), status: Set<String>, made: String)] = [0: ((500_000_000, 900_000_000, 101), ["load", "Es", "Er"], "slot 0")]
+    /// The ranges the calibration steps measured over.
+    var stepsAt: [[Int]] = []
+    /// An electrical delay is set on the analyser: readings with it applied are off.
+    var edelay = true
+    /// Settings › decimal comma.
+    var commas = false
+    var s11 = Complex(0.2, 0.1)
+    var correctedWith: String?
+
+    func bytes(_ cmd: String, count: Int, timeout: Double) throws -> [UInt8] {
+        log.append(cmd)
+        return (0..<count).map { $0 % 2 == 0 ? 0xF8 : 0x1F }
+    }
+
+    private func number(_ x: Double) -> String {
+        let text = String(format: "%.9f", x)
+        return commas ? text.replacingOccurrences(of: ".", with: ",") : text
+    }
+
+    func command(_ cmd: String, timeout: Double) throws -> [String] {
+        log.append(cmd)
+        let words = cmd.split(separator: " ").map(String.init)
+        let args = words.dropFirst().compactMap { Int($0) }
+        switch words.first {
+        case "info":
+            return ["Board: \(board)", "2019-2024 Copyright @DiSlord (based on @edy555 source)", "Licensed under GPL.",
+                    "  https://github.com/DiSlord/NanoVNA-D", "Donate support:", "  WebMoney: Z313822869119",
+                    "Version: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:\(lcd)]", "Build Time: Aug 19 2025 - 21:12:40"]
+        case "version": return ["1.2.46"]
+        case "vbat": return ["4012 mV"]
+        case "sweep":
+            if args.isEmpty { return ["\(own.start) \(own.stop) \(own.points)"] }
+            own.start = args[0]
+            if args.count > 1 { own.stop = max(args[1], own.start) }
+            if args.count > 2 { own.points = min(max(args[2], 21), 101) }
+            return []
+        case "scan":
+            guard (2...4).contains(args.count) else { return ["usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]"] }
+            guard args[0] > 0, args[1] > 0, args[0] <= args[1] else { return ["frequency range is invalid"] }
+            let points = args.count > 2 ? args[2] : own.points
+            guard points > 0, points <= 101 else { return ["sweep points exceeds range 101"] }
+            let mask = args.count > 3 ? args[3] : 0
+            own.points = points
+            paused = true
+            let corrected = applied && mask & 8 == 0 && made != "none"
+            correctedWith = corrected ? made : nil
+            var g = corrected ? s11 : FakeH.raw(s11)
+            if edelay, mask & 16 == 0 { g = g * Complex.polar(1, 0.3) }
+            guard mask & 7 != 0 else { return [] }
+            return (0..<points).map { i in
+                let f = args[0] + Int((Int64(i) * Int64(args[1] - args[0]) + Int64(points - 1) / 2) / Int64(max(points - 1, 1)))
+                return "\(f) \(number(g.re)) \(number(g.im)) \(number(0.01)) \(number(0)) "
+            }
+        case "pause": paused = true; return []
+        case "resume": paused = false; return []
+        case "cal":
+            if words.count == 1 {
+                let order = ["load", "open", "short", "thru", "isoln", "Es", "Er", "Et"]
+                return [order.filter { status.contains($0) }.map { $0 + " " }.joined() + (applied ? "cal'ed " : "")]
+            }
+            switch words[1] {
+            case "on": applied = true
+            case "off": applied = false
+            case "reset": status = []; applied = false; made = "none"
+            case "load", "open", "short", "thru":
+                // A new range or point count empties what was taken.
+                if own != calRange { status = []; calRange = own }
+                if words[1] != "load" { status.subtract(["Es", "Er"]) }
+                status.insert(words[1])
+                applied = false
+                stepsAt.append([own.start, own.stop, own.points])
+            case "done":
+                if status.remove("open") != nil { status.insert("Es") }
+                if status.remove("short") != nil { status.insert("Er") }
+                if status.remove("thru") != nil { status.insert("Et") }
+                made = "made here"
+                applied = true
+            default: return ["usage: cal [load|open|short|thru|isoln|done|on|off|reset]"]
+            }
+            return []
+        case "save":
+            guard let n = args.first, (0..<5).contains(n) else { return ["usage: save 0..4"] }
+            slots[n] = ((own.start, own.stop, own.points), status, made)
+            return []
+        case "recall":
+            guard let n = args.first, (0..<5).contains(n) else { return ["usage: recall 0..4"] }
+            guard let slot = slots[n] else { return ["Err, default load"] }
+            own = (slot.own.0, slot.own.1, slot.own.2)
+            status = slot.status
+            made = slot.made
+            applied = true
+            return []
+        default: return ["\(words.first ?? "")?"]
+        }
+    }
+}
+
 @main enum NanoVNAHTests {
     static func main() throws {
         // Identity: the board line, no serial number command.
@@ -348,6 +461,93 @@ final class FakeH: Shell {
         SweepPlan.analyser = .h
         equal(CalibrationRun().analyser, .h, "a run is the connected analyser's")
         SweepPlan.analyser = .f2
+
+        // DiSlord's firmware: "Board: NanoVNA" and the version line say which shell answers.
+        let d = FakeD()
+        let dv = try NanoVNAH(shell: d)
+        equal(dv.firmware, .dislord)
+        equal(vna.firmware, .hugen79)
+        equal(dv.identity.model, "NanoVNA-H")
+        equal(dv.identity.firmware, "1.2.46")
+        equal(dv.identity.build, "Aug 19 2025 - 21:12:40")
+        equal(try dv.batteryVolts(), 4.012)
+        equal(try dv.deviceCalibration(), ["load", "open", "short"])
+        // Its H4 build: another board and screen.
+        for (board, lcd) in [("NanoVNA-H 4", "480x320"), ("NanoVNA", "480x320")] {
+            let h4 = FakeD()
+            (h4.board, h4.lcd) = (board, lcd)
+            do {
+                _ = try NanoVNAH(shell: h4)
+                check(false, "\(board) \(lcd) should be refused")
+            } catch let error as VNAError {
+                if case .wrongModel = error {} else { check(false, "wrong error: \(error)") }
+            }
+        }
+
+        // A scan is one command, with its readings; never its electrical delay or S21 offset.
+        d.log = []
+        let ds = try dv.scan(.init(start: 800_000_000, stop: 900_000_000, points: 101), raw: false)
+        equal(d.log, ["scan 800000000 900000000 101 55"])
+        equal(ds.count, 101)
+        equal(ds.freqs[1], 801e6)
+        check((ds.s11[3] - Complex(0.2, 0.1)).magnitude < 1e-6, "corrected, without its delay: \(ds.s11[3])")
+        equal(d.correctedWith, "slot 0")
+        check(d.paused, "a scan leaves it paused")
+        // Raw: the mask leaves its correction out; nothing switched off.
+        d.log = []
+        let draw = try dv.scan(.init(start: 800_000_000, stop: 900_000_000, points: 51), raw: true)
+        equal(d.log, ["scan 800000000 900000000 51 63"])
+        check(draw.raw && (draw.s11[0] - FakeH.raw(Complex(0.2, 0.1))).magnitude < 1e-6, "raw readings")
+        check(d.applied, "its correction stays on")
+        // Its numbers with a decimal comma.
+        d.commas = true
+        check((try dv.scan(.init(start: 800_000_000, stop: 900_000_000, points: 11), raw: false).s11[0] - Complex(0.2, 0.1)).magnitude < 1e-6,
+              "a decimal comma read")
+        d.commas = false
+        // The scans left their point count (11) as its own: restore puts its own back first.
+        equal(d.own.points, 11)
+        d.log = []
+        try dv.restore()
+        equal(d.log, ["sweep 500000000 900000000 101", "resume"])
+        check(!d.paused && d.own == (500_000_000, 900_000_000, 101), "as it was found")
+        d.log = []
+        try dv.restore()
+        equal(d.log, [], "nothing to put back")
+
+        // Its own calibration: each standard measured over the range just scanned, kept whatever
+        // the range afterwards, then a slot.
+        try dv.resetCalibration()
+        equal(try dv.deviceCalibration(), [])
+        let fresh = try NanoVNAH(shell: FakeD())
+        do {
+            try fresh.takeStandard(.open)
+            check(false, "a standard before any scan should be refused")
+        } catch {}
+        for standard in [CalStandard.open, .short, .load, .through] {
+            _ = try dv.scan(range, raw: false)
+            try dv.takeStandard(standard)
+        }
+        check(d.stepsAt.allSatisfy { $0 == [100_000_000, 200_000_000, 101] }, "every standard over the range: \(d.stepsAt)")
+        d.log = []
+        try dv.finishCalibration(range)
+        equal(d.log, ["sweep 100000000 200000000 101", "cal done"])
+        equal(try dv.deviceCalibration(), ["load", "open", "short", "thru"])
+        d.log = []
+        try dv.idle()
+        equal(d.log, ["sweep 100000000 200000000 101", "resume"], "its own sweeping again on the calibration's range")
+        try dv.save(slot: 2)
+        equal(d.log.last, "save 2")
+        equal(d.slots[2]?.made, "made here")
+        equal(d.slots[2].map { [$0.own.0, $0.own.1, $0.own.2] }, [100_000_000, 200_000_000, 101])
+        _ = try dv.scan(.init(start: 120_000_000, stop: 180_000_000, points: 51), raw: false)
+        equal(d.correctedWith, "made here")
+
+        // Slots: an empty one answers "Err, default load" and changes nothing.
+        let dback = try dv.recall(slot: 0)
+        equal(dback.range, .init(start: 500_000_000, stop: 900_000_000, points: 101))
+        check(dback.changed, "slot 0 holds another calibration")
+        check(try !dv.recall(slot: 4).changed, "an empty slot changes nothing")
+        equal(try dv.screenshot().rgb.prefix(3).map { $0 }, [255, 0, 255])
 
         finish("NanoVNAHTests")
     }

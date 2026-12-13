@@ -1,6 +1,6 @@
 # NanoVNA-F V2 serial protocol, as measured
 
-(The NanoVNA-H's, which differs, is [at the end](#the-nanovna-h-as-measured).)
+(The NanoVNA-H's, which differs, is [at the end](#the-nanovna-h-as-measured), with [DiSlord's firmware for it](#dislords-firmware-on-the-nanovna-h-from-its-source) after it.)
 
 Measured on 2026-12-10 on one SYSJOINT NanoVNA-F V2 with stock firmware 0.6.0 (build `Jun 18 2025 - 13:48:38 CST`). Where the vendor's guide and the device disagree, this file records what the device did.
 
@@ -155,3 +155,32 @@ Measured on 2026-12-13 on one NanoVNA-H (nanovna.com) with hugen79's firmware `v
 ## Screenshot
 
 `capture`: the echo, then 320 × 240 RGB565 pixels **high byte first** (153 600 bytes), then `ch> `.
+
+# DiSlord's firmware on the NanoVNA-H, from its source
+
+**Not yet measured:** read in [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) at the v1.2.46 release (`main.c`, `data_storage.c`, `usbcfg.c`, `nanovna.h`), the firmware hugen79's later releases for the H are built from. The app and `vna.py` drive it from this, and the tests' stand-in (`FakeD`) follows it; what an H running it really does is still to be checked at the bench.
+
+## Link and identity
+
+- USB CDC, manufacturer `nanovna.com`, product `NanoVNA-H` (the H4's build: `NanoVNA-H4`), VID `0x0483`, PID `0x5740`, the chip's unique ID as serial number.
+- `version`: `1.2.46`. `info`: `Board: NanoVNA` (the H4's: `NanoVNA-H 4`), DiSlord's copyright and links, `Version: 1.2.46 [p:101, IF:12k, ADC:192k, Lcd:320x240]` (the H4's: `p:401`, `Lcd:480x320`), `Build Time: …`. That bracketed version line is what tells it from hugen79's 2019 firmware, which has none.
+- `vbat`: `%d mV`.
+
+## Sweeps
+
+- 101 points at most on the H (`SWEEP_POINTS_MAX`; 401 on the H4). Frequencies from 600 Hz to 2.7 GHz are accepted; the app keeps to the H's 50 kHz to 1.5 GHz.
+- `scan start stop [points] [mask]`: the mask asks for the frequency (1), S11 (2) and S21 (4), and leaves out the correction (8), the electrical delay (16) and the S21 offset (32); `scan_bin` sends the same as binary. With a mask it prints one line a point, `freq re im re im `. The app sends 55 for a corrected scan and 63 for a raw one, so nothing set on the analyser bends the readings, and its correction is never switched off.
+- A scan **makes its point count the analyser's own** (`sweep_points`) and pauses it; `resume` restores the analyser's own range but keeps that count. So the app sends `sweep start stop points` with the analyser's own before `resume`.
+- `%f` prints nine decimals, with a decimal comma when the analyser is set to show one.
+- Refusals: `usage: scan …`, `frequency range is invalid`, `sweep points exceeds range 101`.
+
+## Calibration
+
+- `cal`: the same words as hugen79's. `cal load|open|short|thru|isoln` **measures the standard itself** over the analyser's own sweep (at 100 Hz bandwidth or more); a step on a different range or point count first empties what was taken. So the app sets the analyser's own sweep to the range it just scanned before each step.
+- The calibration stays in memory whatever the range: other ranges are interpolated from it, holding its end values beyond it (no zeros, as on hugen79's). Nothing is worked out again from a slot.
+- Five slots, 0 to 4. `save n` keeps the analyser's settings, range and calibration; `recall n` loads them, and answers `Err, default load` for an empty slot, loading nothing.
+- `reset dfu` restarts into the chip's own DFU bootloader, for a firmware update.
+
+## Screenshot
+
+`capture`: 320 × 240 RGB565, high byte first, as hugen79's. `capture 1` sends a palette and run-length rows instead.

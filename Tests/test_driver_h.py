@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import vna
-from fake_device import FakeH
+from fake_device import FakeD, FakeH
 
 
 class DriverH(unittest.TestCase):
@@ -185,6 +185,85 @@ class DriverH(unittest.TestCase):
         with self.assertRaises(ValueError):
             vna.corrected(v.sweep(800e6, 900e6, 51, raw=True), f2)
         self.assertNotIn("analyser", json.loads(f2.to_json()), "an F V2's set is written as before")
+
+
+class DriverDiSlord(unittest.TestCase):
+    """The H with DiSlord's firmware, against fake_device.FakeD."""
+
+    def setUp(self):
+        self.device = FakeD()
+        self.addCleanup(self.device.close)
+
+    def open(self):
+        v = vna.NanoVNA(self.device.port)
+        self.addCleanup(v.close)
+        return v
+
+    def test_identifies_it(self):
+        v = self.open()
+        self.assertTrue(v.is_h and v.dislord)
+        self.assertEqual(v.identity, {"model": "NanoVNA-H", "firmware": "1.2.46", "build": "Aug 19 2025 - 21:12:40", "serial": ""})
+        self.assertEqual(v.sweep_range(), (500_000_000, 900_000_000, 101))
+
+    def test_refuses_its_h4_build(self):
+        self.device.board, self.device.lcd = "NanoVNA-H 4", "480x320"
+        with self.assertRaises(OSError):
+            vna.NanoVNA(self.device.port)
+
+    def test_a_scan_is_one_command_without_its_delay(self):
+        self.device.connect(s11=0.2 + 0.1j, s21=0.5j)
+        v = self.open()
+        self.device.log.clear()
+        sweep = v.sweep(800e6, 900e6, 101)
+        self.assertEqual(self.device.log, ["scan 800000000 900000000 101 55"])
+        self.assertLess(max(abs(g - (0.2 + 0.1j)) for g in sweep.s11), 1e-6)
+        self.assertLess(max(abs(t - 0.5j) for t in sweep.s21), 1e-6)
+        self.assertEqual(self.device.corrected_with, "slot 0")
+
+    def test_raw_leaves_its_correction_on(self):
+        self.device.connect(s11=0.2 + 0.1j)
+        v = self.open()
+        self.device.log.clear()
+        raw = v.sweep(800e6, 1000e6, 201, raw=True)
+        self.assertTrue(all(c.endswith(" 63") for c in self.device.log if c.startswith("scan ")))
+        self.assertFalse(any(c.startswith("cal") for c in self.device.log))
+        self.assertLess(abs(raw.s11[0] - self.device.raw(800e6)[0]), 1e-6)
+
+    def test_decimal_comma(self):
+        self.device.commas = True
+        self.device.connect(s11=0.25 - 0.1j)
+        self.assertLess(abs(self.open().sweep(800e6, 900e6, 11).s11[5] - (0.25 - 0.1j)), 1e-6)
+
+    def test_close_puts_its_point_count_back(self):
+        v = self.open()
+        v.sweep(800e6, 900e6, 51)
+        self.assertEqual(self.device.points, 51)
+        self.device.log.clear()
+        v.close()
+        self.assertEqual(self.device.log, ["sweep 500000000 900000000 101", "resume"])
+        self.assertEqual((self.device.home, self.device.points, self.device.paused), ((500_000_000, 900_000_000), 101, False))
+
+    def test_own_calibration_measured_over_the_range(self):
+        v = self.open()
+        for k, standard in enumerate(("open", "short", "load", "through")):
+            v.device_calibration_step(standard, 100e6, 200e6, 101, first=k == 0)
+        self.assertEqual(self.device.steps_at, [(100_000_000, 200_000_000, 101)] * 4)
+        self.device.log.clear()
+        v.finish_device_calibration(100e6, 200e6, 101, slot=2)
+        self.assertEqual(self.device.log[:2], ["sweep 100000000 200000000 101", "cal done"])
+        self.assertIn("save 2", self.device.log)
+        self.assertEqual(self.device.h_slots[2][0], (100_000_000, 200_000_000, 101))
+        self.assertEqual(self.device.h_slots[2][2], "made here")
+        self.assertEqual(v.device_calibration(), ["load", "open", "short", "thru"])
+        v.sweep(120e6, 180e6, 51)
+        self.assertEqual(self.device.corrected_with, "made here")
+
+    def test_an_empty_slot_changes_nothing(self):
+        v = self.open()
+        _, changed = v.recall(4)
+        self.assertFalse(changed)
+        (start, stop, points), changed = v.recall(0)
+        self.assertEqual((start, stop, points), (500_000_000, 900_000_000, 101))
 
 
 class UsbNames(unittest.TestCase):

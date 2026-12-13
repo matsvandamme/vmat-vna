@@ -344,7 +344,13 @@ class NanoVNA:
     The H's shell (hugen79's firmware) is the F V2's ancestor: its `scan` answers nothing and leaves
     it paused, so a scan is read back with `frequencies`, `data 0` and `data 1`, and `resume` puts
     it back. A scan doesn't change its own sweep. Its calibration follows a save slot: whenever the
-    range changes, the firmware works it out again from the slot saved or recalled last."""
+    range changes, the firmware works it out again from the slot saved or recalled last.
+
+    DiSlord's firmware on the H (NanoVNA-D, and hugen79's later releases), read from its source at
+    v1.2.46 and not yet tried on one: `scan start stop points mask` answers the readings, a mask bit
+    leaves its correction out, a scan's point count becomes its own (put back before `resume`), a
+    calibration step measures the standard over its own sweep, and the calibration stays in memory
+    whatever the range."""
 
     def __init__(self, port=None, timeout=3.0):
         port = port or find_port()
@@ -450,7 +456,17 @@ class NanoVNA:
             key, _, value = line.partition(":")
             info[key.strip().lower()] = value.strip()
         # The F V2 says "Model: NanoVNA-F_V2"; the H "Board: NanoVNA-H" (the H4's "NanoVNA-H 4" isn't driven).
-        model = MODEL if info.get("model") == MODEL else MODEL_H if info.get("board") == MODEL_H else None
+        # DiSlord's firmware says "Board: NanoVNA" and "Version: 1.2.46 [p:101, IF:12k, ADC:192k,
+        # Lcd:320x240]"; hugen79's of 2019 has no such line. Its H4 build's screen is 480x320.
+        version = info.get("version", "")
+        self.dislord = "[p:" in version
+        board = info.get("board")
+        if info.get("model") == MODEL:
+            model = MODEL
+        elif (board == MODEL_H or (self.dislord and board == "NanoVNA")) and (not self.dislord or "Lcd:320x240" in version):
+            model = MODEL_H
+        else:
+            model = None
         if model is None:
             raise OSError(f"{self.port} is not a NanoVNA-F V2 or NanoVNA-H "
                           f"(it says {info.get('model') or info.get('board') or 'nothing'})")
@@ -516,7 +532,9 @@ class NanoVNA:
                 self.command("cal on")
                 self._correction_off = False
             if self._paused:
-                self.command("resume")  # its own sweep again, its calibration from its slot
+                if self.dislord:
+                    self.command("sweep %d %d %d" % self.home)  # a scan left its point count as its own
+                self.command("resume")  # its own sweep again (hugen79's: its calibration from its slot)
                 self._paused = False
             return
         if self._moved:
@@ -528,13 +546,15 @@ class NanoVNA:
 
     # Measuring
 
-    def scan(self, start, stop, points):
-        """One scan of 11 to 301 points (101 on the H): frequencies, S11 and S21 as the device gives them."""
+    def scan(self, start, stop, points, raw=False):
+        """One scan of 11 to 301 points (101 on the H): frequencies, S11 and S21 as the device gives them.
+
+        raw: DiSlord's firmware leaves its correction out of this scan; elsewhere sweep() switches it off."""
         most = self.limits["max_points"]
         if not MIN_POINTS <= points <= most:
             raise ValueError(f"a scan takes {MIN_POINTS} to {most} points")
         if self.is_h:
-            return self._scan_h(start, stop, points)
+            return self._scan_h(start, stop, points, raw)
         self._moved = True
         # Up to about 140 ms a point on the open firmware with `avg 16` (the stock one: 25 ms at most).
         lines = self.command(f"scan {start:d} {stop:d} {points:d} 7", timeout=self.timeout + points * 0.25)
@@ -550,10 +570,12 @@ class NanoVNA:
             raise OSError(f"scan returned {len(freqs)} of {points} points")
         return freqs, s11, s21
 
-    def _scan_h(self, start, stop, points):
+    def _scan_h(self, start, stop, points, raw):
         if not MIN_HZ <= start <= stop <= self.limits["max_hz"]:
             raise ValueError(f"the NanoVNA-H covers {format_hz(MIN_HZ)} to {format_hz(self.limits['max_hz'])}")
         self._paused = True
+        if self.dislord:
+            return self._scan_dislord(start, stop, points, raw)
         # About 0.85 s for 101 points; it answers when the scan is done.
         reply = self.command(f"scan {start:d} {stop:d} {points:d}", timeout=self.timeout + points * 0.1)
         if reply:
@@ -574,6 +596,32 @@ class NanoVNA:
             raise OSError("the analyser's points don't match the scan asked for")
         return freqs, s11, s21
 
+    def _scan_dislord(self, start, stop, points, raw):
+        # Frequency, S11 and S21 (1, 2, 4), without its electrical delay or S21 offset (16, 32),
+        # and raw without its correction (8). Its bandwidth sets the time: up to about 0.3 s a point.
+        mask = 0b110111 | (0b1000 if raw else 0)
+        lines = self.command(f"scan {start:d} {stop:d} {points:d} {mask:d}", timeout=self.timeout + points * 0.3)
+        freqs, s11, s21 = [], [], []
+        for line in lines:
+            # Its numbers take a comma when the analyser is set to show one.
+            n = line.replace(",", ".").split()
+            try:
+                if len(n) != 5:
+                    raise ValueError(line)
+                f, (a, b, c, d) = int(n[0]), map(float, n[1:])
+            except ValueError:
+                if not freqs:
+                    raise DeviceRefused(f"the analyser refused the scan: {line}")
+                raise OSError(f"unexpected reply to scan: {line!r}")
+            freqs.append(f)
+            s11.append(complex(a, b))
+            s21.append(complex(c, d))
+        if len(freqs) != points:
+            raise OSError(f"scan returned {len(freqs)} of {points} points")
+        if (freqs[0], freqs[-1]) != (start, stop):
+            raise OSError("the analyser's points don't match the scan asked for")
+        return freqs, s11, s21
+
     def sweep(self, start, stop, points=101, raw=False):
         """A sweep of any length, stitched from scans.
 
@@ -585,7 +633,7 @@ class NanoVNA:
             # Left off by an earlier raw sweep; a scan of the same range would not bring it back.
             self.command("cal on")
             self._correction_off = False
-        if raw and self.is_h and self._correction_was_on and not self._correction_off:
+        if raw and self.is_h and not self.dislord and self._correction_was_on and not self._correction_off:
             # The H's scans don't touch its correction: off once, for the whole sweep.
             self.command("cal off")
             self._correction_off = True
@@ -598,7 +646,7 @@ class NanoVNA:
                 self.command(f"sweep {a:d} {b:d} {n:d}")
                 self.command("cal off")
                 self._correction_off = True
-            f, r, t = self.scan(a, b, n)
+            f, r, t = self.scan(a, b, n, raw=raw)
             freqs += f
             s11 += r
             s21 += t
@@ -669,8 +717,14 @@ class NanoVNA:
             if first:
                 self.command("cal reset")
                 self._correction_was_on = self._correction_off = False
-            freqs, s11, s21 = self.scan(int(start), int(stop), int(points))
-            self.command(f"cal {DEVICE_STEPS[standard]}")
+            freqs, s11, s21 = self.scan(int(start), int(stop), int(points), raw=True)
+            if self.dislord:
+                # It measures the standard itself, over its own sweep: that becomes this range. At
+                # least 100 Hz of bandwidth, so a few seconds.
+                self.command(f"sweep {int(start):d} {int(stop):d} {int(points):d}")
+                self.command(f"cal {DEVICE_STEPS[standard]}", timeout=60)
+            else:
+                self.command(f"cal {DEVICE_STEPS[standard]}")
             return Sweep(freqs, s11, s21, raw=True)
         if not MIN_POINTS <= points <= MAX_POINTS:
             raise ValueError(f"the device's own calibration has {MIN_POINTS} to {MAX_POINTS} points")
@@ -700,10 +754,13 @@ class NanoVNA:
             # again from the slot saved or recalled last. So it goes in one, before anything resumes.
             if slot is None:
                 raise ValueError("the NanoVNA-H's own calibration goes in a slot (0 to 4)")
-            self.command(f"sweep {int(start):d} {int(stop):d}")  # its own sweep becomes the calibration's range
+            # Its own sweep becomes the calibration's range (DiSlord's takes the point count too).
+            self.command(f"sweep {int(start):d} {int(stop):d}" + (f" {int(points):d}" if self.dislord else ""))
             self.command("cal done", timeout=10)
             self.home = self.sweep_range()
-            self._paused = self._unsaved = self._correction_was_on = True
+            self._paused = self._correction_was_on = True
+            # DiSlord's keeps a calibration in memory whatever the range; hugen79's only in a slot.
+            self._unsaved = not self.dislord
             self._correction_off = False
             self.save(slot)
             return None
