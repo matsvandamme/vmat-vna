@@ -196,3 +196,17 @@ Read in [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) at the v1.2.46
 - **Raw readings differ from hugen79's:** the same load read 0.03 to 0.09 raw from 400 MHz to 1 GHz, against 0.014 to 0.018 on hugen79's. So a calibration set measured with one firmware doesn't fit the other.
 - **Its own calibration from the app** (400 MHz to 1 GHz, 101 points, open, short, load and through, each step 2 to 3 s), kept in slot 0: then a load read 50.3 Ω at 868 MHz with a median return loss of 50 dB, and the through 0 ± 0.14 dB and ± 0.7°. After `recall 0` it kept sweeping by itself; let go, it was on the calibration's range with `load Es Er Et cal'ed`.
 - `capture` gave the screen in the right colours.
+
+# The open firmware for the NanoVNA-H
+
+This project's own firmware for the H (`firmware/src/h`, [h-firmware.md](h-firmware.md)), from 2026-12-14; written and tested on the Mac against a simulated H, **not yet run on one**. Its shell, as software sees it:
+
+- USB CDC, manufacturer `VMAT`, product `NanoVNA-H VMAT open firmware`, VID `0x0483`, PID `0x5740`, the chip's unique ID as serial number. `SN` answers the same ID.
+- `version`: `open-h-0.1.0-i3` (the image last). `info`: `Board: NanoVNA-H`, `Firmware:`, `Version:` with no bracket (so not DiSlord's), build time, licence, `Reset:`, `Last run:` (how the run before ended, after a fault or a stall), `MCU:` and from image 2 `Chips:` (which of the Si5351, the codec and the I2S clock answer). `vbat`: `%d mV`.
+- `scan start stop [points] [mask]`: 101 points at most, 50 kHz to 1.5 GHz. With a mask as DiSlord's (1 frequency, 2 S11, 4 S21, 8 raw; 16 and 32 taken and ignored), one line a point at once; without, silent as hugen79's, read back by `frequencies` and `data 0|1`. A Ctrl-C stops it. **A scan doesn't change the analyser's own sweep**, so `resume` changes nothing and nothing has to be put back.
+- `sweep [start] [stop] [points]`: zeros leave a value as it is.
+- `cal`: the words measured (`load open short thru isoln`) and `cal'ed` when applied, or `none`. `cal load|open|short|thru|isoln` measures the standard itself over the analyser's own sweep; `cal done` works it out; `cal on|off|reset`. It stays in RAM until switched off (image 3); outside its range a corrected reading is zero. No slots yet: `save` and `recall` don't exist.
+- A refusal starts with the command and a colon, as the F V2's open firmware: `cal done: the calibration needs open, short and load`, `scan: the receiver didn't answer`; a malformed command gives `usage: …`.
+- `reset dfu` restarts into the chip's ROM loader, as hugen79's and DiSlord's; so do the jog switch held at power-on and a fourth start in a row that doesn't run for 10 s.
+- No `capture` yet.
+- vna.py and VMAT VNA take it as a third H firmware, raw family `open`.
