@@ -522,6 +522,27 @@ final class FakeD: Shell {
         equal(CalibrationRun().analyser, .h, "a run is the connected analyser's")
         SweepPlan.analyser = .f2
 
+        // A set measured on the H names its firmware: hugen79's and DiSlord's raw readings differ.
+        equal(vna.identity.rawFamily, "hugen79")
+        equal(try NanoVNAH(shell: FakeD()).identity.rawFamily, "DiSlord")
+        equal(DeviceIdentity(model: "NanoVNA-F_V2", firmware: "0.6.0", build: "", serial: "").rawFamily, nil, "the F V2: none")
+        let onDiSlord = try NanoVNAH(shell: FakeD()).identity
+        var legacy = set  // an H set from before the firmware was kept: hugen79's
+        legacy.firmware = nil
+        check(legacy.problem(on: onDiSlord)?.contains("hugen79's firmware") == true, "refused on DiSlord's")
+        equal(legacy.problem(on: vna.identity), nil, "taken on hugen79's")
+        var made = set
+        made.firmware = "DiSlord"
+        equal(made.problem(on: onDiSlord), nil)
+        check(made.problem(on: vna.identity) != nil, "a DiSlord set on hugen79's")
+        equal(try CalibrationSet(json: try made.json()).firmware, "DiSlord")
+        check(made.problem(on: DeviceIdentity(model: "NanoVNA-F_V2", firmware: "0.6.0", build: "", serial: ""))?.contains("made on a NanoVNA-H") == true,
+              "an H set on the F V2")
+        var f2set = set
+        f2set.analyser = .f2
+        f2set.firmware = nil
+        check(!(String(data: try f2set.json(), encoding: .utf8) ?? "").contains("firmware"), "an F V2's set is written as before")
+
         // DiSlord's firmware: "Board: NanoVNA" and the version line say which shell answers.
         let d = FakeD()
         let dv = try NanoVNAH(shell: d)

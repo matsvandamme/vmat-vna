@@ -8,6 +8,10 @@ struct DeviceIdentity: Equatable {
     var firmware: String
     var build: String
     var serial: String
+    /// Whose firmware, where that changes the raw readings a calibration set is made of: on the
+    /// NanoVNA-H, hugen79's and DiSlord's scale them differently. nil on the F V2, whose stock and
+    /// open firmwares read the same raw values (to about 1 %).
+    var rawFamily: String? = nil
 
     var analyser: AnalyserModel { AnalyserModel(rawValue: model) ?? .f2 }
 

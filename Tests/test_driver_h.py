@@ -205,6 +205,7 @@ class DriverH(unittest.TestCase):
         with self.assertRaises(ValueError):
             vna.corrected(v.sweep(800e6, 900e6, 51, raw=True), f2)
         self.assertNotIn("analyser", json.loads(f2.to_json()), "an F V2's set is written as before")
+        self.assertEqual(cal.firmware, "hugen79", "the H's firmware named")
 
 
 class DriverDiSlord(unittest.TestCase):
@@ -292,6 +293,20 @@ class DriverDiSlord(unittest.TestCase):
         self.assertEqual(v.device_calibration(), ["load", "open", "short", "thru", "isoln"])
         v.sweep(120e6, 180e6, 51)
         self.assertEqual(self.device.corrected_with, "made here")
+
+    def test_a_calibration_belongs_to_its_firmware(self):
+        v = self.open()
+        standards = iter([1 + 0j, -1 + 0j, 0j])
+        cal = vna.measure_calibration(v, "d-bench", 400e6, 1e9, 101, prompt=lambda text: self.device.connect(s11=next(standards)))
+        self.assertEqual((cal.analyser, cal.firmware), ("NanoVNA-H", "DiSlord"))
+        back = vna.Calibration.from_json(cal.to_json())
+        self.assertEqual(back.firmware, "DiSlord")
+        vna.corrected(v.sweep(500e6, 900e6, 51, raw=True), back)  # taken
+        import json
+        old = json.loads(cal.to_json())
+        del old["firmware"]  # an H set from before the firmware was kept: hugen79's
+        with self.assertRaisesRegex(ValueError, "hugen79's firmware"):
+            vna.corrected(v.sweep(500e6, 900e6, 51, raw=True), vna.Calibration.from_json(json.dumps(old)))
 
     def test_an_empty_slot_changes_nothing(self):
         v = self.open()

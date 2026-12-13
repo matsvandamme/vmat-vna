@@ -145,8 +145,26 @@ struct CalibrationSet: Equatable {
     /// The analyser it was measured on: its raw readings are that analyser's alone. Sets from
     /// before the NanoVNA-H was driven name none and were made on an F V2.
     var analyser = AnalyserModel.f2
+    /// On the NanoVNA-H, whose firmware it was measured with (DeviceIdentity.rawFamily): hugen79's
+    /// and DiSlord's raw readings differ. An H set from before this was kept names none, and was
+    /// hugen79's: DiSlord's firmware wasn't driven yet.
+    var firmware: String?
 
     var start: Double { freqs.first ?? 0 }
+
+    /// Why this set can't correct this analyser's sweeps, or nil: it was measured on another
+    /// analyser, or on the same one with another firmware's raw readings.
+    func problem(on identity: DeviceIdentity) -> String? {
+        if analyser != identity.analyser {
+            return "Calibration “\(name)” was made on a \(analyser.title): its corrections don't fit this \(identity.analyser.title). "
+                + "Make one on this analyser, or use the analyser's own."
+        }
+        if let made = firmware ?? (analyser == .h ? "hugen79" : nil), let now = identity.rawFamily, made != now {
+            return "Calibration “\(name)” was measured with \(made)'s firmware, and this \(analyser.title) runs \(now)'s, "
+                + "whose raw readings differ. Measure it again, or use the analyser's own."
+        }
+        return nil
+    }
     var stop: Double { freqs.last ?? 0 }
     var hasThrough: Bool { through != nil }
 
@@ -223,6 +241,7 @@ struct CalibrationSet: Equatable {
         var through: [[Double]]?
         var isolation: [[Double]]?
         var analyser: String?
+        var firmware: String?
     }
 
     private static func unpack(_ pairs: [[Double]]) -> [Complex] {
@@ -263,6 +282,7 @@ struct CalibrationSet: Equatable {
             }
             analyser = model
         }
+        firmware = f.firmware
     }
 
     func json() throws -> Data {
@@ -270,7 +290,7 @@ struct CalibrationSet: Equatable {
                                       freqs: freqs, open: Self.pack(open), short: Self.pack(short), load: Self.pack(load),
                                       through: through.map(Self.pack), isolation: isolation.map(Self.pack),
                                       // An F V2's set is written as before, so older versions still read it.
-                                      analyser: analyser == .f2 ? nil : analyser.rawValue))
+                                      analyser: analyser == .f2 ? nil : analyser.rawValue, firmware: firmware))
     }
 }
 

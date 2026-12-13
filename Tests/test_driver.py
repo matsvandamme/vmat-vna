@@ -125,6 +125,8 @@ class Driver(unittest.TestCase):
             self.device.connect(s11=next(standards))
 
         cal = vna.measure_calibration(v, "bench", 50_000, 3_000_000_000, 301, prompt=prompt)
+        self.assertIsNone(cal.firmware, "the F V2's firmwares read alike: none named")
+        self.assertNotIn('"firmware"', cal.to_json(), "an F V2's set is written as before")
         self.assertEqual(len(cal.freqs), 301)
 
         def antenna(f):  # a resonance near 868 MHz

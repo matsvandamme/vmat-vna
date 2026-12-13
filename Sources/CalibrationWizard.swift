@@ -65,6 +65,7 @@ final class CalWizard: ObservableObject {
         r.withThrough = withThrough
         r.onDevice = onDevice
         r.deviceIsolation = m.identity?.hasDeviceIsolation ?? false
+        r.firmware = m.identity?.rawFamily
         run = r
         stage = .standards
     }
@@ -150,6 +151,7 @@ final class CalWizard: ObservableObject {
         r.withThrough = through
         r.onDevice = device
         r.deviceIsolation = m.identity?.hasDeviceIsolation ?? false
+        r.firmware = m.identity?.rawFamily
         run = r
         stage = .standards
         return nil

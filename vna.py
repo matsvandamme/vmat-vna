@@ -161,9 +161,11 @@ def format_hz(hz):
 class Sweep:
     """One sweep: frequencies in Hz with complex S11 and S21 per point."""
 
-    def __init__(self, freqs, s11, s21, raw=False, outside_device_cal=False, has_s21=True, analyser="NanoVNA-F V2"):
+    def __init__(self, freqs, s11, s21, raw=False, outside_device_cal=False, has_s21=True, analyser="NanoVNA-F V2",
+                 firmware=None):
         self.freqs, self.s11, self.s21 = list(freqs), list(s11), list(s21)
         self.analyser = analyser  # named in Touchstone files
+        self.firmware = firmware  # NanoVNA.raw_family: whose raw readings, where that differs
         self.raw = raw  # True: no correction applied yet
         # The device answers exact zeros outside its own calibrated range.
         self.outside_device_cal = outside_device_cal
@@ -483,6 +485,12 @@ class NanoVNA:
         }
 
     @property
+    def raw_family(self):
+        """Whose firmware, where that changes the raw readings a calibration set is made of: on the
+        H, "hugen79" or "DiSlord"; None on the F V2, whose firmwares read the same raw values."""
+        return ("DiSlord" if self.dislord else "hugen79") if self.is_h else None
+
+    @property
     def has_device_isolation(self):
         """The device's own calibration has an isolation step (`cal isoln`): both of the H's
         firmwares and the open firmware from image 3; SYSJOINT's stock firmware has none."""
@@ -682,7 +690,7 @@ class NanoVNA:
             s11 += r
             s21 += t
         zeros = not raw and not any(s11) and not any(s21)
-        return Sweep(freqs, s11, s21, raw=raw, outside_device_cal=zeros, analyser=self.limits["title"])
+        return Sweep(freqs, s11, s21, raw=raw, outside_device_cal=zeros, analyser=self.limits["title"], firmware=self.raw_family)
 
     # The device's own calibration and its save slots (docs/device-protocol.md)
 
@@ -1198,7 +1206,7 @@ def measure_calibration(vna, name, start, stop, points, through=False, prompt=in
         prompt("Connect port 1 to port 2 with the through cable, then press Return. ")
         extra["through"] = vna.sweep(start, stop, points, raw=True).s21
     return Calibration(name, freqs, raw["open"].s11, raw["short"].s11, raw["load"].s11, kit=kit,
-                       analyser=vna.identity["model"], **extra)
+                       analyser=vna.identity["model"], firmware=vna.raw_family, **extra)
 
 
 def corrected(sweep, cal):
@@ -1207,9 +1215,13 @@ def corrected(sweep, cal):
     made_on = MODELS.get(cal.analyser, {}).get("title", cal.analyser)
     if made_on != sweep.analyser:
         raise ValueError(f"calibration {cal.name!r} was made on a {made_on}: its corrections don't fit this {sweep.analyser}")
+    made_with = cal.firmware or ("hugen79" if cal.analyser == MODEL_H else None)
+    if made_with and sweep.firmware and made_with != sweep.firmware:
+        raise ValueError(f"calibration {cal.name!r} was measured with {made_with}'s firmware, and this {sweep.analyser} "
+                         f"runs {sweep.firmware}'s, whose raw readings differ: measure it again")
     s11, s21 = cal.apply(sweep.freqs, sweep.s11, sweep.s21)
     return Sweep(sweep.freqs, s11, s21 if s21 is not None else [0j] * len(sweep), has_s21=s21 is not None,
-                 analyser=sweep.analyser)
+                 analyser=sweep.analyser, firmware=sweep.firmware)
 
 
 # Command line

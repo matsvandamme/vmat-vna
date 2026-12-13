@@ -65,7 +65,8 @@ final class NanoVNAH: VNADevice {
         }
         // It has no serial number command.
         identity = DeviceIdentity(model: model.rawValue, firmware: try shell.command("version", timeout: 3).joined(separator: " "),
-                                  build: info["build time"] ?? "", serial: "")
+                                  build: info["build time"] ?? "", serial: "",
+                                  rawFamily: firmware == .dislord ? "DiSlord" : "hugen79")
         home = try Self.sweepNow(shell)
         correctionOn = try shell.command("cal", timeout: 3).joined(separator: " ").contains("cal'ed")
     }

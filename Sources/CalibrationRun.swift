@@ -70,6 +70,8 @@ struct CalibrationRun {
     var withThrough = false
     /// The analyser the standards are measured on (the connected one when the run begins).
     var analyser = SweepPlan.analyser
+    /// Whose firmware measured it, where that matters (DeviceIdentity.rawFamily).
+    var firmware: String?
     /// Made in the analyser, as its own calibration, rather than kept on this Mac. The
     /// analyser has no isolation step.
     var onDevice = false
@@ -153,6 +155,7 @@ struct CalibrationRun {
         var set = CalibrationSet(name: name.trimmingCharacters(in: .whitespaces), created: created, freqs: open.freqs,
                                  open: open.s11, short: short.s11, load: load.s11)
         set.analyser = analyser
+        set.firmware = firmware
         if withThrough {
             guard let through = measurements[.through]?.sweep, through.freqs == open.freqs else {
                 throw CalError.file("The through has to be measured over the same points")

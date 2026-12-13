@@ -675,7 +675,7 @@ def call_tool(name, a):
         # The analyser the standards were measured on, by the title its sweeps carry.
         made_on = next((k for k, m in V.MODELS.items() if m["title"] == raw["open"].analyser), V.MODEL)
         cal = Calibration(run["name"], raw["open"].freqs, raw["open"].s11, raw["short"].s11, raw["load"].s11,
-                          analyser=made_on, **extra)
+                          analyser=made_on, firmware=raw["open"].firmware, **extra)
         cal.terms()  # fails here, not at the first sweep, if the standards can't be told apart
         V.save_calibration(cal)
         STATE["making"], STATE["calibration"] = None, run["name"]
