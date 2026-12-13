@@ -1,6 +1,6 @@
 # NanoVNA-F V2 serial protocol, as measured
 
-(The NanoVNA-H's, which differs, is [at the end](#the-nanovna-h-as-measured), with [DiSlord's firmware for it](#dislords-firmware-on-the-nanovna-h-from-its-source) after it.)
+(The NanoVNA-H's, which differs, is [at the end](#the-nanovna-h-as-measured), with [DiSlord's firmware for it](#dislords-firmware-on-the-nanovna-h) after it.)
 
 Measured on 2026-12-10 on one SYSJOINT NanoVNA-F V2 with stock firmware 0.6.0 (build `Jun 18 2025 - 13:48:38 CST`). Where the vendor's guide and the device disagree, this file records what the device did.
 
@@ -157,9 +157,9 @@ Measured on 2026-12-13 on one NanoVNA-H (nanovna.com) with hugen79's firmware `v
 
 `capture`: the echo, then 320 × 240 RGB565 pixels **high byte first** (153 600 bytes), then `ch> `.
 
-# DiSlord's firmware on the NanoVNA-H, from its source
+# DiSlord's firmware on the NanoVNA-H
 
-**Not yet measured:** read in [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) at the v1.2.46 release (`main.c`, `data_storage.c`, `usbcfg.c`, `nanovna.h`), the firmware hugen79's later releases for the H are built from. The app and `vna.py` drive it from this, and the tests' stand-in (`FakeD`) follows it; what an H running it really does is still to be checked at the bench.
+Read in [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) at the v1.2.46 release (`main.c`, `data_storage.c`, `usbcfg.c`, `nanovna.h`), the firmware hugen79's later releases for the H are built from, and the tests' stand-in (`FakeD`) follows it. Then measured on 2026-12-13 on the H that ran hugen79's v0.2.3, after installing DiSlord's `NanoVNA.H.v1.2.46.bin` over DFU: what follows held.
 
 ## Link and identity
 
@@ -187,3 +187,12 @@ Measured on 2026-12-13 on one NanoVNA-H (nanovna.com) with hugen79's firmware `v
 ## Screenshot
 
 `capture`: 320 × 240 RGB565, high byte first, as hugen79's. `capture 1` sends a palette and run-length rows instead.
+
+## Measured on one H (2026-12-13)
+
+- **Installing it:** the H's menu, CONFIG › DFU › RESET AND ENTER DFU (or the jog switch held in while switching on), puts it in the chip's ROM bootloader: `0483:df11`, "Internal Flash /0x08000000/064*0002Kg", 128 KB, so an STM32F072 and an H, not an H4. `dfu-util -a 0 -s 0x08000000:131072 -U` read the old firmware and its slots back (twice, identical); `dfu-util -a 0 -s 0x08000000:leave -D NanoVNA.H.v1.2.46.bin` installed it, and it started by itself. It started uncalibrated, on 50 kHz to 900 MHz.
+- **Identity** as read from the source: `Board: NanoVNA`, the bracketed version line, `Platform: STM32F072xB`. `vbat` 4395 mV on USB.
+- **Speed:** a 101-point `scan` with its mask in 0.6 s (hugen79's: about 1 s with the read-back); 401 points from 50 kHz to 1.5 GHz in 1.7 s (hugen79's: 4.2 s). The analyser's own sweep was back to its range and 101 points after `sweep 0 0 101` and `resume`.
+- **Raw readings differ from hugen79's:** the same load read 0.03 to 0.09 raw from 400 MHz to 1 GHz, against 0.014 to 0.018 on hugen79's. So a calibration set measured with one firmware doesn't fit the other.
+- **Its own calibration from the app** (400 MHz to 1 GHz, 101 points, open, short, load and through, each step 2 to 3 s), kept in slot 0: then a load read 50.3 Ω at 868 MHz with a median return loss of 50 dB, and the through 0 ± 0.14 dB and ± 0.7°. After `recall 0` it kept sweeping by itself; let go, it was on the calibration's range with `load Es Er Et cal'ed`.
+- `capture` gave the screen in the right colours.

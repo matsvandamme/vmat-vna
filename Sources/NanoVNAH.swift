@@ -8,7 +8,7 @@
 // calibration out again from the slot it saved or recalled last.
 //
 // DiSlord's firmware (NanoVNA-D, and hugen79's later releases, built from it) has a shell of its
-// own, read from its source at v1.2.46 and not yet tried on an H: `scan start stop points mask`
+// own, read from its source at v1.2.46 and then tried on an H: `scan start stop points mask`
 // answers the readings at once, and a mask bit leaves its correction out, so a raw scan doesn't
 // switch it off. A scan's point count becomes the analyser's own, so `sweep` puts that back before
 // `resume`. A calibration step measures the standard itself, over the analyser's own sweep. The

@@ -349,7 +349,7 @@ class NanoVNA:
     range changes, the firmware works it out again from the slot saved or recalled last.
 
     DiSlord's firmware on the H (NanoVNA-D, and hugen79's later releases), read from its source at
-    v1.2.46 and not yet tried on one: `scan start stop points mask` answers the readings, a mask bit
+    v1.2.46 and then tried on one: `scan start stop points mask` answers the readings, a mask bit
     leaves its correction out, a scan's point count becomes its own (put back before `resume`), a
     calibration step measures the standard over its own sweep, and the calibration stays in memory
     whatever the range."""
