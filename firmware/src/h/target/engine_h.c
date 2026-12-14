@@ -223,7 +223,13 @@ uint32_t h_avg_blocks(uint32_t set)
 void h_measure_fresh(void)
 {
 #if IMAGE >= 2
+    /* And one reading thrown away at 200 MHz (the stimulus at 2 mA, no harmonics): on the bench,
+     * after a standard was swapped on port 1 the harmonic bands read a reflection 30 dB low
+     * (a load 0.0004, not 0.018, at 868 MHz), a PLL reset or not, until one reading below
+     * 275 MHz had been made. */
+    float s11[2], s21[2];
     hw_h_si5351_forget();
+    (void)h_measure(200000000u, s11, s21);
 #endif
 }
 
