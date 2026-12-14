@@ -30,6 +30,9 @@ void plot_h_marker_set(int n, bool on, enum plot_h_mark mode, uint32_t hz);
 void plot_h_marker_select(int n);
 /* The active marker a point to the left (-1) or right (+1); it stays there after. */
 void plot_h_marker_step(int by);
+/* A tap at (x, y) in the view shown (0 the sweep, 1 the Smith chart): on a plot or the chart, the
+ * active marker goes to the point there (true); anywhere else, false. */
+bool plot_h_place_marker(int view, int x, int y);
 /* What marker n reads: its frequency and the reflection there; false when off or outside. */
 bool plot_h_marker_value(int n, double *f, double g[2]);
 

@@ -16,6 +16,7 @@
 #include "../src/h/h_engine.h"
 #include "../src/h/menu_h.h"
 #include "../src/h/screen_h.h"
+#include "../src/h/touch_h.h"
 #include "h_stub_engine.h"
 
 static int master;
@@ -99,6 +100,20 @@ static void cmd_dut(int argc, char **argv)
     }
     if (argc == 1 && strcmp(argv[0], "jog") == 0) {
         screen_h_toggle();
+        return;
+    }
+    /* `dut tap {x} {y}`: a tap on the touch panel there (pressed over three polls, then let go). */
+    if (argc == 3 && strcmp(argv[0], "tap") == 0) {
+        h_stub_touch = true;
+        h_stub_touch_x = atoi(argv[1]);
+        h_stub_touch_y = atoi(argv[2]);
+        for (int i = 0; i < 3; i++) {
+            int16_t x, y;
+            if (touch_h_poll(h_millis(), &x, &y)) screen_h_tap(x, y);
+        }
+        h_stub_touch = false;
+        int16_t x, y;
+        touch_h_poll(h_millis(), &x, &y);
         return;
     }
     /* `dut menu`: a long push (the menu); `dut key up|down|push` in it. */

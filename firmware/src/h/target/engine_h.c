@@ -335,6 +335,53 @@ uint32_t h_battery_mv(void)
     return (uint32_t)((2ull * 3300u * VREFINT_CAL * vbat) / ((uint64_t)vref * 4095u));
 }
 
+#if IMAGE >= 5
+/* The resistive touch panel, read as hugen79's firmware reads it: X+ PA6 (ADC 6), Y+ PA7 (ADC 7),
+ * X- PB0, Y- PB1. Pressed when Y+ (pulled down) reads above 2000 with the X plate driven high;
+ * then each plate driven in turn and read through the other, 2 ms to settle. */
+#define TOUCH_THRESHOLD 2000
+
+static void touch_sense(void)
+{
+    gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO1);
+    gpio_mode_setup(GPIOA, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO7);
+    gpio_set(GPIOB, GPIO0);
+    gpio_mode_setup(GPIOB, GPIO_MODE_OUTPUT, GPIO_PUPD_NONE, GPIO0);
+    gpio_set(GPIOA, GPIO6);
+    gpio_mode_setup(GPIOA, GPIO_MODE_OUTPUT, GPIO_PUPD_NONE, GPIO6);
+}
+
+bool h_touch_raw(uint16_t *raw_x, uint16_t *raw_y)
+{
+    if (!adc_ready) return false;
+    touch_sense();
+    delay_us(100);
+    if (adc_read(7) <= TOUCH_THRESHOLD) return false;
+    /* Across: the Y plate driven, read on X+. */
+    gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO0);
+    gpio_mode_setup(GPIOA, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO6);
+    gpio_set(GPIOB, GPIO1);
+    gpio_mode_setup(GPIOB, GPIO_MODE_OUTPUT, GPIO_PUPD_NONE, GPIO1);
+    gpio_clear(GPIOA, GPIO7);
+    gpio_mode_setup(GPIOA, GPIO_MODE_OUTPUT, GPIO_PUPD_NONE, GPIO7);
+    delay_ms(2);
+    *raw_x = (uint16_t)adc_read(6);
+    /* Down: the X plate driven, read on Y+. */
+    gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO1);
+    gpio_mode_setup(GPIOA, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO7);
+    gpio_clear(GPIOB, GPIO0);
+    gpio_mode_setup(GPIOB, GPIO_MODE_OUTPUT, GPIO_PUPD_NONE, GPIO0);
+    gpio_set(GPIOA, GPIO6);
+    gpio_mode_setup(GPIOA, GPIO_MODE_OUTPUT, GPIO_PUPD_NONE, GPIO6);
+    delay_ms(2);
+    *raw_y = (uint16_t)adc_read(7);
+    /* Still pressed after both: a reading taken as it lifted is dropped. */
+    touch_sense();
+    delay_us(100);
+    return adc_read(7) > TOUCH_THRESHOLD;
+}
+#endif
+
 uint32_t h_millis(void) { return millis(); }
 void h_uid(char out[25]) { board_uid(out); }
 uint32_t h_idcode(void) { return board_idcode(); }

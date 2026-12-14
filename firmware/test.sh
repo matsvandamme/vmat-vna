@@ -67,7 +67,7 @@ fi
 # The NanoVNA-H's firmware.
 $CC $CFLAGS -o "$OUT/si5351_h_dump" tests/si5351_h_dump.c src/h/si5351_h.c
 python3 tests/si5351_h_check.py "$OUT/si5351_h_dump" || status=1
-H_SOURCES="tests/h_host_shell.c tests/h_stub_engine.c src/h/commands_h.c src/h/screen_h.c src/h/slots_h.c src/h/plot_h.c src/h/menu_h.c src/common/out.c src/common/shell.c src/common/calibration.c src/common/font8x8.c"
+H_SOURCES="tests/h_host_shell.c tests/h_stub_engine.c src/h/commands_h.c src/h/screen_h.c src/h/slots_h.c src/h/plot_h.c src/h/menu_h.c src/h/touch_h.c src/h/settings_h.c src/common/out.c src/common/shell.c src/common/calibration.c src/common/font8x8.c"
 # With AddressSanitizer where the compiler has it: an overrun in the H's code fails the tests.
 ASAN=""
 if echo 'int main(void){return 0;}' | $CC -fsanitize=address -x c - -o "$OUT/asan_probe" 2>/dev/null; then ASAN="-fsanitize=address -fno-omit-frame-pointer"; fi

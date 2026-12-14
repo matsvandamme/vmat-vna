@@ -130,6 +130,18 @@ void h_restart(bool dfu)
 void h_diag(int what) { (void)what; }
 void h_diag_codec(void) { out_line("codec: simulated"); }
 void h_measure_fresh(void) {}
+
+/* The panel: pressed at a screen point, read through a made-up raw mapping (flipped across, with
+ * an offset and a slope of its own) that the calibration has to undo. */
+bool h_stub_touch;
+int h_stub_touch_x, h_stub_touch_y;
+bool h_touch_raw(uint16_t *rx, uint16_t *ry)
+{
+    if (!h_stub_touch) return false;
+    *rx = (uint16_t)(3800 - h_stub_touch_x * 11);
+    *ry = (uint16_t)(300 + h_stub_touch_y * 14);
+    return true;
+}
 void h_diag_levels(uint32_t freq)
 {
     (void)freq;

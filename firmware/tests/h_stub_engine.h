@@ -23,5 +23,8 @@ extern int h_stub_flash_writes, h_stub_flash_fail_after;
 extern uint16_t h_stub_screen[240][320];
 /* h_stop_requested asks this (the host shell's next byte, if it is a Ctrl-C). */
 extern bool (*h_stub_stop_hook)(void);
+/* The touch panel: pressed at (x, y) on the screen. */
+extern bool h_stub_touch;
+extern int h_stub_touch_x, h_stub_touch_y;
 
 #endif

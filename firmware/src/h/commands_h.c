@@ -21,6 +21,8 @@
 #endif
 #if IMAGE >= 5
 #include "plot_h.h"
+#include "settings_h.h"
+#include "touch_h.h"
 #endif
 
 #if IMAGE >= 2
@@ -828,6 +830,56 @@ static void cmd_marker(int argc, char **argv)
 }
 #endif
 
+#if IMAGE >= 5
+/* `touch`: the calibration and the last touch (raw, then on the screen); `touch cal`: the crosses. */
+static void cmd_touch(int argc, char **argv)
+{
+    if (argc == 1 && strcmp(argv[0], "cal") == 0) {
+        touch_h_start_calibration();
+        return;
+    }
+    if (argc) {
+        out_line("usage: touch [cal]");
+        return;
+    }
+    int32_t a[6];
+    if (touch_h_calibrated(a)) {
+        out_str("calibrated");
+        for (int k = 0; k < 6; k++) {
+            out_char(' ');
+            out_i32(a[k]);
+        }
+        out_crlf();
+    } else {
+        out_line("not calibrated: tap the screen, or `touch cal`");
+    }
+    uint16_t rx, ry;
+    int16_t x, y;
+    touch_h_last(&rx, &ry, &x, &y);
+    out_str("last touch: raw ");
+    out_u32(rx);
+    out_char(' ');
+    out_u32(ry);
+    out_str(", screen ");
+    out_i32(x);
+    out_char(' ');
+    out_i32(y);
+    out_crlf();
+}
+
+/* `saveconfig`: the settings kept (the touch calibration, the view, the plots, avg, settle). */
+static void cmd_saveconfig(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const char *why = settings_h_save();
+    if (why) {
+        out_str("saveconfig: ");
+        out_line(why);
+    }
+}
+#endif
+
 const struct shell_cmd h_commands[] = {
     {"help", "usage: help", cmd_help},
     {"version", "usage: version", cmd_version},
@@ -858,6 +910,8 @@ const struct shell_cmd h_commands[] = {
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}|value]", cmd_marker},
+    {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},
+    {"saveconfig", "usage: saveconfig: the settings kept", cmd_saveconfig},
 #endif
     {NULL, NULL, NULL},
 };

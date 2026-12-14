@@ -13,5 +13,7 @@ void menu_h_show(void);
 /* A key while it is open: up and down move, a push chooses. Closing it leaves the screen to be
  * drawn again (screen_h_toggle's way). */
 void menu_h_key(enum menu_key k);
+/* A tap at (x, y) while it is open: on an item, that item chosen; anywhere else, it closes. */
+void menu_h_tap(int x, int y);
 
 #endif

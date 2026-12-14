@@ -289,6 +289,44 @@ void plot_h_marker_step(int by)
     screen_h_redraw();
 }
 
+static void place(int i)
+{
+    markers[active].on = true;
+    markers[active].mode = PH_MARK_FIXED;
+    markers[active].hz = (uint32_t)lround(freq_of(i));
+    screen_h_redraw();
+}
+
+#define SX 110
+#define SY 120
+#define SR 100
+
+bool plot_h_place_marker(int view, int x, int y)
+{
+    fetch();
+    if (s.n < 2) return false;
+    if (view == 0) {
+        bool on_plot = false;
+        for (int slot = 0; slot < 2; slot++) on_plot |= y >= plot_top[slot] && y < plot_top[slot] + PLOT_H;
+        if (!on_plot || x < LEFT || x >= LEFT + WIDTH) return false;
+        place((int)lround((double)(x - LEFT) * (s.n - 1) / (WIDTH - 1)));
+        return true;
+    }
+    int dx = x - SX, dy = y - SY;
+    if (dx * dx + dy * dy > SR * SR) return false;
+    /* The point drawn nearest the tap. */
+    int best = 0;
+    double best_d = 1e30;
+    for (int i = 0; i < s.n; i++) {
+        double gr = gre(i), gi = gim(i), m = hypot(gr, gi);
+        if (m > 1) gr /= m, gi /= m;
+        double ex = SX + gr * SR - x, ey = SY - gi * SR - y, d = ex * ex + ey * ey;
+        if (d < best_d) best_d = d, best = i;
+    }
+    place(best);
+    return true;
+}
+
 bool plot_h_marker_value(int n, double *f, double g[2])
 {
     fetch();
@@ -535,10 +573,7 @@ void plot_h_draw(void)
 
 /* ---- the Smith view ---- */
 
-/* The chart: its centre and radius; the panel to its right. */
-#define SX 110
-#define SY 120
-#define SR 100
+/* The chart: its centre and radius (SX, SY, SR above); the panel to its right. */
 #define PANEL_X 220
 #define SWR2_COLOR RGB(40, 120, 140)
 #define EDGE RGB(130, 130, 130)

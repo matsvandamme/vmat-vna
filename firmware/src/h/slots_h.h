@@ -26,5 +26,7 @@ const char *slots_h_save(int n, const struct slot_h_cal *c);
 int slots_h_load(int n, struct slot_h_cal *c);
 
 uint32_t slots_h_crc32(uint32_t crc, const uint8_t *p, uint32_t n);
+/* The one page buffer (2 KB of the 16 KB of RAM), lent to the settings page while it is written. */
+uint8_t *slots_h_page_buffer(void);
 
 #endif

@@ -412,6 +412,35 @@ class SweepScreen(Screen):
         self.lines("marker 2 off")
         self.assertEqual(len(self.lines("marker")), 1)
 
+    def test_touch(self):
+        """The touch panel, as the F V2's: four crosses, then a tap moves the marker or opens the menu."""
+        self.lines("resume")
+        self.talk("dut idle 120\r")
+        self.assertTrue(self.lines("touch")[0].startswith("not calibrated"))
+        self.talk("dut tap 160 120\r")  # the first tap on an uncalibrated panel: the crosses
+        px = self.screen()
+        self.assertTrue(self.near(px(32, 32), (255, 150, 60)), "the first cross's centre")
+        writes = int(self.lines("dut flash writes")[0])
+        for x, y in ((32, 32), (288, 32), (32, 208), (288, 208)):
+            self.talk(f"dut tap {x} {y}\r")
+        self.assertTrue(self.has(self.screen(), (0, 100, 320, 115), (240, 240, 240)), "Touch calibrated")
+        self.assertEqual(int(self.lines("dut flash writes")[0]), writes + 1, "kept in the settings page")
+        cal = self.lines("touch")
+        self.assertTrue(cal[0].startswith("calibrated "), cal)
+        time.sleep(1.6)  # the message's time
+        # A tap on the upper plot, a fifth of the way across: the active marker goes there.
+        points = int(self.lines("sweep")[0].split()[2])
+        self.talk("dut tap 94 60\r")
+        marker = self.lines("marker")[0].split()
+        self.assertEqual(marker[0], "1")
+        self.assertTrue(abs(int(marker[1]) - (points - 1) / 5) <= 1, (marker, points))
+        self.assertTrue(cal[1].startswith("last touch: raw "), cal)
+        # A tap on the status line: the menu; a tap on its first item (868 MHz ISM) chooses it.
+        self.talk("dut tap 160 234\r")
+        self.assertTrue(self.has(self.screen(), (0, 0, 120, 24), (255, 214, 10)), "the menu's title")
+        self.talk("dut tap 100 34\r")
+        self.assertEqual(self.lines("sweep")[0].split()[:2], ["818000000", "918000000"])
+
     def test_range_changed_mid_sweep(self):
         """A new range or point count part-way through the own sweep: it starts again on it."""
         self.lines("resume")

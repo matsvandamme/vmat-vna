@@ -80,7 +80,7 @@ H_LIBS := -lopencm3_stm32f0 -lm
 H_SOURCES := src/common/out.c src/common/shell.c src/common/calibration.c src/common/font8x8.c src/h/commands_h.c \
 	src/h/dsp_h.c src/h/si5351_h.c src/h/screen_h.c src/h/target/board_h.c src/h/target/hw_h.c src/h/target/lcd_h.c \
 	src/h/target/engine_h.c src/h/target/main_h.c src/target/usb_cdc.c src/target/syscalls.c src/h/slots_h.c \
-	src/h/target/flash_h.c src/h/plot_h.c src/h/menu_h.c
+	src/h/target/flash_h.c src/h/plot_h.c src/h/menu_h.c src/h/touch_h.c src/h/settings_h.c
 H_HEADERS := $(wildcard src/h/*.h src/h/target/*.h) src/common/out.h src/common/shell.h src/common/calibration.h \
 	src/common/font8x8.h src/target/usb_cdc.h
 

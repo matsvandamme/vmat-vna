@@ -124,4 +124,19 @@ void menu_h_key(enum menu_key k)
         close_menu();
     }
 }
+
+void menu_h_tap(int x, int y)
+{
+    (void)x;
+    if (!open) return;
+    int i = y < FIRST_ROW ? -1 : (y - FIRST_ROW) / ROW_H;
+    if (i < 0 || i >= ITEMS) {
+        close_menu();  /* a tap beside the menu closes it, as on the F V2 */
+        return;
+    }
+    int was = at;
+    at = i;
+    draw_row(was);
+    menu_h_key(MENU_PUSH);
+}
 #endif

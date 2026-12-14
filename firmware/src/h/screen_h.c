@@ -10,6 +10,7 @@
 #if IMAGE >= 5
 #include "menu_h.h"
 #include "plot_h.h"
+#include "touch_h.h"
 #endif
 
 #define BG SCREEN_RGB(0, 0, 0)
@@ -171,6 +172,12 @@ void screen_h_toggle(void)
 
 int screen_h_view(void) { return view; }
 
+void screen_h_tap(int x, int y)
+{
+    if (menu_h_open()) menu_h_tap(x, y);
+    else if (!plot_h_place_marker(view, x, y)) menu_h_show();
+}
+
 void screen_h_set_view(int v)
 {
     if (v >= 0 && v < VIEWS) view = v;
@@ -200,7 +207,7 @@ static bool plot_screen(void)
 void screen_h_flush(void)
 {
 #if IMAGE >= 5
-    if (menu_h_open()) return;  /* the menu has the screen */
+    if (menu_h_open() || touch_h_owns_screen()) return;  /* the menu or the touch calibration has the screen */
     if (plot_screen()) return;
     plotted = false;
 #endif

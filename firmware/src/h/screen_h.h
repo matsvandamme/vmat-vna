@@ -25,6 +25,9 @@ void screen_h_changed(void);
  * until there is a sweep); for `view`, 0 the sweep, 1 the Smith chart. */
 void screen_h_toggle(void);
 int screen_h_view(void);
+/* Image 5: a tap, as on the F V2: in the menu, its item; on a plot or the chart, the active
+ * marker there; anywhere else, the menu. */
+void screen_h_tap(int x, int y);
 void screen_h_set_view(int v);
 /* Image 5: how long the last drawing of each took, ms (0: not drawn yet), for `info`. */
 void screen_h_draw_times(uint32_t *sweep_ms, uint32_t *smith_ms);

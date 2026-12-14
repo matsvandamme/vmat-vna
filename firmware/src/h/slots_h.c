@@ -49,6 +49,8 @@ static uint32_t terms_crc(uint32_t crc, const struct slot_h_cal *c)
 
 static uint8_t page[H_FLASH_PAGE];
 
+uint8_t *slots_h_page_buffer(void) { return page; }
+
 const char *slots_h_save(int n, const struct slot_h_cal *c)
 {
     if (n < 0 || n >= H_SLOTS) return "no such slot";

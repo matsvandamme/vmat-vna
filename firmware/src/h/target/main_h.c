@@ -9,6 +9,8 @@
 #include "../menu_h.h"
 #include "../plot_h.h"
 #include "../screen_h.h"
+#include "../settings_h.h"
+#include "../touch_h.h"
 #include "board_h.h"
 #include "engine_h.h"
 
@@ -22,10 +24,13 @@ int main(void)
     out_set(to_usb);
     commands_h_init();
     engine_h_init();
+#if IMAGE >= 5
+    settings_h_load();  /* the touch calibration, the view and the plots, as kept */
+#endif
     screen_h_draw();
     uint32_t beat = millis();
 #if IMAGE >= 5
-    uint32_t last_byte = 0;
+    uint32_t last_byte = 0, last_touch = 0;
     bool push_long = false;
 #endif
     for (;;) {
@@ -59,6 +64,13 @@ int main(void)
         if (!push_long && board_push_held_ms() > 800) {
             push_long = true;  /* its release does nothing more */
             if (!menu_h_open()) menu_h_show();
+        }
+        /* The touch panel, every 20 ms: a tap as on the F V2 (the first on an uncalibrated panel
+         * starts the crosses). */
+        if (millis() - last_touch >= 20) {
+            last_touch = millis();
+            int16_t tx, ty;
+            if (touch_h_poll(last_touch, &tx, &ty)) screen_h_tap(tx, ty);
         }
 #endif
         screen_h_poll(millis());
