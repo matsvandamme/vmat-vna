@@ -14,6 +14,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "../common/font8x8.h"
 #include "../common/out.h"
 #include "commands_h.h"
 #include "h_engine.h"
@@ -357,10 +358,58 @@ static size_t put_fixed(char *b, size_t at, double v, int decimals)
     return put(b, at, t);
 }
 
-static void text(int x, int y, const char *t, uint16_t color)
+static int text(int x, int y, const char *t, uint16_t color)
 {
     if (x < 0) x = 0;
-    screen_h_text((uint16_t)x, (uint16_t)y, t, color, BG, 1);
+    return screen_h_text((uint16_t)x, (uint16_t)y, t, color, BG, 1);
+}
+
+/* Labels inside a plot or the chart (the markers' numbers, the SWR circles' values), drawn into
+ * each column as it is built rather than over it afterwards, so they don't blink when the column
+ * is drawn again. */
+struct label {
+    int16_t x, y;
+    char t[4];
+    uint16_t color;
+};
+#define LABELS 7
+static struct label labels_in[LABELS];
+static int nlabels;
+
+static void add_label(int x, int y, const char *t, uint16_t color)
+{
+    if (nlabels == LABELS) return;
+    struct label *l = &labels_in[nlabels++];
+    l->x = (int16_t)x;
+    l->y = (int16_t)y;
+    strncpy(l->t, t, sizeof l->t - 1);
+    l->t[sizeof l->t - 1] = 0;
+    l->color = color;
+}
+
+/* The labels' pixels in column c of a column of `height` rows from screen row `top`. */
+static void label_column(uint16_t *px, int top, int height, int c)
+{
+    for (int k = 0; k < nlabels; k++) {
+        const struct label *l = &labels_in[k];
+        int dx = c - l->x, len = (int)strlen(l->t);
+        if (dx < 0 || dx >= 8 * len) continue;
+        unsigned char ch = (unsigned char)l->t[dx / 8];
+        if (ch < FONT8X8_FIRST || ch >= FONT8X8_FIRST + FONT8X8_COUNT) continue;
+        const uint8_t *g = font8x8[ch - FONT8X8_FIRST];
+        for (int row = 0; row < 8; row++) {
+            int y = l->y + row - top;
+            if (y >= 0 && y < height) px[y] = (g[row] >> (dx % 8)) & 1 ? l->color : BG;
+        }
+    }
+}
+
+/* Text over what was there, then the rest of its line (to `to`) cleared: as the F V2 draws its
+ * lines, so a line drawn again doesn't go black first and flash. */
+static void line_text(int x, int y, const char *t, uint16_t color, int to)
+{
+    int end = text(x, y, t, color);
+    if (end < to) h_screen_fill((uint16_t)end, (uint16_t)y, (uint16_t)(to - end), 8, BG);
 }
 
 /* The header, as the F V2's: the range and points, and on the right whether corrected. */
@@ -378,9 +427,9 @@ static void header(void)
         k = put(b, k, decimals ? " points" : " pt");
         if ((int)k <= room) break;
     }
-    h_screen_fill(0, 0, H_SCREEN_W, 11, BG);
-    text(0, 1, b, TEXT);
-    text(H_SCREEN_W - 8 * (int)strlen(state), 1, state, s.corrected && !s.outside ? CORRECTED_COLOR : RAW_COLOR);
+    int state_x = H_SCREEN_W - 8 * (int)strlen(state);
+    line_text(0, 1, b, TEXT, state_x);
+    text(state_x, 1, state, s.corrected && !s.outside ? CORRECTED_COLOR : RAW_COLOR);
 }
 
 /* The status line, as the F V2's: USB, the calibration (and its slot), the averaging, the battery. */
@@ -400,8 +449,7 @@ static void status_line(void)
     k = put(b, k, "  ");
     k = put_fixed(b, k, h_battery_mv() / 1000.0, 2);
     put(b, k, " V");
-    h_screen_fill(0, STATUS_Y, H_SCREEN_W, H_SCREEN_H - STATUS_Y, BG);
-    text(0, STATUS_Y + 2, b, DIM);
+    line_text(0, STATUS_Y + 2, b, DIM, H_SCREEN_W);
 }
 
 /* The active marker's readout, as the F V2's: "M1 868.000 MHz SWR 1.36 40.3-j9.7 ohm", with
@@ -440,8 +488,7 @@ static void readout(int y, int at)
             if (k + 4 <= H_SCREEN_W / 8) put(b, k, " ohm");
         }
     }
-    h_screen_fill(0, (uint16_t)y, H_SCREEN_W, 10, BG);
-    text(0, y + 1, b, TEXT);
+    line_text(0, y + 1, b, TEXT, H_SCREEN_W);
 }
 
 /* ---- the sweep view ---- */
@@ -490,6 +537,7 @@ static void column(int slot, int c)
     span(rows[slot], c, &lo, &hi);
     if (hi > PLOT_H - 1) hi = PLOT_H - 1;
     for (int r = lo; r <= hi; r++) px[r] = colors[formats[slot]];
+    if (slot == 0) label_column(px, plot_top[0], PLOT_H, LEFT + c);
     h_screen_blit((uint16_t)(LEFT + c), plot_top[slot], 1, PLOT_H, px);
 }
 
@@ -497,15 +545,13 @@ static void column(int slot, int c)
 static void labels(int slot)
 {
     int top = plot_top[slot];
-    h_screen_fill(0, (uint16_t)(top - TITLE_ABOVE), H_SCREEN_W, TITLE_ABOVE, BG);
-    text(LEFT, top - TITLE_ABOVE, titles[formats[slot]], colors[formats[slot]]);
-    if (slot == 0) {
-        /* The F V2's hint, as short as the title beside it leaves room for. */
-        int32_t c[6];
-        const char *hint = touch_h_calibrated(c) ? "tap: menu" : "hold: menu";
-        text(LEFT + WIDTH - 8 * (int)strlen(hint), top - TITLE_ABOVE, hint, DIM);
-    }
-    h_screen_fill(0, (uint16_t)top, LEFT, PLOT_H, BG);
+    /* The F V2's hint beside the upper title, as short as the title leaves room for. */
+    int32_t c[6];
+    const char *hint = slot ? "" : touch_h_calibrated(c) ? "tap: menu" : "hold: menu";
+    int hint_x = LEFT + WIDTH - 8 * (int)strlen(hint);
+    if (LEFT > 0) h_screen_fill(0, (uint16_t)(top - TITLE_ABOVE), LEFT, 8, BG);
+    line_text(LEFT, top - TITLE_ABOVE, titles[formats[slot]], colors[formats[slot]], hint_x);
+    line_text(hint_x, top - TITLE_ABOVE, hint, DIM, H_SCREEN_W);
     double step = (scale_top[slot] - scale_bottom[slot]) / 4;
     bool whole = fabs(step - round(step)) < 1e-9 && fabs(scale_top[slot] - round(scale_top[slot])) < 1e-9;
     for (int k = 0; k < 5; k++) {
@@ -514,7 +560,9 @@ static void labels(int slot)
         int y = top + k * DIV_Y - 4;
         if (y < top) y = top;
         if (y > top + PLOT_H - 8) y = top + PLOT_H - 8;
-        text(LEFT - 3 - 8 * (int)strlen(b), y, b, DIM);
+        int x = LEFT - 3 - 8 * (int)strlen(b);
+        if (x > 0) h_screen_fill(0, (uint16_t)y, (uint16_t)x, 8, BG);  /* what a longer label left */
+        text(x, y, b, DIM);
     }
 }
 
@@ -546,29 +594,31 @@ void plot_h_draw(void)
     h_screen_fill(LEFT + WIDTH, 12, H_SCREEN_W - LEFT - WIDTH, XLABEL_Y - 12, BG);
     h_screen_fill(LEFT, (uint16_t)(plot_top[0] + PLOT_H), WIDTH, (uint16_t)(plot_top[1] - TITLE_ABOVE - plot_top[0] - PLOT_H), BG);
     h_screen_fill(0, (uint16_t)(plot_top[1] + PLOT_H), H_SCREEN_W, (uint16_t)(XLABEL_Y - plot_top[1] - PLOT_H), BG);
+    /* The markers' numbers at the top of their lines, drawn with the columns. */
+    nlabels = 0;
+    for (int n = 0; n < PH_MARKERS; n++) {
+        if (mark_col[n] < 0 || mark_col[n] + 11 >= WIDTH) continue;
+        char t[2] = {(char)('1' + n), 0};
+        add_label(LEFT + mark_col[n] + 2, plot_top[0] + 2, t, n == active ? MARK_ACTIVE : MARK_OTHER);
+    }
     for (int c = 0; c < WIDTH; c++) {
         column(0, c);
         column(1, c);
         if (c % 32 == 0) h_feed();
     }
 
-    /* The markers' numbers at the top of their lines. */
-    for (int n = 0; n < PH_MARKERS; n++) {
-        if (mark_col[n] < 0 || mark_col[n] + 11 >= WIDTH) continue;
-        char t[2] = {(char)('1' + n), 0};
-        text(LEFT + mark_col[n] + 2, plot_top[0] + 2, t, n == active ? MARK_ACTIVE : MARK_OTHER);
-    }
-
     /* The frequency axis: start, centre and stop. */
     char b[LINE];
-    h_screen_fill(0, XLABEL_Y, H_SCREEN_W, READOUT_Y - XLABEL_Y, BG);
     double axis[3] = {s.start, (s.start + (double)s.stop) / 2, s.stop};
+    int at = 0;
     for (int i = 0; i < 3; i++) {
         size_t w = put_fixed(b, 0, axis[i] / 1e6, 3);
         int x = LEFT + i * (WIDTH - 1) / 2;
         x = i == 0 ? x : i == 1 ? x - 4 * (int)w : x - 8 * (int)w + 1;
-        text(x, XLABEL_Y + 1, b, DIM);
+        if (x > at) h_screen_fill((uint16_t)at, XLABEL_Y + 1, (uint16_t)(x - at), 8, BG);  /* only the gaps */
+        at = text(x, XLABEL_Y + 1, b, DIM);
     }
+    if (at < H_SCREEN_W) h_screen_fill((uint16_t)at, XLABEL_Y + 1, (uint16_t)(H_SCREEN_W - at), 8, BG);
     readout(READOUT_Y, mark_at[active]);
     h_screen_fill(0, READOUT_Y + 10, H_SCREEN_W, STATUS_Y - READOUT_Y - 10, BG);
     status_line();
@@ -739,14 +789,13 @@ static void smith_column(int c, const struct ring *ring, int n)
             if (d == -4 || d == 4 || y == my - 4 || y == my + 4) px[i] = m == active ? MARK_ACTIVE : MARK_OTHER;
         }
     }
+    label_column(px, SY - SR, 2 * SR + 1, c);
     h_screen_blit((uint16_t)c, SY - SR, 1, 2 * SR + 1, px);
 }
 
 static void panel_line(int line, const char *t, uint16_t color)
 {
-    uint16_t y = (uint16_t)(14 + 14 * line);
-    h_screen_fill(PANEL_X, y, H_SCREEN_W - PANEL_X, 12, BG);
-    text(PANEL_X, y, t, color);
+    line_text(PANEL_X, 14 + 14 * line, t, color, H_SCREEN_W);
 }
 
 void plot_h_draw_smith(void)
@@ -765,29 +814,33 @@ void plot_h_draw_smith(void)
     }
     for (int n = 0; n < PH_MARKERS; n++) mark_at[n] = resolve(n);
     header();
-    h_screen_fill(SX + SR + 1, 11, H_SCREEN_W - (SX + SR + 1), STATUS_Y - 11, BG);
-    h_screen_fill(0, 11, H_SCREEN_W, SY - SR - 11, BG);
+    /* Only where no text is (the panel's lines clear their own ends): nothing goes black and back. */
+    h_screen_fill(SX + SR + 1, 11, PANEL_X - (SX + SR + 1), STATUS_Y - 11, BG);
+    h_screen_fill(0, 11, PANEL_X, SY - SR - 11, BG);
     h_screen_fill(0, SY + SR + 1, SX + SR + 1, STATUS_Y - (SY + SR + 1), BG);
     if (SX - SR > 0) h_screen_fill(0, SY - SR, SX - SR, 2 * SR + 1, BG);
-    struct ring ring[RINGS];  /* on the stack while the chart is drawn only: RAM is short */
-    int n = rings(ring);
-    for (int c = SX - SR; c <= SX + SR; c++) {
-        smith_column(c, ring, n);
-        if (c % 32 == 0) h_feed();
-    }
-
     /* Each SWR circle's value on the left of it, just below the line (1.5 just above, where the
-     * small chart has no room beside 2), and the markers' numbers by their squares. */
+     * small chart has no room beside 2), and the markers' numbers by their squares: drawn with the
+     * chart's columns. */
+    nlabels = 0;
     static const char *const swr_labels[] = {"1.5", "2", "3"};
     for (int i = 0; i < 3 && layer(PH_LAYER_SWR); i++) {
         int r = (int)lroundf(SR * (swr_circles[i] - 1) / (swr_circles[i] + 1));
-        text(SX - r - 8 * (int)strlen(swr_labels[i]) - 1, i == 0 ? SY - 9 : SY + 2, swr_labels[i], SWR_COLOR);
+        add_label(SX - r - 8 * (int)strlen(swr_labels[i]) - 1, i == 0 ? SY - 9 : SY + 2, swr_labels[i], SWR_COLOR);
     }
     for (int m = 0; m < PH_MARKERS; m++) {
         if (mark_at[m] < 0) continue;
         char t[2] = {(char)('1' + m), 0};
         int x = (int)lround(rows[0][mark_at[m]] / 16.0) + 6, y = (int)lround(rows[1][mark_at[m]] / 16.0) - 12;
-        if (x < H_SCREEN_W - 8 && y >= 11) text(x, y, t, m == active ? MARK_ACTIVE : MARK_OTHER);
+        if (y < SY - SR) y = SY - SR;
+        if (x > SX + SR - 8) x = (int)lround(rows[0][mark_at[m]] / 16.0) - 14;  /* on the left, inside */
+        add_label(x, y, t, m == active ? MARK_ACTIVE : MARK_OTHER);
+    }
+    struct ring ring[RINGS];  /* on the stack while the chart is drawn only: RAM is short */
+    int n = rings(ring);
+    for (int c = SX - SR; c <= SX + SR; c++) {
+        smith_column(c, ring, n);
+        if (c % 32 == 0) h_feed();
     }
 
     /* The active marker, read out beside the chart, as the F V2's panel. */
