@@ -62,5 +62,33 @@ round. Opening the port 40 times in a row did it 9 times: the reply always stopp
 bytes. Its remaining 192 bytes were 3 full 64-byte packets, and the firmware sent no empty
 packet after them, so macOS kept them until the next byte came (a carriage return brought them
 all). Open firmware 0.5.9 sends that empty packet; on it, 40 openings in a row had no failure, though after its
-install `info` answered 323 bytes (with a `Last run:` line), not the 290 that failed: the exact case
-wants `info` after a power-on.
+install `info` answered 323 bytes (with a `Last run:` line), not the 290 that failed. The exact
+case, after a power-on with the 290-byte reply, then had 40 openings without a failure too.
+
+## The night on 0.5.9
+
+The analyser plugged straight into the Mac (no hub), same set-up, from 22:53 to 00:49
+(`through-059.jsonl.gz`, `through-059.log`). 42 of 58 rounds measured. Thirteen were skipped
+from 23:33 to 23:57 because another program had the port; after that gap S11 at 868 MHz read
+−37.5 dB instead of −34, a changed set-up rather than drift, and the run's 0.119 dB of S21 is
+that step. The other three skipped rounds were the analyser itself: three times the watchdog
+restarted it (after 1212 s, 238 s and 718 s), each time stalled in the USB interrupt
+(pc 0x0801DDCC, 0x080145CA, 0x0801DDCE, lr 0xFFFFFFF9). A reception the USB driver had read
+with its endpoint still marked VALID kept its interrupt flag set, so the interrupt came back
+for ever and the main loop never ran. Open firmware 0.5.11 sets such an endpoint to NAK before
+reading it, clears the flags if the interrupt comes 20000 times without the main loop, and counts
+both in `info`'s `USB:` line.
+
+## The rest of the night on 0.5.11
+
+From 00:52 to 06:21 (`through-0511.jsonl.gz`, `through-0511.log`): 165 rounds over 328 minutes,
+none skipped, no restart (`Reset: software` throughout, from its install, and no `Last run:`).
+`USB:` went from 0 to 5 receptions left VALID, each put right, and 0 interrupt storms: the case
+that stalled 0.5.9 three times came five times and did nothing. Battery 4.09 to 4.17 V.
+
+| | S21 | S11 |
+|---|---|---|
+| Corrected, largest change from the first round, any point | 0.050 dB, 0.92° | 0.0016 |
+| Raw | 0.057 dB, 0.88° | 0.0014 |
+
+At 868 MHz the corrected through read +0.08 to +0.10 dB, and its S11 about −37.5 dB, all night.

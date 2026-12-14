@@ -1,0 +1,59 @@
+22:53:55 ok 4.176 Reset:        power-on
+22:55:55 ok 4.18 Reset:        power-on
+22:57:55 ok 4.182 Reset:        power-on
+22:59:55 ok 4.181 Reset:        power-on
+23:01:55 ok 4.182 Reset:        power-on
+23:03:55 ok 4.181 Reset:        power-on
+23:05:56 ok 4.18 Reset:        power-on
+23:07:45 skipped: no prompt from the device within 3 s
+23:09:55 ok 4.17 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCC, lr 0xFFFFFFF9, in UI  , after 1212 s
+23:11:45 skipped: no prompt from the device within 3 s
+23:13:55 ok 4.183 Reset:        software Last run:     watchdog: stalled at pc 0x080145CA, lr 0xFFFFFFF9, in UI  , after 238 s
+23:15:55 ok 4.178 Reset:        software Last run:     watchdog: stalled at pc 0x080145CA, lr 0xFFFFFFF9, in UI  , after 238 s
+23:17:56 ok 4.188 Reset:        software Last run:     watchdog: stalled at pc 0x080145CA, lr 0xFFFFFFF9, in UI  , after 238 s
+23:19:56 ok 4.037 Reset:        software Last run:     watchdog: stalled at pc 0x080145CA, lr 0xFFFFFFF9, in UI  , after 238 s
+23:21:56 ok 4.045 Reset:        software Last run:     watchdog: stalled at pc 0x080145CA, lr 0xFFFFFFF9, in UI  , after 238 s
+23:23:45 skipped: no prompt from the device within 3 s
+23:25:55 ok 4.022 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+23:27:56 ok 4.042 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+23:29:56 ok 4.089 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+23:31:55 ok 4.082 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+23:33:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:35:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:37:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:39:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:41:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:43:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:45:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:47:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:49:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:51:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:53:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:55:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:57:41 skipped: [Errno 16] Resource busy: '/dev/cu.usbmodem00000000001A1'
+23:59:49 ok 4.146 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:01:49 ok 4.147 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:03:49 ok 4.166 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:05:49 ok 4.156 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:07:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:09:49 ok 4.159 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:11:49 ok 4.168 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:13:49 ok 4.17 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:15:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:17:49 ok 4.171 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:19:49 ok 4.172 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:21:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:23:49 ok 4.162 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:25:49 ok 4.17 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:27:49 ok 4.17 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:29:49 ok 4.156 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:31:49 ok 4.174 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:33:49 ok 4.157 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:35:49 ok 4.158 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:37:49 ok 4.159 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:39:49 ok 4.161 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:41:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:43:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:45:49 ok 4.17 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:47:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
+00:49:49 ok 4.169 Reset:        software Last run:     watchdog: stalled at pc 0x0801DDCE, lr 0xFFFFFFF9, in UI  , after 718 s
