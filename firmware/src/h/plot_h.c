@@ -399,7 +399,7 @@ static void label_column(uint16_t *px, int top, int height, int c)
         const uint8_t *g = font8x8[ch - FONT8X8_FIRST];
         for (int row = 0; row < 8; row++) {
             int y = l->y + row - top;
-            if (y >= 0 && y < height) px[y] = (g[row] >> (dx % 8)) & 1 ? l->color : BG;
+            if (y >= 0 && y < height && (g[row] >> (dx % 8)) & 1) px[y] = l->color;  /* the tint shows round it */
         }
     }
 }
@@ -634,8 +634,10 @@ void plot_h_draw(void)
 #define RL_COLOR RGB(120, 120, 120)
 #define ADMITTANCE_COLOR RGB(120, 80, 170)
 #define Q_COLOR RGB(190, 130, 50)
-#define INDUCTIVE_BG RGB(32, 20, 12)
-#define CAPACITIVE_BG RGB(10, 20, 34)
+/* The halves' tints brighter than the F V2's (32, 20, 12 and 10, 20, 34): on the H's small TN
+ * panel those read as black. */
+#define INDUCTIVE_BG RGB(80, 46, 16)
+#define CAPACITIVE_BG RGB(16, 46, 88)
 
 const char *const plot_h_layer_names[PH_LAYERS] = {"halves", "r", "x", "g", "b", "swr", "rl", "q"};
 static uint8_t layers = PH_LAYERS_DEFAULT;
