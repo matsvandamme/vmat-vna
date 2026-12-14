@@ -103,7 +103,7 @@ An independent review of the H code against the hardware (2026-12-14, an agent r
 
 ## 8. First install, with the owner
 
-The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore images: `build/h-firmware/h-flash-hugen79-v0.2.3-read1.bin` (hugen79's whole flash) and `build/h-firmware/dislord-1.2.46/`.
+Done on 2026-12-14 (section 9). Before it the H ran DiSlord's 1.2.46, with calibrations in its slots 0 and 1. Restore images: `build/h-firmware/h-flash-hugen79-v0.2.3-read1.bin` (hugen79's whole flash) and `build/h-firmware/dislord-1.2.46/`.
 
 `firmware/tools/h_bench.py` does each step on its own (`devices`, `backup`, `install`, `check`, `restore`), checking first what it can: an image it installs must pass `check_image --board h`; a backup is read twice and compared; a restore takes only a whole-flash backup.
 
@@ -114,9 +114,27 @@ The H runs DiSlord's 1.2.46 now, with calibrations in its slots 0 and 1. Restore
 5. Then image 2: `info`'s `Chips:` line, a scan with a load and with the through cable (`vna.py sweep`); then image 3 and a calibration with the standards, against hugen79's figures (load 49.4 to 50.6 Ω, through ±0.13 dB); then image 4: `save 0`, off and on, `recall 0`, and the load again; then image 5: the sweep on its own screen, the jog push.
 6. To go back: DFU, then `h_bench.py restore build/h-firmware/h-flash-dislord-1.2.46-read1.bin` (with its slots). `h_bench.py check` says who answers after each step.
 
-## 9. Next
+## 9. On the bench, 2026-12-14
 
-- The bench session above.
-- A menu (range, points, calibration from the jog switch or touch), the Smith chart, S21 on the screen.
-- A Si5351 plan that keeps the PLLs within 600-900 MHz, measured against hugen79's.
-- More points per scan (201) and averaging.
+With the owner, the H on USB straight to the Mac (behind a chain of three hubs it once reset by itself, `Reset: power-on`). DiSlord's 1.2.46 backed up first, read twice and the same: `build/h-firmware/h-flash-dislord-1.2.46-read1.bin` (sha256 9840bac4…). Then images 1 to 5 in turn, each through `reset dfu` and `h_bench.py install`.
+
+- **Image 1**: started, answered, and reached DFU every way tried: `reset dfu`, the jog switch held at power-on (the screen stays blank: the check comes before the display is set up), `diag fault` (`Last run: fault at pc 0x08000EA4 … after 6 s`) and `diag stall` (the watchdog, after 11 s). The failed-start count is tested only in QEMU. `info`'s `MCU:` line: IDCODE 0x20016448, **flash 64 KB** (the chip's flash-size register; ST's loader maps 128 KB, and DiSlord's firmware ran up to about 110 KB).
+- **Image 2**: `Chips: si5351 ok, tlv320aic3204 ok, i2s ok`. The raw scans then needed five fixes, each found with `diag levels {Hz}` (the detector's sums, the I2S counts, raw words) and `diag codec` (the codec's registers read back):
+  1. The I2S slave enabled at any moment slipped by 8 bits (each word half one sample, half the other): it is now enabled just after WS rises, and no longer restarted at each change of band.
+  2. Above a PLL of about 1.13 GHz this Si5351 gave no output (850-900 MHz with the harmonics from 300 MHz): they now start at 275 MHz, the PLL at 1.1 GHz at most up to 1.375 GHz. Above 1.375 GHz the 5th harmonic needs more, and readings get weak there.
+  3. The LO's PLL, on the stimulus's divider as in hugen79's plan, fell to 360 MHz in the harmonic bands and didn't always lock: the LO has its own even divider, its PLL from 600 MHz. From one upper band to another both PLLs go to 832 MHz and reset first (straight from 810 to 940 MHz there was no IF at all).
+  4. `settle` 3 blocks, not 2: the spread of a load's |S11| over 10 sweeps fell from 0.009 to 0.0003 above 825 MHz.
+  5. After a standard was swapped on port 1, the harmonic bands read a reflection about 30 dB low until one reading below 275 MHz had been made (seen four times, a PLL reset or not; the cause isn't known). Each scan, standard and own sweep now starts with one reading at 200 MHz thrown away.
+
+  Afterwards a load's raw |S11| repeated within 0.00006 (median of 101 points, 10 sweeps) from 1 MHz to 1.375 GHz, at 1.04 s for 101 points.
+- **Image 3**: the solver's minimum spread is the H's own (0.002, not the F V2's 0.05: the H's raw open, short and load are 0.06, 0.033 and 0.018 at 868 MHz); the simulated H's bridge is now that size. Its own calibration over 400 MHz to 1 GHz: a through 0 ± 0.08 dB and ± 0.5°; a load 49.6 to 50.1 Ω at 868 MHz (48.6 to 50.8 Ω over the range, return loss 36 dB at worst); a short |Γ| 0.992 to 1.005. hugen79's on this H: load 49.4 to 50.6 Ω, through ± 0.13 dB.
+- **Image 4**: the writer accepts this chip (it says 64 KB) at the owner's word. The calibration in slot 0 came back after a power-off with the same through.
+- **Image 5**: the sweep screen (drawn in 309 ms), the Smith chart (516 ms) by a short push, the menu by a long one; choosing 868 MHz ISM swept 818 to 918 MHz with slot 0's calibration on.
+
+Seen once and not since: port 2 read −65 dB through the cable until a power-off (a codec soft reset and a reinstall didn't help). The first capture after a start can show the right channel's DC at about +2150 for a moment.
+
+## 10. Next
+
+- The F V2's screen on the H (as close as its 2.8" screen, jog switch, 16 KB of RAM and 96 KB of flash allow).
+- Readings above 1.375 GHz on this H's Si5351.
+- More points per scan (201).
