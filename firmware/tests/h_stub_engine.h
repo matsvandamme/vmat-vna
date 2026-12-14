@@ -25,6 +25,8 @@ extern uint16_t h_stub_screen[240][320];
 extern bool (*h_stub_stop_hook)(void);
 /* The touch panel: pressed at (x, y) on the screen. */
 extern bool h_stub_touch;
+/* The jog switch's push, once that many more points of a menu measurement are measured (-1: never). */
+extern int h_stub_push_after;
 extern int h_stub_touch_x, h_stub_touch_y;
 
 #endif

@@ -51,7 +51,7 @@ enum action {
     DO_SLOT_FORMAT, DO_FORMAT_GROUP, DO_FORMAT, DO_LAYERS, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP,
     DO_KEEP, DO_PRESET, DO_TOUCH_CAL, DO_SWEEPS, DO_NOTHING,
     /* the whole-screen pages' */
-    DO_KEY, DO_MEASURE, DO_CANCEL, DO_SLOT, DO_OK,
+    DO_KEY, DO_MEASURE, DO_CANCEL, DO_STOP, DO_SLOT, DO_OK,
 };
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_MARKER, FIELD_CW, FIELD_DELAY };
 
@@ -621,10 +621,17 @@ static void open_measure(int which)
     for (int i = 0; i < nhits; i++) draw_hit(i);
 }
 
-static void progress(uint16_t done, uint16_t total)
+/* After each point: the bar, and Stop by a tap on it or the jog switch's push, as the F V2's. */
+static bool progress(uint16_t done, uint16_t total)
 {
     h_screen_fill(30, 112, (uint16_t)(260u * done / total), 14, CHOSEN);
     h_feed();
+    if (h_jog_push_taken()) return true;
+    int32_t c[6];
+    int16_t x, y;
+    if (!touch_h_calibrated(c) || !touch_h_poll(h_millis(), &x, &y)) return false;
+    const struct hit *s = &hits[0];
+    return x >= s->x && x < s->x + s->w && y >= s->y && y < s->y + s->h;
 }
 
 static void note(const char *title, const char *line1, const char *line2, enum screen back)
@@ -644,14 +651,17 @@ static int cal_menu_of(int which) { return which == H_CAL_ISOLN ? SCREEN_CAL2 : 
 static void measure(void)
 {
     nhits = 0;
-    h_screen_fill(0, 100, H_SCREEN_W, 140, BG);
+    h_screen_fill(0, 90, H_SCREEN_W, 150, BG);
     center(96, "Measuring", DIM, 1);
     h_screen_fill(28, 110, 264, 18, EDGE);
     h_screen_fill(30, 112, 260, 14, FACE);
+    page_button(105, 150, 110, DO_STOP, 0);
+    focus = 0;
+    draw_hit(0);
     int r = commands_h_cal_measure(measuring_what, progress);
-    if (r == 0) open_menu(cal_menu_of(measuring_what));
+    if (r == 0 || r == 2) open_menu(cal_menu_of(measuring_what));  /* stopped: not taken, back to Calibrate */
     else if (r == 3) note("Not measured", "the sweep changed since the last", "standard: Reset the calibration", cal_menu_of(measuring_what));
-    else note("Not measured", r == 2 ? "stopped from the host" : "the receiver didn't answer", 0, cal_menu_of(measuring_what));
+    else note("Not measured", "the receiver didn't answer", 0, cal_menu_of(measuring_what));
 }
 
 static void draw_slots(void)
@@ -710,7 +720,8 @@ static void draw_hit(int i)
         draw_button(h, key_label((int)(h->arg / 4), (int)(h->arg % 4)), 0, h->arg % 4 == 3, focused);
         return;
     case SCREEN_MEASURE:
-        draw_button(h, h->action == DO_MEASURE ? "Measure" : "Cancel", 0, h->action == DO_MEASURE, focused);
+        draw_button(h, h->action == DO_MEASURE ? "Measure" : h->action == DO_STOP ? "Stop" : "Cancel", 0, h->action == DO_MEASURE,
+                    focused);
         return;
     case SCREEN_NOTE:
         draw_button(h, "OK", 0, true, focused);

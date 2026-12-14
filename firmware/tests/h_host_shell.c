@@ -116,6 +116,11 @@ static void cmd_dut(int argc, char **argv)
         touch_h_poll(h_millis(), &x, &y);
         return;
     }
+    /* `dut stopafter {n}`: the jog switch pushed once n more points of a menu measurement are done. */
+    if (argc == 2 && strcmp(argv[0], "stopafter") == 0) {
+        h_stub_push_after = atoi(argv[1]);
+        return;
+    }
     /* `dut menu`: a long push (the menu); `dut key up|down|push` in it. */
     if (argc == 1 && strcmp(argv[0], "menu") == 0) {
         if (menu_h_open()) menu_h_close();

@@ -524,6 +524,13 @@ class SweepScreen(Screen):
         # Calibrate: each standard measured from the screen, as the F V2's Calibrate menu.
         keys(*["down"] * 4, "push")
         self.assertEqual(self.lines("cal"), ["none"])
+        # Stop part-way: the standard isn't taken, the Calibrate panel back.
+        self.talk("dut open\r")
+        keys("push")  # Open
+        self.talk("dut stopafter 10\r")
+        keys("push")  # Measure, stopped after 10 points
+        self.assertEqual(self.lines("cal"), ["none"])
+        self.assertTrue(self.has(self.screen(), (212, 0, 320, 228), FACE), "the Calibrate panel again")
         for dut, downs in (("open", 0), ("short", 1), ("load", 2), ("thru", 3)):
             self.talk(f"dut {dut}\r")
             keys(*["down"] * downs, "push")  # from Open, where the panel comes back focused

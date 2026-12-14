@@ -130,6 +130,16 @@ void h_restart(bool dfu)
 void h_diag(int what) { (void)what; }
 void h_diag_codec(void) { out_line("codec: simulated"); }
 void h_measure_fresh(void) {}
+
+/* The jog switch pushed once that many more points have been measured (-1: never). */
+int h_stub_push_after = -1;
+bool h_jog_push_taken(void)
+{
+    if (h_stub_push_after < 0) return false;
+    if (h_stub_push_after-- > 0) return false;
+    h_stub_push_after = -1;
+    return true;
+}
 void h_stack_used(uint32_t *used, uint32_t *room)
 {
     *used = 0;

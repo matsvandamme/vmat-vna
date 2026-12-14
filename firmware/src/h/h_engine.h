@@ -64,6 +64,9 @@ void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 void h_screen_capture(void);
 /* The most of the stack's room used since the start, and the room (bytes). */
 void h_stack_used(uint32_t *used, uint32_t *room);
+/* The jog switch's push pressed since it was last looked at (image 5; taken, as the main loop
+ * would take it): the Stop of a measurement from the menu. */
+bool h_jog_push_taken(void);
 /* The touch panel (image 5): true while pressed, with its raw readings across and down. */
 bool h_touch_raw(uint16_t *rx, uint16_t *ry);
 /* The watchdog fed, from a long drawing (the sweep screen's columns). */

@@ -384,6 +384,12 @@ bool h_touch_raw(uint16_t *raw_x, uint16_t *raw_y)
 
 uint32_t h_millis(void) { return millis(); }
 void h_stack_used(uint32_t *used, uint32_t *room) { board_stack_used(used, room); }
+
+bool h_jog_push_taken(void)
+{
+    uint8_t released;
+    return (board_jog_take(&released) & JOG_PUSH) != 0;
+}
 void h_uid(char out[25]) { board_uid(out); }
 uint32_t h_idcode(void) { return board_idcode(); }
 uint32_t h_flash_kb(void) { return board_flash_kb(); }

@@ -690,7 +690,7 @@ const char *commands_h_cal_done(void)
     return 0;
 }
 
-int commands_h_cal_measure(int k, void (*progress)(uint16_t done, uint16_t total))
+int commands_h_cal_measure(int k, bool (*progress)(uint16_t done, uint16_t total))
 {
     if (cal_solved) {
         /* Measuring again after `cal done` starts a new calibration. */
@@ -709,7 +709,7 @@ int commands_h_cal_measure(int k, void (*progress)(uint16_t done, uint16_t total
         cal[k][i][0] = v[0];
         cal[k][i][1] = v[1];
         if (h_stop_requested()) return 2;
-        if (progress) progress((uint16_t)(i + 1), cal_points);
+        if (progress && progress((uint16_t)(i + 1), cal_points)) return 2;  /* stopped from the screen */
     }
     cal_taken |= (uint8_t)(1u << k);
     screen_h_changed();

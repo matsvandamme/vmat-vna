@@ -57,10 +57,11 @@ int commands_h_cal_slot(void);
 
 /* The calibration from the screen's menu, as `cal`, `save` and `recall` do it. The standards, in
  * `cal`'s order; a standard measured over the analyser's own sweep (progress called after each
- * point): 0, or 1 the receiver failed, 2 stopped, 3 the sweep changed since the last standard;
+ * point, and true from it stops): 0, or 1 the receiver failed, 2 stopped (by the host's Ctrl-C or
+ * progress; the standard isn't taken), 3 the sweep changed since the last standard;
  * those taken over the sweep as it is (bit per standard); worked out (NULL, or why not); reset. */
 enum { H_CAL_LOAD, H_CAL_OPEN, H_CAL_SHORT, H_CAL_THRU, H_CAL_ISOLN, H_CAL_STANDARDS };
-int commands_h_cal_measure(int k, void (*progress)(uint16_t done, uint16_t total));
+int commands_h_cal_measure(int k, bool (*progress)(uint16_t done, uint16_t total));
 uint8_t commands_h_cal_taken(void);
 const char *commands_h_cal_done(void);
 void commands_h_cal_reset(void);
