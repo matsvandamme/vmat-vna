@@ -455,6 +455,12 @@ class Image1(Served):
         self.assertEqual(self.lines("scan 100000000 900000000 11 7"), ["scan?"])
         info = self.lines("info")
         self.assertFalse(any(line.startswith("Chips") for line in info))
+        v = vna.NanoVNA(self.port)  # it connects, though image 1 has no sweep to keep
+        try:
+            self.assertEqual(v.open_h_image, 1)
+            self.assertIsNone(v.home)
+        finally:
+            v.close()
         self.assertEqual(self.lines("reset dfu"), ["Performing reset to DFU mode"])
 
 

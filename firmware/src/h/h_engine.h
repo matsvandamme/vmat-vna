@@ -42,6 +42,10 @@ size_t h_last_end(char *out, size_t n);
 void h_restart(bool dfu);
 /* For the bench: 0, a deliberate fault; 1, a stall. Both restart it. */
 void h_diag(int what);
+/* For the bench (image 2 on): the receiver tuned to `freq`, and printed line by line: each
+ * channel's detector sums (reference and receiver), the I2S status, the blocks a second and a
+ * few raw I2S words. */
+void h_diag_levels(uint32_t freq);
 
 /* The display, 320 x 240 (RGB565): a rectangle of one colour, a rectangle of pixels row by row. */
 #define H_SCREEN_W 320

@@ -399,8 +399,10 @@ static void cmd_diag(int argc, char **argv)
     } else if (argc == 1 && strcmp(argv[0], "stall") == 0) {
         out_line("diag: stalling; the watchdog restarts the analyser in 8 s");
         h_diag(1);
+    } else if (argc == 2 && strcmp(argv[0], "levels") == 0) {
+        h_diag_levels((uint32_t)strtoul(argv[1], 0, 10));
     } else {
-        out_line("usage: diag fault|stall");
+        out_line("usage: diag fault|stall|levels {Hz}");
     }
 }
 

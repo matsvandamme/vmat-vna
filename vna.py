@@ -372,8 +372,9 @@ class NanoVNA:
             os.write(self.fd, b"\r")  # a fresh prompt, whatever was typed before
             self._read_reply(1.0, required=False)
             self.identity = self._identify()
-            # The device's own sweep, put back on close: scans leave it changed.
-            self.home = self.sweep_range()
+            # The device's own sweep, put back on close: scans leave it changed. The H's open
+            # firmware image 1 measures nothing and has no sweep.
+            self.home = None if self.open_h_image == 1 else self.sweep_range()
             # The H's correction is switched off for a raw sweep only if it was on: with nothing
             # measured, switching it on would correct with whatever its arrays hold.
             self._correction_was_on = "cal'ed" in " ".join(self.command("cal"))

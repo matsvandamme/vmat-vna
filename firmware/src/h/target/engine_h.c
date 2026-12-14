@@ -22,11 +22,13 @@
 #include "flash_h.h"
 #endif
 #include "hw_h.h"
+#include "../si5351_h.h"
 #include "lcd_h.h"
 
 /* The LO this far above the stimulus: the 5 kHz the detector looks for. */
 #define IF_OFFSET_HZ DSP_H_IF_HZ
-#define HARMONIC_HZ 300000000u
+/* The codec's gains change every 300 MHz, as in hugen79's firmware. */
+#define GAIN_STRETCH_HZ 300000000u
 
 static bool si_ok, codec_ok, i2s_ok;
 
@@ -38,6 +40,8 @@ static volatile int wait_blocks;
 static volatile int avg_blocks = 1;
 static struct dsp_h_acc acc;
 static volatile uint32_t blocks_seen;
+/* For `diag levels`: the I2S restarts, and the overruns and frame errors that asked for them. */
+static uint32_t restarts, overruns, frame_errors;
 
 void dma1_channel4_7_dma2_channel3_5_isr(void)
 {
@@ -66,6 +70,7 @@ void dma1_channel4_7_dma2_channel3_5_isr(void)
  * a word cut short then could leave the two channels swapped for good. */
 static bool i2s_restart(void)
 {
+    restarts++;
     nvic_disable_irq(NVIC_DMA1_CHANNEL4_7_DMA2_CHANNEL3_5_IRQ);
     SPI_CR2(SPI2) &= ~SPI_CR2_RXDMAEN;
     SPI_I2SCFGR(SPI2) = 0;
@@ -80,10 +85,25 @@ static bool i2s_restart(void)
     DMA_CCR(DMA1, DMA_CHANNEL4) = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_MSIZE_16BIT | DMA_CCR_PSIZE_16BIT |
                                   DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_PL_HIGH;
     DMA_CCR(DMA1, DMA_CHANNEL4) |= DMA_CCR_EN;
-    SPI_I2SCFGR(SPI2) |= SPI_I2SCFGR_I2SE;
 
-    /* The codec's clocks back: up to 30 ms for its PLL after its master clock returns. */
+    /* A slave in Philips framing counts its bits from the first WS edge after it is enabled, and
+     * must be enabled while WS is high (RM0091, I2S slave mode); enabled at any other moment it
+     * can count from the middle of a word and stay out by those bits (the bench saw 8: each
+     * word half one sample, half the other). So: WS low, then the enable just after it rises.
+     * Up to 30 ms for the codec's PLL after its master clock returns. */
     uint32_t t0 = millis();
+    while (GPIOB_IDR & GPIO12) {
+        if (millis() - t0 > 30) return false;  /* no frame clock: the codec isn't running */
+    }
+    cm_disable_interrupts();
+    for (uint32_t i = 0; !(GPIOB_IDR & GPIO12); i++) {
+        if (i > 2000) {  /* a frame is 21 us; this is several */
+            cm_enable_interrupts();
+            return false;
+        }
+    }
+    SPI_I2SCFGR(SPI2) |= SPI_I2SCFGR_I2SE;
+    cm_enable_interrupts();
     while (!(SPI_SR(SPI2) & SPI_SR_RXNE)) {
         if (millis() - t0 > 30) return false;  /* no bit clock: the codec isn't running */
     }
@@ -125,7 +145,10 @@ static bool capture(uint32_t blocks, float out[2])
 {
     blocks += (uint32_t)avg_blocks - 1;
     /* An overrun or a frame error since the last reading: the channels may have slipped. */
-    if (SPI_SR(SPI2) & (SPI_SR_OVR | SR_FRE)) {
+    uint32_t sr = SPI_SR(SPI2);
+    if (sr & (SPI_SR_OVR | SR_FRE)) {
+        if (sr & SPI_SR_OVR) overruns++;
+        if (sr & SR_FRE) frame_errors++;
         if (!i2s_restart()) {
             i2s_ok = false;
             return false;
@@ -150,7 +173,9 @@ static bool capture(uint32_t blocks, float out[2])
  * harmonics are weaker the higher they go. */
 static const uint8_t gains[6][2] = {{5, 5}, {42, 40}, {52, 50}, {80, 78}, {90, 88}, {95, 93}};
 static int gain_stretch = -1;
-static uint32_t settle = 2;
+/* 3: on the bench, 2 left the Si5351 short of settled (|S11| of a load spread 0.009 above
+ * 825 MHz, 0.0016 below); 3 took it to 0.0003 and 0.00005, and more gained nothing. */
+static uint32_t settle = 3;
 
 uint32_t h_avg_blocks(uint32_t set)
 {
@@ -207,7 +232,7 @@ int h_measure(uint32_t freq, float s11[2], float s21[2])
     if (!(si_ok && codec_ok && i2s_ok)) bring_up();
     if (!(si_ok && codec_ok && i2s_ok)) return -1;
     uint32_t blocks = settle;
-    int stretch = (int)(freq / HARMONIC_HZ);
+    int stretch = (int)(freq / GAIN_STRETCH_HZ);
     if (stretch > 5) stretch = 5;
     if (stretch != gain_stretch) {
         if (!hw_h_codec_gain(gains[stretch][0], gains[stretch][1])) {
@@ -218,18 +243,17 @@ int h_measure(uint32_t freq, float s11[2], float s21[2])
         blocks += 10;
     }
     bool band_changed;
-    int extra = hw_h_si5351_set(freq, IF_OFFSET_HZ, freq > HARMONIC_HZ ? 3 : 0, &band_changed);
+    int extra = hw_h_si5351_set(freq, IF_OFFSET_HZ, freq >= SI5351H_HARMONIC_HZ ? 3 : 0, &band_changed);
     if (extra < 0) {
         si_ok = false;  /* brought up again at the next reading */
         return -1;
     }
     blocks += (uint32_t)extra;
-    /* The outputs were off for the change of band, the codec's clock with them: the capture
-     * started again on a right word. */
-    if (band_changed && !i2s_restart()) {
-        i2s_ok = false;
-        return -1;
-    }
+    /* The outputs were off for the change of band, the codec's clock with them. The capture
+     * isn't started again for it, as hugen79's firmware doesn't: on the bench each restart was
+     * a chance for the slave to lock half a word out. An overrun or a frame error still
+     * restarts it (capture). */
+    (void)band_changed;
     if (!hw_h_codec_select(HW_H_REFLECTION) || !capture(blocks, s11)) return -1;
     if (!hw_h_codec_select(HW_H_TRANSMISSION) || !capture(blocks + 1, s21)) return -1;
     watchdog_feed();
@@ -352,6 +376,68 @@ void h_diag(int what)
     if (what == 0) board_diag_fault();
     else board_diag_stall();
 }
+
+#if IMAGE >= 2
+static size_t put_num(char *b, size_t at, double v)
+{
+    b[at++] = ' ';
+    return at + fmt_fixed(b + at, v, 0);
+}
+
+void h_diag_levels(uint32_t freq)
+{
+    float s11[2], s21[2];
+    if (h_measure(freq, s11, s21) < 0) {
+        out_line("levels: no reading (a chip didn't answer)");
+        return;
+    }
+    char b[160];
+    size_t k;
+    for (int ch = 0; ch < 2; ch++) {
+        float r[2];
+        if (!hw_h_codec_select(ch) || !capture(settle, r)) {
+            out_line("levels: the capture stopped");
+            return;
+        }
+        k = 0;
+        k = put(b, k, sizeof b, ch ? "S21 ref s c, rx s c:" : "S11 ref s c, rx s c:");
+        k = put_num(b, k, (double)acc.ref_s);
+        k = put_num(b, k, (double)acc.ref_c);
+        k = put_num(b, k, (double)acc.samp_s);
+        k = put_num(b, k, (double)acc.samp_c);
+        b[k] = 0;
+        out_line(b);
+    }
+    uint32_t sr = SPI_SR(SPI2), seen = blocks_seen, t0 = millis();
+    while (millis() - t0 < 100) {
+    }
+    seen = blocks_seen - seen;
+    int16_t words[16];
+    memcpy(words, rx, sizeof words);  /* while the DMA writes: a glimpse, not a block */
+    k = put(b, 0, sizeof b, "SPI2 SR 0x");
+    k += fmt_hex(b + k, sr, 4);
+    k = put(b, k, sizeof b, ", blocks in 100 ms:");
+    k = put_num(b, k, seen);
+    k = put(b, k, sizeof b, ", restarts");
+    k = put_num(b, k, restarts);
+    k = put(b, k, sizeof b, ", overruns");
+    k = put_num(b, k, overruns);
+    k = put(b, k, sizeof b, ", frame errors");
+    k = put_num(b, k, frame_errors);
+    b[k] = 0;
+    out_line(b);
+    k = put(b, 0, sizeof b, "words:");
+    for (int i = 0; i < 16; i++) k = put_num(b, k, words[i]);
+    b[k] = 0;
+    out_line(b);
+}
+#else
+void h_diag_levels(uint32_t freq)
+{
+    (void)freq;
+    out_line("levels: image 2 on");
+}
+#endif
 
 void engine_h_init(void)
 {

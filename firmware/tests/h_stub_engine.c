@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "../src/common/out.h"
 #include "../src/h/h_engine.h"
 
 enum h_stub_dut h_stub_dut = H_DUT_LOAD;
@@ -16,7 +17,7 @@ long h_stub_measurements;
 int h_stub_restarts, h_stub_dfu;
 bool (*h_stub_stop_hook)(void);
 
-static uint32_t settle = 2;
+static uint32_t settle = 3;
 
 static uint32_t avg = 1;
 
@@ -126,6 +127,11 @@ void h_restart(bool dfu)
 }
 
 void h_diag(int what) { (void)what; }
+void h_diag_levels(uint32_t freq)
+{
+    (void)freq;
+    out_line("levels: simulated");
+}
 
 uint16_t h_stub_screen[H_SCREEN_H][H_SCREEN_W] = {{0}};
 

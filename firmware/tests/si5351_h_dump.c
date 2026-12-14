@@ -30,7 +30,7 @@ int main(int argc, char **argv)
         }
         uint32_t f = (uint32_t)strtoul(argv[i], 0, 10);
         int extra = 0;
-        int n = si5351h_plan(f, 5000, f > 300000000u ? 3 : 0, &band, &extra, w, 24);
+        int n = si5351h_plan(f, 5000, f > SI5351H_HARMONIC_HZ ? 3 : 0, &band, &extra, w, 24);
         if (n < 0) {
             printf("%s refused\n", argv[i]);
             continue;

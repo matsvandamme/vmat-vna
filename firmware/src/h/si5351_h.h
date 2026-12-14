@@ -1,8 +1,13 @@
 /* The NanoVNA-H's Si5351 (docs/h-firmware.md, section 3): a 26 MHz crystal; CLK0 the LO at f +
- * offset, CLK1 the stimulus at f, CLK2 the codec's 8 MHz master clock. Above 300 MHz the mixers
- * use harmonics: the stimulus's 3rd against the LO's 5th, and above 900 MHz the 5th against the
+ * offset, CLK1 the stimulus at f, CLK2 the codec's 8 MHz master clock. From 275 MHz the mixers
+ * use harmonics: the stimulus's 3rd against the LO's 5th, and from 825 MHz the 5th against the
  * 7th, so the outputs run at f / 3 and (f + offset) / 5, or f / 5 and (f + offset) / 7. This
- * module only works out what to write (as AN619 has it); the board's I2C writes it. */
+ * module only works out what to write (as AN619 has it); the board's I2C writes it.
+ *
+ * Not 300 MHz, hugen79's default: an output above 150 MHz runs its PLL at 4 times its frequency,
+ * and the bench H's Si5351 lost its output above a PLL of about 1.13 GHz (a fundamental of
+ * 284 MHz). At 275 MHz the PLL stays at 1.1 GHz or below, up to 1.375 GHz; above that the 5th
+ * harmonic needs more, and the readings get weak (docs/h-firmware.md, section 3). */
 #ifndef SI5351_H_H
 #define SI5351_H_H
 
@@ -11,7 +16,7 @@
 #define SI5351H_XTAL_HZ 26000000u
 #define SI5351H_PLL_HZ (32u * SI5351H_XTAL_HZ)  /* 832 MHz, band 0 */
 #define SI5351H_MCLK_HZ 8000000u
-#define SI5351H_HARMONIC_HZ 300000000u
+#define SI5351H_HARMONIC_HZ 275000000u
 
 struct si5351h_write {
     uint8_t reg;
