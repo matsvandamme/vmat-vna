@@ -141,29 +141,31 @@ void screen_h_poll(uint32_t now)
 }
 
 #if IMAGE >= 5
-/* Image 5: the sweep screen once there is a sweep, the status screen before it and when the jog
- * switch's push asks for it. */
-static bool want_status;
+/* Image 5: the sweep screen once there is a sweep, the status screen before it; the jog switch's
+ * push goes sweep, Smith chart, status, and round again. */
+enum { VIEW_SWEEP, VIEW_SMITH, VIEW_STATUS, VIEWS };
+static int view;
 static uint32_t plotted_serial;
 static bool plotted;
 
 void screen_h_toggle(void)
 {
-    want_status = !want_status;
+    view = (view + 1) % VIEWS;
     plotted = false;
     shown.valid = false;  /* drawn whole, whichever comes */
     changed = true;
 }
 
-/* True when the sweep screen is up (and drawn again when a new sweep came). */
+/* True when the sweep or the Smith chart is up (and drawn again when a new sweep came). */
 static bool plot_screen(void)
 {
     struct h_shown s;
     commands_h_shown(&s);
-    if (want_status || s.n < 2) return false;
+    if (view == VIEW_STATUS || s.n < 2) return false;
     if (!plotted || s.serial != plotted_serial) {
-        if (!plotted) h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);  /* from the status screen */
-        plot_h_draw();
+        if (!plotted) h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);  /* from another screen */
+        if (view == VIEW_SMITH) plot_h_draw_smith();
+        else plot_h_draw();
         plotted = true;
         plotted_serial = s.serial;
         shown.valid = false;  /* the status screen drawn whole when it comes back */

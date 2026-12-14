@@ -370,7 +370,16 @@ class SweepScreen(Screen):
         self.talk("dut idle 50\r")
         self.assertEqual(int(self.lines("dut count")[0]), count)
         self.lines("resume")
-        # The jog switch's push: the status screen, and back.
+        # The jog switch's push: the Smith chart, the status screen, the sweep again.
+        self.talk("dut jog\r")
+        px = self.screen()
+        self.assertTrue(self.near(px(112 + 104, 124), (130, 130, 130)), "the chart's edge on the right")
+        self.assertTrue(self.near(px(112, 124 - 104), (130, 130, 130)), "and at its top")
+        self.assertTrue(self.has(px, (8, 20, 217, 229), self.S11), "the trace on the chart")
+        self.assertTrue(self.has(px, (228, 40, 320, 140), (240, 240, 240)), "the readout beside it")
+        if SERVERS.get("png"):
+            ppm = os.path.join(os.path.dirname(SERVERS[5]), "h_screen5.ppm")
+            subprocess.run(["sips", "-s", "format", "png", ppm, "--out", SERVERS["png"].replace(".png", "5-smith.png")], capture_output=True)
         self.talk("dut jog\r")
         self.assertTrue(self.has(self.screen(), (8, 8, 160, 24), self.YELLOW), "the status screen's title")
         self.talk("dut jog\r")

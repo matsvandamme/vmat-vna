@@ -101,37 +101,66 @@ static size_t put_fixed(char *b, size_t at, double v, int decimals)
     return put(b, at, t);
 }
 
+/* The point of lowest SWR, and its |S11|. */
+static int lowest(const struct h_shown *s, double *best)
+{
+    int at = 0;
+    *best = 2;
+    for (uint16_t i = 0; i < s->n; i++) {
+        double g = magnitude(s->s11[i]);
+        if (g < *best) {
+            *best = g;
+            at = i;
+        }
+    }
+    return at;
+}
+
+/* The header: range, points, corrected or raw, over the top `h` rows. */
+static void header(const struct h_shown *s, int h)
+{
+    char b[LINE];
+    size_t k = put_fixed(b, 0, s->start / 1e6, 3);
+    k = put(b, k, " - ");
+    k = put_fixed(b, k, s->stop / 1e6, 3);
+    k = put(b, k, " MHz, ");
+    k = put_fixed(b, k, s->n, 0);
+    put(b, k, " pt");
+    h_screen_fill(0, 0, H_SCREEN_W, (uint16_t)h, BG);
+    screen_h_text(2, 3, b, TEXT, BG, 1);
+    const char *state = !s->corrected ? "RAW" : s->outside ? "OUT CAL" : "CAL";
+    screen_h_text((uint16_t)(H_SCREEN_W - 2 - 8 * strlen(state)), 3, state, s->corrected && !s->outside ? CORRECTED_COLOR : RAW_COLOR, BG, 1);
+}
+
+/* The impedance behind a reflection, on 50 ohm, R and X held within +-99999 ohm. */
+static void impedance(const float g[2], double *r, double *x)
+{
+    double gr = g[0], gi = g[1], d = (1 - gr) * (1 - gr) + gi * gi;
+    *r = d > 1e-12 ? 50 * (1 - gr * gr - gi * gi) / d : 99999;
+    *x = d > 1e-12 ? 50 * 2 * gi / d : 0;
+    if (*r > 99999) *r = 99999;
+    if (*r < -99999) *r = -99999;
+    if (*x > 99999) *x = 99999;
+    if (*x < -99999) *x = -99999;
+}
+
 void plot_h_draw(void)
 {
     struct h_shown s;
     commands_h_shown(&s);
     if (s.n < 2) return;
     /* Each point's rows, and the lowest SWR. */
-    double best = 2;
-    marker = 0;
+    double best;
+    marker = lowest(&s, &best);
     for (uint16_t i = 0; i < s.n; i++) {
         double g = magnitude(s.s11[i]);
         row_a[i] = row(g > 1e-5 ? 20 * log10(g) : -100, 0, -40, S11_H);
         row_b[i] = row(g < 0.999 ? (1 + g) / (1 - g) : 100, 5, 1, SWR_H);
-        if (g < best) {
-            best = g;
-            marker = i;
-        }
     }
     int mark_c = s.n > 1 ? (int)lround((double)marker * (WIDTH - 1) / (s.n - 1)) : -1;
-
-    /* The header: range, points, corrected or raw. */
     char b[LINE];
-    size_t k = put_fixed(b, 0, s.start / 1e6, 3);
-    k = put(b, k, " - ");
-    k = put_fixed(b, k, s.stop / 1e6, 3);
-    k = put(b, k, " MHz, ");
-    k = put_fixed(b, k, s.n, 0);
-    put(b, k, " pt");
-    h_screen_fill(0, 0, H_SCREEN_W, S11_TOP, BG);
-    screen_h_text(2, 3, b, TEXT, BG, 1);
-    const char *state = !s.corrected ? "RAW" : s.outside ? "OUT CAL" : "CAL";
-    screen_h_text((uint16_t)(H_SCREEN_W - 2 - 8 * strlen(state)), 3, state, s.corrected && !s.outside ? CORRECTED_COLOR : RAW_COLOR, BG, 1);
+    size_t k;
+    header(&s, S11_TOP);
 
     /* The scales' labels. */
     h_screen_fill(0, 14, LEFT, FOOTER_Y - 14, BG);
@@ -151,14 +180,9 @@ void plot_h_draw(void)
 
     /* The marker's readout: frequency, SWR, impedance. */
     double f = s.start + (double)(s.stop - s.start) * marker / (s.n - 1);
-    double gr = s.s11[marker][0], gi = s.s11[marker][1], d = (1 - gr) * (1 - gr) + gi * gi;
-    double r = d > 1e-12 ? 50 * (1 - gr * gr - gi * gi) / d : 1e4, x = d > 1e-12 ? 50 * 2 * gi / d : 0;
+    double r, x;
+    impedance(s.s11[marker], &r, &x);  /* an open against an open calibration: any size */
     double swr = best < 0.999 ? (1 + best) / (1 - best) : 999;
-    /* R and X within +-99999 ohm: an open read against an open calibration can be any size. */
-    if (r > 99999) r = 99999;
-    if (r < -99999) r = -99999;
-    if (x > 99999) x = 99999;
-    if (x < -99999) x = -99999;
     k = put(b, 0, "SWR ");
     k = put_fixed(b, k, swr, 2);
     k = put(b, k, "  ");
@@ -169,5 +193,148 @@ void plot_h_draw(void)
     put_fixed(b, k, fabs(x), 1);
     h_screen_fill(0, FOOTER_Y, H_SCREEN_W, H_SCREEN_H - FOOTER_Y, BG);
     screen_h_text(2, FOOTER_Y + 3, b, MARKER, BG, 1);
+}
+/* ---- the Smith view ---- */
+
+/* The chart: its centre and radius; the readout to its right. */
+#define SX 112
+#define SY 124
+#define SR 104
+#define PANEL_X 228
+#define SWR2_COLOR SCREEN_RGB(40, 120, 140)
+#define EDGE SCREEN_RGB(130, 130, 130)
+
+/* A circle (centre cx, cy, radius r, in pixels) where it crosses column c: marked in px (the
+ * chart's rows, top first), only inside the chart when `clip`. */
+static void circle_column(uint16_t *px, int c, double cx, double cy, double r, uint16_t color, bool clip)
+{
+    double xl = c - 0.5, xr = c + 0.5;
+    if (xr < cx - r || xl > cx + r) return;
+    double lo = r, hi = 0;  /* the span of heights above (and below) the centre in this column */
+    double edges[2] = {xl, xr};
+    for (int e = 0; e < 2; e++) {
+        double d = edges[e] - cx;
+        if (d < -r || d > r) {
+            lo = 0;  /* the column holds the circle's side */
+            continue;
+        }
+        double h = sqrt(r * r - d * d);
+        if (h < lo) lo = h;
+        if (h > hi) hi = h;
+    }
+    if (cx >= xl && cx <= xr) hi = r;
+    for (int half = -1; half <= 1; half += 2) {
+        int y0 = (int)lround(cy + half * lo), y1 = (int)lround(cy + half * hi);
+        if (y0 > y1) {
+            int t = y0;
+            y0 = y1;
+            y1 = t;
+        }
+        for (int y = y0; y <= y1; y++) {
+            int i = y - (SY - SR);
+            if (i < 0 || i > 2 * SR) continue;
+            int dx = c - SX, dy = y - SY;
+            if (clip && dx * dx + dy * dy > SR * SR) continue;
+            px[i] = color;
+        }
+    }
+}
+
+static void smith_column(int c, uint16_t n, int mark)
+{
+    uint16_t px[2 * SR + 1];
+    for (int i = 0; i <= 2 * SR; i++) px[i] = BG;
+    if (c - SX >= -SR && c - SX <= SR) px[SR] = GRID;  /* the real axis */
+    static const double values[] = {0.2, 0.5, 1, 2, 5};
+    for (int k = 0; k < 5; k++) {
+        double v = values[k];
+        circle_column(px, c, SX + SR * v / (1 + v), SY, SR / (1 + v), GRID, false);  /* resistance v */
+        circle_column(px, c, SX + SR, SY - SR / v, SR / v, GRID, true);              /* reactance +v */
+        circle_column(px, c, SX + SR, SY + SR / v, SR / v, GRID, true);              /* and -v */
+    }
+    circle_column(px, c, SX, SY, SR / 3.0, SWR2_COLOR, false);  /* SWR 2: |G| = 1/3 */
+    circle_column(px, c, SX, SY, SR, EDGE, false);
+    /* The trace: each stretch between two points where it crosses this column. */
+    for (uint16_t i = 0; i + 1 < n; i++) {
+        double x0 = row_a[i] / 16.0, y0 = row_b[i] / 16.0, x1 = row_a[i + 1] / 16.0, y1 = row_b[i + 1] / 16.0;
+        double a = x0 < x1 ? x0 : x1, b = x0 < x1 ? x1 : x0;
+        if (b < c - 0.5 || a > c + 0.5) continue;
+        double from = a > c - 0.5 ? a : c - 0.5, to = b < c + 0.5 ? b : c + 0.5;
+        double ya = x1 == x0 ? y0 : y0 + (y1 - y0) * (from - x0) / (x1 - x0);
+        double yb = x1 == x0 ? y1 : y0 + (y1 - y0) * (to - x0) / (x1 - x0);
+        int lo = (int)lround(ya < yb ? ya : yb), hi = (int)lround(ya < yb ? yb : ya) + 1;
+        for (int y = lo; y <= hi; y++) {
+            int k = y - (SY - SR);
+            if (k >= 0 && k <= 2 * SR) px[k] = S11_COLOR;
+        }
+    }
+    /* The marker: a square round its point. */
+    if (mark >= 0) {
+        int mx = (int)lround(row_a[mark] / 16.0), my = (int)lround(row_b[mark] / 16.0), d = c - mx;
+        if (d >= -4 && d <= 4)
+            for (int y = my - 4; y <= my + 4; y++) {
+                int k = y - (SY - SR);
+                if (k < 0 || k > 2 * SR) continue;
+                if (d == -4 || d == 4 || y == my - 4 || y == my + 4) px[k] = MARKER;
+            }
+    }
+    h_screen_blit((uint16_t)c, SY - SR, 1, 2 * SR + 1, px);
+}
+
+static void panel_line(int line, const char *text, uint16_t color)
+{
+    uint16_t y = (uint16_t)(40 + 16 * line);
+    h_screen_fill(PANEL_X, y, H_SCREEN_W - PANEL_X, 12, BG);
+    screen_h_text(PANEL_X, y, text, color, BG, 1);
+}
+
+void plot_h_draw_smith(void)
+{
+    struct h_shown s;
+    commands_h_shown(&s);
+    if (s.n < 2) return;
+    double best;
+    marker = lowest(&s, &best);
+    /* Each point's place, in sixteenths of a pixel (in row_a and row_b), on the edge if outside. */
+    for (uint16_t i = 0; i < s.n; i++) {
+        double gr = s.s11[i][0], gi = s.s11[i][1], m = sqrt(gr * gr + gi * gi);
+        if (m > 1) {
+            gr /= m;
+            gi /= m;
+        }
+        row_a[i] = (int16_t)lround((SX + gr * SR) * 16);
+        row_b[i] = (int16_t)lround((SY - gi * SR) * 16);
+    }
+    header(&s, SY - SR);
+    h_screen_fill(SX + SR + 1, SY - SR, H_SCREEN_W - (SX + SR + 1), 2 * SR + 1, BG);
+    h_screen_fill(0, SY + SR + 1, H_SCREEN_W, H_SCREEN_H - (SY + SR + 1), BG);
+    if (SX - SR > 0) h_screen_fill(0, SY - SR, SX - SR, 2 * SR + 1, BG);
+    for (int c = SX - SR; c <= SX + SR; c++) smith_column(c, s.n, marker);
+
+    char b[LINE];
+    double f = s.start + (double)(s.stop - s.start) * marker / (s.n - 1), r, x;
+    impedance(s.s11[marker], &r, &x);
+    double swr = best < 0.999 ? (1 + best) / (1 - best) : 999;
+    panel_line(0, "Lowest SWR", DIM);
+    put(b, put_fixed(b, 0, f / 1e6, 3), " MHz");
+    panel_line(1, b, TEXT);
+    put_fixed(b, put(b, 0, "SWR "), swr, 2);
+    panel_line(2, b, TEXT);
+    put(b, put_fixed(b, put(b, 0, "R "), r, 1), "");
+    panel_line(3, b, TEXT);
+    put_fixed(b, put(b, 0, x < 0 ? "X -" : "X +"), fabs(x), 1);
+    panel_line(4, b, TEXT);
+    double w = 6.283185307179586 * f;
+    if (fabs(x) < 0.05 || w <= 0) {
+        panel_line(5, "", TEXT);
+    } else if (x > 0) {
+        put(b, put_fixed(b, put(b, 0, "L "), x / w * 1e9, 2), "nH");
+        panel_line(5, b, TEXT);
+    } else {
+        put(b, put_fixed(b, put(b, 0, "C "), 1 / (w * -x) * 1e12, 1), "pF");
+        panel_line(5, b, TEXT);
+    }
+    panel_line(7, "Ring: SWR 2", SWR2_COLOR);
+    panel_line(9, "Push: next", DIM);
 }
 #endif
