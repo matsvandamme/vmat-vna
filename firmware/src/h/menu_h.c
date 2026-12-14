@@ -1,8 +1,8 @@
 /* The NanoVNA-H's menu (image 5), as the F V2's open firmware has it (src/common/ui.c), laid out
  * for 320 x 240 with the 8 x 8 font: the same panels, buttons, keypad and calibration pages, so
- * the two analysers are used the same way. Not here, for want of the hardware or the RAM: saving
- * a sweep (the H has no drive), the screen's brightness and sound, averaging over sweeps and the
- * electrical delay. Added for the H: range presets, and the touch calibration under More. */
+ * the two analysers are used the same way. Not here, for want of the hardware: saving a sweep (the
+ * H has no drive), the screen's brightness and sound. Added for the H: range presets, and the
+ * touch calibration under More. */
 #include "menu_h.h"
 
 #ifndef IMAGE
@@ -49,11 +49,11 @@ enum screen {
 enum action {
     DO_OPEN, DO_RUN, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
     DO_SLOT_FORMAT, DO_FORMAT_GROUP, DO_FORMAT, DO_LAYERS, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP,
-    DO_KEEP, DO_PRESET, DO_TOUCH_CAL, DO_NOTHING,
+    DO_KEEP, DO_PRESET, DO_TOUCH_CAL, DO_SWEEPS, DO_NOTHING,
     /* the whole-screen pages' */
     DO_KEY, DO_MEASURE, DO_CANCEL, DO_SLOT, DO_OK,
 };
-enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_MARKER, FIELD_CW };
+enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_MARKER, FIELD_CW, FIELD_DELAY };
 
 /* Whatever can be tapped (or chosen by the jog switch) on the screen now. */
 struct hit {
@@ -161,7 +161,17 @@ static void build(enum screen s)
         int c = commands_h_cal_state();
         value_text(c > 0 ? "on" : c == 0 ? "off" : "none");
         add("Average", DO_OPEN, SCREEN_AVG, false);
-        value_u32(h_avg_blocks(0));
+        {
+            /* "4 x 8": per point, and over sweeps when that is on. */
+            char *v = button[nhits - 1].value;
+            size_t k = fmt_u32(v, h_avg_blocks(0));
+            if (commands_h_avg_sweeps() > 1) {
+                memcpy(v + k, " x ", 3);
+                k += 3;
+                k += fmt_u32(v + k, commands_h_avg_sweeps());
+            }
+            v[k] = 0;
+        }
         add("More", DO_OPEN, SCREEN_MORE, false);
         break;
     }
@@ -262,6 +272,15 @@ static void build(enum screen s)
             add("Bottom plot", DO_SLOT_FORMAT, 1, false);
             value_text(plot_h_format_labels[plot_h_format(1)]);
         }
+        add("Delay", DO_FIELD, FIELD_DELAY, commands_h_edelay() != 0);
+        {
+            int32_t ps = commands_h_edelay();
+            char *v = button[nhits - 1].value;
+            size_t k = 0;
+            if (ps < 0) v[k++] = '-';
+            k += fmt_u32(v + k, (uint32_t)(ps < 0 ? -ps : ps));
+            memcpy(v + k, " ps", 4);
+        }
         add("Keep settings", DO_KEEP, 0, false);
         add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
@@ -303,6 +322,8 @@ static void build(enum screen s)
         /* Each tap doubles it, from 16 back to 1: each point measured that often (`avg`). */
         add("Per point", DO_AVG, 0, h_avg_blocks(0) > 1);
         value_u32(h_avg_blocks(0));
+        add("Over sweeps", DO_SWEEPS, 0, commands_h_avg_sweeps() > 1);  /* the screen's running average */
+        value_u32(commands_h_avg_sweeps());
         add("Back", DO_OPEN, SCREEN_MAIN, false);
         break;
     default:
@@ -355,7 +376,15 @@ static const char *const keys[5][4] = {
 static enum field field;
 static char entry[16];
 static const char *entry_error;
-static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Marker", "CW"};
+static bool negative;  /* the delay's sign, the keypad's +/- key */
+static const char *const field_names[] = {"Start", "Stop", "Centre", "Span", "Marker", "CW", "Electrical delay"};
+
+/* The keypad's unit column: frequencies, or the delay's units and its sign. */
+static const char *key_label(int r, int c)
+{
+    static const char *const delay_units[4] = {"ns", "ps", "+/-", 0};
+    return c == 3 && r < 4 && field == FIELD_DELAY ? delay_units[r] : keys[r][c];
+}
 
 static uint32_t marker_hz(void)
 {
@@ -371,8 +400,10 @@ static void draw_entry(void)
 {
     h_screen_fill(0, 16, H_SCREEN_W, 38, BG);
     char b[24];
-    size_t k = strlen(entry);
-    memcpy(b, entry, k);
+    size_t k = 0;
+    if (field == FIELD_DELAY && negative) b[k++] = '-';
+    memcpy(b + k, entry, strlen(entry));
+    k += strlen(entry);
     b[k++] = '_';
     b[k] = 0;
     text(KEY_X, 18, b, WHITE, BG, 2);
@@ -380,13 +411,21 @@ static void draw_entry(void)
         text(KEY_X, 40, entry_error, WARN, BG, 1);
         return;
     }
-    uint32_t start, stop;
-    uint16_t points;
-    commands_h_sweep(&start, &stop, &points);
-    uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start, marker_hz(), start};
     memcpy(b, "now ", 4);
-    k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 6);  /* to the hertz */
-    memcpy(b + k, " MHz", 5);
+    if (field == FIELD_DELAY) {
+        int32_t ps = commands_h_edelay();
+        k = 4;
+        if (ps < 0) b[k++] = '-';
+        k += fmt_u32(b + k, (uint32_t)(ps < 0 ? -ps : ps));
+        memcpy(b + k, " ps", 4);
+    } else {
+        uint32_t start, stop;
+        uint16_t points;
+        commands_h_sweep(&start, &stop, &points);
+        uint32_t now[] = {start, stop, start + (stop - start) / 2, stop - start, marker_hz(), start};
+        k = 4 + fmt_fixed(b + 4, now[field] / 1e6, 6);  /* to the hertz */
+        memcpy(b + k, " MHz", 5);
+    }
     text(KEY_X, 40, b, DIM, BG, 1);
 }
 
@@ -396,16 +435,18 @@ static void open_keypad(enum field f)
     field = f;
     entry[0] = 0;
     entry_error = 0;
+    negative = false;
     nhits = 0;
     h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);
     char b[48];
     size_t k = strlen(field_names[f]);
     memcpy(b, field_names[f], k);
-    memcpy(b + k, ": digits, then the unit", 24);
+    const char *rest = f == FIELD_DELAY ? ": digits, then ns or ps" : ": digits, then the unit";
+    memcpy(b + k, rest, strlen(rest) + 1);
     text(KEY_X, 4, b, DIM, BG, 1);
     for (int r = 0; r < 5; r++)
         for (int c = 0; c < 4; c++) {
-            if (!keys[r][c]) continue;
+            if (!key_label(r, c)) continue;
             uint16_t w = r == 4 ? 2 * KEY_W + KEY_GAP : KEY_W;
             hits[nhits++] = (struct hit){(uint16_t)(KEY_X + c * (KEY_W + KEY_GAP)), (uint16_t)(KEY_TOP + r * (KEY_H + KEY_GAP)),
                                          w, KEY_H, DO_KEY, (uint32_t)(r * 4 + c)};
@@ -460,6 +501,7 @@ static const char *apply_field(uint32_t hz)
         stop = centre + hz / 2;
         break;
     case FIELD_CW: start = stop = hz; break;
+    case FIELD_DELAY: return 0;  /* the delay is taken in key() */
     case FIELD_MARKER:
         if (hz < H_MIN_HZ || hz > H_MAX_HZ) return "the H covers 0.05 to 1500 MHz";
         plot_h_marker_set(plot_h_marker_active(), true, PH_MARK_FIXED, hz);
@@ -474,14 +516,31 @@ static const char *apply_field(uint32_t hz)
 
 static void key(int r, int c)
 {
-    enum screen back = field == FIELD_MARKER ? SCREEN_MARKERS : SCREEN_RANGE;
+    enum screen back = field == FIELD_DELAY ? SCREEN_VIEW : field == FIELD_MARKER ? SCREEN_MARKERS : SCREEN_RANGE;
     entry_error = 0;
     if (r == 4) {
         open_menu(back);
         return;
     }
-    const char *k = keys[r][c];
-    if (c == 3) {
+    const char *k = key_label(r, c);
+    if (c == 3 && field == FIELD_DELAY && r == 2) {
+        negative = !negative;  /* +/- */
+    } else if (c == 3 && field == FIELD_DELAY) {
+        double v;
+        if (!entry_value(&v)) {
+            entry_error = "not a number";
+        } else {
+            double ps = v * (r == 0 ? 1000 : 1) * (negative ? -1 : 1);
+            if (ps > 100000 || ps < -100000) {
+                entry_error = "at most 100 ns either way";
+            } else {
+                commands_h_set_edelay((int32_t)(ps < 0 ? ps - 0.5 : ps + 0.5));
+                screen_h_redraw();
+                open_menu(back);
+                return;
+            }
+        }
+    } else if (c == 3) {
         static const double units[] = {1e9, 1e6, 1e3, 1};
         double v;
         if (!entry_value(&v) || v * units[r] > 4e9) {
@@ -647,7 +706,7 @@ static void draw_hit(int i)
     bool focused = i == focus;
     switch (screen_now) {
     case SCREEN_KEYPAD:
-        draw_button(h, keys[h->arg / 4][h->arg % 4], 0, h->arg % 4 == 3, focused);
+        draw_button(h, key_label((int)(h->arg / 4), (int)(h->arg % 4)), 0, h->arg % 4 == 3, focused);
         return;
     case SCREEN_MEASURE:
         draw_button(h, h->action == DO_MEASURE ? "Measure" : "Cancel", 0, h->action == DO_MEASURE, focused);
@@ -744,6 +803,11 @@ static void choose(int i)
     case DO_AVG: {
         uint32_t a = h_avg_blocks(0);
         h_avg_blocks(a >= 16 ? 1 : 2 * a);
+        break;
+    }
+    case DO_SWEEPS: {
+        uint8_t a = commands_h_avg_sweeps();
+        commands_h_set_avg_sweeps(a >= 16 ? 1 : (uint8_t)(2 * a));
         break;
     }
     case DO_MARKER:

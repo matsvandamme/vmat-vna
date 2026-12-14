@@ -43,6 +43,12 @@ void commands_h_sweep(uint32_t *start, uint32_t *stop, uint16_t *points);
 bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points);
 /* The calibration: -1 none worked out, 0 off, 1 on; and switching it (as `cal on|off`). */
 int commands_h_cal_state(void);
+/* The electrical delay the screen takes out (picoseconds) and its average over sweeps (1 to 16),
+ * as the F V2's: only the screen. */
+int32_t commands_h_edelay(void);
+void commands_h_set_edelay(int32_t ps);
+uint8_t commands_h_avg_sweeps(void);
+void commands_h_set_avg_sweeps(uint8_t n);
 /* The analyser's own sweep paused (as `pause` and `resume`). */
 bool commands_h_paused(void);
 void commands_h_set_paused(bool on);

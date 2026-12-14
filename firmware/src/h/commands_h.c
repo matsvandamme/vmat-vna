@@ -74,13 +74,117 @@ static uint32_t point_hz(uint32_t start, uint32_t stop, uint16_t n, uint16_t i)
 #if IMAGE >= 5
 static int16_t clamp16(double v) { return (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : lround(v)); }
 
-static void keep(struct h_point *p, const float s11[2], const float s21[2])
+#define PI 3.14159265358979
+
+/* The electrical delay the screen takes out, and its averaging over sweeps, as the F V2's
+ * (src/common/plot.c): only the screen; `scan` and `data` answer as measured. */
+static int32_t edelay_ps;
+static uint8_t avg_sweeps = 1, sweeps_seen;
+
+static int16_t centidegrees(double deg100)
 {
-    p->g[0] = clamp16(s11[0] * H_GAMMA_ONE);
-    p->g[1] = clamp16(s11[1] * H_GAMMA_ONE);
+    long d = lround(deg100) % 36000;  /* in integers: fmod would bring the soft-float library's own */
+    if (d > 18000) d -= 36000;
+    if (d < -18000) d += 36000;
+    return (int16_t)d;
+}
+
+/* A point as the screen keeps it: S11 and S21 turned by e^(j 2 pi f t) (for S11 the round trip). */
+/* Cosine and sine of a, by a polynomial within +-pi/2 (to about 1e-7): the library's, double or
+ * float, would add 4 to 8 KB of soft-float code and tables to a 96 KB image. */
+static void cos_sin(double a, float *c, float *s)
+{
+    a -= 2 * PI * floor(a / (2 * PI) + 0.5);  /* -pi to pi */
+    float sign = 1;
+    if (a > PI / 2) a = PI - a, sign = -1;
+    else if (a < -PI / 2) a = -PI - a, sign = -1;
+    float x = (float)a, x2 = x * x;
+    *s = x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42 * (1 - x2 / 72 * (1 - x2 / 110)))));
+    *c = sign * (1 - x2 / 2 * (1 - x2 / 12 * (1 - x2 / 30 * (1 - x2 / 56 * (1 - x2 / 90 * (1 - x2 / 132))))));
+}
+
+/* The angle a delay turns f by, and its cosine and sine. */
+static double turn(uint32_t f, double ps, float *c, float *s)
+{
+    double a = 2 * PI * f * ps * 1e-12;
+    cos_sin(a, c, s);
+    return a;
+}
+
+static void keep(struct h_point *p, const float s11[2], const float s21[2], uint32_t f)
+{
+    float c, s;
+    double a = turn(f, edelay_ps, &c, &s);
+    p->g[0] = clamp16((s11[0] * c - s11[1] * s) * H_GAMMA_ONE);
+    p->g[1] = clamp16((s11[0] * s + s11[1] * c) * H_GAMMA_ONE);
     double m = sqrt((double)s21[0] * s21[0] + (double)s21[1] * s21[1]);
     p->s21_db = clamp16(m > 1e-9 ? 2000 * log10(m) : -18000);
-    p->s21_deg = clamp16(atan2(s21[1], s21[0]) * (18000 / 3.14159265358979));
+    p->s21_deg = centidegrees(atan2(s21[1], s21[0]) * (18000 / PI) + a * (18000 / PI));
+}
+
+static void s21_of(const struct h_point *p, double *re, double *im)
+{
+    float m = powf(10, p->s21_db / 2000.0f), c, s;
+    cos_sin(p->s21_deg * (PI / 18000), &c, &s);
+    *re = m * c;
+    *im = m * s;
+}
+
+/* A whole sweep (in next) shown: over the one shown when it is of the same range and correction,
+ * a running average of the last avg_sweeps (the new one weighed 1 / sweeps so far, at most 1 / n). */
+static void show(uint16_t n, uint32_t start, uint32_t stop, bool corrected, bool outside)
+{
+    if (n != shown_n || start != shown_start || stop != shown_stop || corrected != shown_corrected) sweeps_seen = 0;
+    if (sweeps_seen < avg_sweeps) sweeps_seen++;
+    double w = 1.0 / sweeps_seen;
+    for (uint16_t i = 0; i < n; i++) {
+        if (w >= 1) {
+            shown[i] = next[i];
+            continue;
+        }
+        struct h_point *o = &shown[i];
+        const struct h_point *v = &next[i];
+        o->g[0] = clamp16(o->g[0] + (v->g[0] - o->g[0]) * w);
+        o->g[1] = clamp16(o->g[1] + (v->g[1] - o->g[1]) * w);
+        double ar, ai, br, bi;
+        s21_of(o, &ar, &ai);
+        s21_of(v, &br, &bi);
+        double re = ar + (br - ar) * w, im = ai + (bi - ai) * w, m = sqrt(re * re + im * im);
+        o->s21_db = clamp16(m > 1e-9 ? 2000 * log10(m) : -18000);
+        o->s21_deg = centidegrees(atan2(im, re) * (18000 / PI));
+    }
+    shown_n = n;
+    shown_start = start;
+    shown_stop = stop;
+    shown_corrected = corrected;
+    shown_outside = outside;
+    shown_serial++;
+}
+
+int32_t commands_h_edelay(void) { return edelay_ps; }
+
+void commands_h_set_edelay(int32_t ps)
+{
+    /* The sweep shown turned by the difference; the own sweep's part measured starts again. */
+    double d = (double)ps - edelay_ps;
+    for (uint16_t i = 0; i < shown_n; i++) {
+        float c, s;
+        double a = turn(point_hz(shown_start, shown_stop, shown_n, i), d, &c, &s);
+        double re = shown[i].g[0], im = shown[i].g[1];
+        shown[i].g[0] = clamp16(re * c - im * s);
+        shown[i].g[1] = clamp16(re * s + im * c);
+        shown[i].s21_deg = centidegrees(shown[i].s21_deg + a * (18000 / PI));
+    }
+    edelay_ps = ps;
+    own_next = 0;
+    shown_serial++;
+}
+
+uint8_t commands_h_avg_sweeps(void) { return avg_sweeps; }
+void commands_h_set_avg_sweeps(uint8_t n)
+{
+    if (n >= 1 && n <= 16) avg_sweeps = n;
+    sweeps_seen = 0;
 }
 #endif
 
@@ -184,17 +288,12 @@ static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
 #if IMAGE >= 5
     /* A whole scan is what the screen shows next (the own sweep starts again from its start). */
     if (meas_points == n) {
-        for (uint16_t i = 0; i < n; i++) keep(&shown[i], meas[0][i], meas[1][i]);
+        for (uint16_t i = 0; i < n; i++) keep(&next[i], meas[0][i], meas[1][i], freqs[i]);
         bool corrected = false;
 #if IMAGE >= 3
         corrected = !(mask & MASK_RAW) && cal_applied;
 #endif
-        shown_n = n;
-        shown_start = start;
-        shown_stop = stop;
-        shown_corrected = corrected;
-        shown_outside = corrected && (start < cal_start || stop > cal_stop);
-        shown_serial++;
+        show(n, start, stop, corrected, corrected && (start < cal_start || stop > cal_stop));
         own_next = 0;
     }
 #endif
@@ -222,15 +321,9 @@ bool commands_h_own_step(void)
         correct(f, s11, s21);
     }
     /* Measured into its own place, the sweep before staying on the screen; shown when whole. */
-    keep(&next[own_next], s11, s21);
+    keep(&next[own_next], s11, s21, f);
     if (++own_next < sweep_points) return false;
-    memcpy(shown, next, sizeof shown);
-    shown_n = sweep_points;
-    shown_start = sweep_start;
-    shown_stop = sweep_stop;
-    shown_corrected = own_corrected;
-    shown_outside = own_outside;
-    shown_serial++;
+    show(sweep_points, sweep_start, sweep_stop, own_corrected, own_outside);
     own_next = 0;
     return true;
 }
@@ -812,6 +905,117 @@ usage:
     out_line("usage: smith [halves|r|x|g|b|swr|rl|q on|off] ...");
 }
 
+/* `edelay [ps]`, `avgsweeps [1|2|4|8|16]`, `cwfreq {Hz}`, as the F V2's. */
+static void cmd_edelay(int argc, char **argv)
+{
+    if (argc == 0) {
+        out_i32(commands_h_edelay());
+        out_crlf();
+        return;
+    }
+    char *end;
+    long ps = argc == 1 ? strtol(argv[0], &end, 10) : 0;
+    if (argc != 1 || *end || ps > 100000 || ps < -100000) {
+        out_line("usage: edelay {value} (picoseconds, -100000 to 100000)");
+        return;
+    }
+    commands_h_set_edelay((int32_t)ps);
+    screen_h_redraw();
+}
+
+static void cmd_avgsweeps(int argc, char **argv)
+{
+    uint32_t n;
+    if (argc == 1 && parse_u32(argv[0], &n) && n >= 1 && n <= 16 && (n & (n - 1)) == 0) {
+        commands_h_set_avg_sweeps((uint8_t)n);
+        return;
+    }
+    if (argc != 0) {
+        out_line("usage: avgsweeps [1|2|4|8|16]");
+        return;
+    }
+    out_u32(commands_h_avg_sweeps());
+    out_crlf();
+}
+
+static void cmd_cwfreq(int argc, char **argv)
+{
+    uint32_t f;
+    if (argc != 1 || !parse_u32(argv[0], &f) || f < H_MIN_HZ || f > H_MAX_HZ) {
+        out_line("usage: cwfreq {frequency(Hz)}");
+        return;
+    }
+    commands_h_set_sweep(f, f, sweep_points);
+    screen_h_changed();
+}
+
+/* `trace`, in the stock firmware's words, on the two plots (0 the upper, 1 the lower), as the F
+ * V2's: `trace` lists them as "n format channel"; logmag, phase, swr, delay, smith, channel. */
+static void cmd_trace(int argc, char **argv)
+{
+    static const char *const usage = "usage: trace [0|1|2|3|all] [logmag|phase|smith|linear|delay|swr|scale|refpos|channel|off] [{value}]";
+    if (argc == 0) {
+        for (int slot = 0; slot < 2; slot++) {
+            enum plot_h_format f = plot_h_format(slot);
+            out_u32((uint32_t)slot);
+            out_str(f == PH_SWR ? " swr" : f == PH_S11PHASE || f == PH_S21PHASE ? " phase" : f == PH_DELAY ? " delay"
+                    : f == PH_S11DB || f == PH_S21DB ? " logmag" : " ");
+            if (f != PH_SWR && f != PH_S11PHASE && f != PH_S21PHASE && f != PH_DELAY && f != PH_S11DB && f != PH_S21DB)
+                out_str(plot_h_format_names[f]);
+            out_line(f == PH_S21DB || f == PH_S21PHASE || f == PH_DELAY ? " 1" : " 0");
+        }
+        return;
+    }
+    uint32_t t, ch;
+    if (!parse_u32(argv[0], &t) || t > 3 || argc < 2) {
+        out_line(usage);
+        return;
+    }
+    if (t > 1) {
+        out_line("trace: this firmware has two traces, 0 (the upper plot) and 1 (the lower)");
+        return;
+    }
+    int slot = (int)t;
+    enum plot_h_format f = plot_h_format(slot);
+    bool s21 = f == PH_S21DB || f == PH_S21PHASE || f == PH_DELAY;
+    const char *w = argv[1];
+    if (argc == 3) {
+        if (!parse_u32(argv[2], &ch) || ch > 1) {
+            out_line(usage);
+            return;
+        }
+        s21 = ch == 1;
+    }
+    bool phase = f == PH_S11PHASE || f == PH_S21PHASE;
+    if (strcmp(w, "channel") == 0) {
+        if (argc != 3) {
+            out_line(usage);
+            return;
+        }
+        plot_h_set_format(slot, phase ? (s21 ? PH_S21PHASE : PH_S11PHASE) : (s21 ? PH_S21DB : PH_S11DB));
+    } else if (strcmp(w, "logmag") == 0) {
+        plot_h_set_format(slot, s21 ? PH_S21DB : PH_S11DB);
+        screen_h_set_view(0);
+    } else if (strcmp(w, "phase") == 0) {
+        plot_h_set_format(slot, s21 ? PH_S21PHASE : PH_S11PHASE);
+        screen_h_set_view(0);
+    } else if (strcmp(w, "swr") == 0) {
+        plot_h_set_format(slot, PH_SWR);
+        screen_h_set_view(0);
+    } else if (strcmp(w, "smith") == 0) {
+        screen_h_set_view(1);
+    } else if (strcmp(w, "delay") == 0) {
+        plot_h_set_format(slot, PH_DELAY);  /* the stock firmware's delay: S21's group delay */
+        screen_h_set_view(0);
+    } else if (!strcmp(w, "linear") || !strcmp(w, "scale") || !strcmp(w, "refpos") || !strcmp(w, "off")) {
+        out_str("trace: ");
+        out_str(w);
+        out_line(" isn't shown by this firmware (formats: logmag, phase, swr, delay, smith; see traces)");
+    } else {
+        out_line(usage);
+    }
+}
+
 /* `marker`: each marker that is on, as "n index frequency"; `marker n` makes it the active one;
  * `marker n on|off|swr|peak|dip|{index}|freq {Hz}|value`, as the F V2's. */
 static void cmd_marker(int argc, char **argv)
@@ -958,6 +1162,10 @@ const struct shell_cmd h_commands[] = {
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
     {"smith", "usage: smith [layer on|off] ...: the Smith chart's layers", cmd_smith},
+    {"trace", "usage: trace [0|1] [logmag|phase|smith|swr|channel] [{value}]", cmd_trace},
+    {"cwfreq", "usage: cwfreq {frequency(Hz)}", cmd_cwfreq},
+    {"avgsweeps", "usage: avgsweeps [1|2|4|8|16]: the screen's average over sweeps", cmd_avgsweeps},
+    {"edelay", "usage: edelay {value} (picoseconds)", cmd_edelay},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}|value]", cmd_marker},
     {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},
     {"saveconfig", "usage: saveconfig: the settings kept", cmd_saveconfig},

@@ -420,6 +420,39 @@ class SweepScreen(Screen):
         self.assertEqual(len(self.lines("marker 2 value")[0].split()), 3)
         self.lines("marker 2 off")
         self.assertEqual(len(self.lines("marker")), 1)
+        # The F V2's other screen commands.
+        self.assertEqual(self.lines("edelay"), ["0"])
+        points = int(self.lines("sweep")[0].split()[2])
+        was_on = "cal'ed" in self.lines("cal")[0]
+        self.lines("cal off")
+        self.talk("dut open\r")
+        self.talk(f"dut idle {points}\r")
+        self.lines("marker 1 5")
+        before = [float(v) for v in self.lines("marker 1 value")[0].split()[1:]]
+        self.lines("edelay 250")
+        self.assertEqual(self.lines("edelay"), ["250"])
+        after = [float(v) for v in self.lines("marker 1 value")[0].split()[1:]]
+        self.assertGreater(abs(before[0] - after[0]) + abs(before[1] - after[1]), 1e-3, "the screen's S11 turned")
+        self.assertAlmostEqual(before[0] ** 2 + before[1] ** 2, after[0] ** 2 + after[1] ** 2, 3, "by a turn only")
+        self.lines("edelay 0")
+        self.lines("marker 1 swr")
+        if was_on:
+            self.lines("cal on")
+        self.talk("dut load\r")
+        self.talk(f"dut idle {points}\r")
+        self.assertEqual(self.lines("avgsweeps"), ["1"])
+        self.lines("avgsweeps 4")
+        self.assertEqual(self.lines("avgsweeps"), ["4"])
+        self.assertEqual(self.lines("avgsweeps 3"), ["usage: avgsweeps [1|2|4|8|16]"])
+        self.lines("avgsweeps 1")
+        self.assertEqual(self.lines("trace"), ["0 logmag 0", "1 swr 0"])
+        self.lines("trace 1 phase 1")
+        self.assertEqual(self.lines("traces"), ["s11db s21phase"])
+        self.lines("traces s11db swr")
+        sweep = self.lines("sweep")[0].split()
+        self.lines("cwfreq 868000000")
+        self.assertEqual(self.lines("sweep")[0].split()[:2], ["868000000", "868000000"])
+        self.lines("sweep " + " ".join(sweep))
 
     def test_touch(self):
         """The touch panel, as the F V2's: four crosses, then a tap moves the marker or opens the menu."""
