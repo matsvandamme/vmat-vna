@@ -18,6 +18,7 @@
 #include "commands_h.h"
 #include "h_engine.h"
 #include "screen_h.h"
+#include "touch_h.h"
 
 #define RGB SCREEN_RGB
 #define BG RGB(0, 0, 0)
@@ -499,8 +500,10 @@ static void labels(int slot)
     h_screen_fill(0, (uint16_t)(top - TITLE_ABOVE), H_SCREEN_W, TITLE_ABOVE, BG);
     text(LEFT, top - TITLE_ABOVE, titles[formats[slot]], colors[formats[slot]]);
     if (slot == 0) {
-        static const char hint[] = "hold: menu";
-        text(LEFT + WIDTH - 8 * (int)(sizeof hint - 1), top - TITLE_ABOVE, hint, DIM);
+        /* The F V2's hint, as short as the title beside it leaves room for. */
+        int32_t c[6];
+        const char *hint = touch_h_calibrated(c) ? "tap: menu" : "hold: menu";
+        text(LEFT + WIDTH - 8 * (int)strlen(hint), top - TITLE_ABOVE, hint, DIM);
     }
     h_screen_fill(0, (uint16_t)top, LEFT, PLOT_H, BG);
     double step = (scale_top[slot] - scale_bottom[slot]) / 4;

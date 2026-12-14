@@ -24,6 +24,11 @@ int main(void)
     out_set(to_usb);
     commands_h_init();
     engine_h_init();
+#if IMAGE >= 4
+    /* As the F V2's (and the stock firmwares): it starts calibrated, slot 0's calibration and
+     * range loaded when the slot holds one of this firmware's (empty or damaged: nothing). */
+    (void)commands_h_recall(0);
+#endif
 #if IMAGE >= 5
     settings_h_load();  /* the touch calibration, the view and the plots, as kept */
 #endif
