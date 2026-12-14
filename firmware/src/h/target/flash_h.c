@@ -29,10 +29,14 @@
 #define CR_STRT (1u << 6)
 #define CR_LOCK (1u << 7)
 
-/* The chip this writer knows: an STM32F07x (device ID 0x448) with 128 KB, as the H's. */
+/* The chip this writer knows: an STM32F07x (device ID 0x448) with 128 KB, as the H's. The bench H
+ * (2026-12-14) reports 64 KB in its flash-size register, but ST's DFU loader maps 128 KB on it and
+ * DiSlord's firmware ran code and kept its calibrations above 64 KB: accepted too, at the owner's
+ * word. Every half-word written is read back, and the erase checked, so a page that won't take
+ * a write says so. */
 static inline __attribute__((always_inline)) bool known_chip(void)
 {
-    return FLASH_SIZE_KB == 128 && (DBGMCU_IDCODE & 0xFFFu) == 0x448u;
+    return (FLASH_SIZE_KB == 128 || FLASH_SIZE_KB == 64) && (DBGMCU_IDCODE & 0xFFFu) == 0x448u;
 }
 
 const char *flash_write_page(uint32_t addr, const uint8_t *data)
