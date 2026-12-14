@@ -459,6 +459,15 @@ static void cmd_info(int argc, char **argv)
     out_u32(smith_ms);
     out_line(" ms (the last of each)");
 #endif
+    uint32_t used, room;
+    h_stack_used(&used, &room);
+    if (room) {
+        out_str("Stack:        ");
+        out_u32(used);
+        out_str(" of ");
+        out_u32(room);
+        out_line(" bytes used at most");
+    }
 }
 
 static void cmd_sn(int argc, char **argv)

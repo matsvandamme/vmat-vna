@@ -75,7 +75,16 @@ static bool __attribute__((noinline, used)) jog_held_at_start(void)
 
 static uint32_t starts_check(uint32_t starts) { return ~STARTS_MAGIC ^ (starts * 0x9E3779B9u); }
 
-extern unsigned _data_loadaddr, _data, _edata, _ebss;
+extern unsigned _data_loadaddr, _data, _edata, _ebss, _stack;
+#define STACK_PAINT 0x5AA5C33Cu
+
+void board_stack_used(uint32_t *used, uint32_t *room)
+{
+    const volatile unsigned *p = &_ebss;
+    while (p < &_stack && *p == STACK_PAINT) p++;
+    *room = (uint32_t)((const char *)&_stack - (const char *)&_ebss);
+    *used = (uint32_t)((const char *)&_stack - (const char *)p);
+}
 int main(void);
 
 /* The start: the ways to the DFU loader first, then RAM, then main. */
@@ -100,6 +109,11 @@ void reset_handler(void)
     volatile unsigned *src, *dest;
     for (src = &_data_loadaddr, dest = &_data; dest < &_edata; src++, dest++) *dest = *src;
     while (dest < &_ebss) *dest++ = 0;
+    /* The stack's room painted, up to 64 bytes short of where it is now, so `info` can say how deep
+     * it has gone (board_stack_used). */
+    uint32_t sp;
+    __asm volatile("mov %0, sp" : "=r"(sp));
+    while ((uint32_t)dest < sp - 64) *dest++ = STACK_PAINT;
     (void)main();
     for (;;) {
     }

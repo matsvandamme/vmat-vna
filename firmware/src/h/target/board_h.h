@@ -59,4 +59,7 @@ void board_uid(char out[25]);
 uint32_t board_idcode(void);
 uint32_t board_flash_kb(void);
 
+/* The most of the stack's room ever used since the start (painted at the start), and the room. */
+void board_stack_used(uint32_t *used, uint32_t *room);
+
 #endif

@@ -343,8 +343,9 @@ static void draw_panel(void)
 
 static void open_menu(enum screen s)
 {
-    if (screen_now >= SCREEN_KEYPAD || screen_now == SCREEN_NONE) {
-        /* From a whole-screen page (or none): the plot again, whole, then the panel over it. */
+    if (screen_now >= SCREEN_KEYPAD) {
+        /* From a whole-screen page: the plot again, whole, then the panel over it (from the plot,
+         * the panel goes straight over it, as on the F V2). */
         screen_now = SCREEN_NONE;
         screen_h_redraw();
         screen_h_flush();

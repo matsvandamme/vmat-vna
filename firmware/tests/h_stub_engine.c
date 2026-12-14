@@ -130,6 +130,11 @@ void h_restart(bool dfu)
 void h_diag(int what) { (void)what; }
 void h_diag_codec(void) { out_line("codec: simulated"); }
 void h_measure_fresh(void) {}
+void h_stack_used(uint32_t *used, uint32_t *room)
+{
+    *used = 0;
+    *room = 0;
+}
 
 /* The panel: pressed at a screen point, read through a made-up raw mapping (flipped across, with
  * an offset and a slope of its own) that the calibration has to undo. */
