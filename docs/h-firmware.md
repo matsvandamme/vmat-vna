@@ -74,6 +74,7 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 | `sweep [start] [stop] [points]` | 2 | the analyser's own sweep (what calibration measures over); a zero leaves a value as it is |
 | `pause`, `resume` | 2 | accepted; there is no sweep of its own to pause yet |
 | `settle [blocks]` | 2 | the wait before a reading |
+| `avg [1-16]` | 2 | each reading averaged over that many blocks of 48 samples (1 ms each), as the F V2's open firmware's `avg`; vna.py's `set_point_averaging` and the app's averaging on the analyser use it |
 | `cal [load\|open\|short\|thru\|isoln\|done\|reset\|on\|off]` | 3 | each standard measured by the analyser over its own sweep; `done` works out the terms (the F V2's maths, `src/common/calibration.c`); in RAM until power-off. `cal` alone lists what is measured and `cal'ed` when applied. Outside its range a corrected reading is zero |
 | `data 2..6` | 3 | the calibration's arrays (e00, e11, delta, et, ex after `done`) |
 | `save n`, `recall n` | 4 | five slots in flash (section 2); `recall` makes the slot's range the analyser's own sweep |

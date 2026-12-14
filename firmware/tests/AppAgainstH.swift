@@ -47,6 +47,10 @@ struct AppAgainstH {
         equal(vna.identity.deviceCalibrationProblem(slot: nil), nil)
         equal(vna.identity.deviceCalibrationProblem(slot: 0) == nil, image >= 4, "a slot refused before image 4")
         equal(try vna.batteryVolts(), 4.012)
+        check(vna.identity.kind.hasPointAveraging, "averaging on the analyser")
+        try vna.setPointAveraging(4)
+        equal(try shell.command("avg", timeout: 3), ["4"])
+        try vna.setPointAveraging(1)
 
         // A raw scan: an H's small raw readings, its points where the app asked.
         let range = SweepPlan.Segment(start: 200_000_000, stop: 800_000_000, points: 101)

@@ -198,6 +198,14 @@ class Image3(Served):
         self.assertEqual(self.lines("dut restarts"), ["2 1"])
         self.assertEqual(self.lines("reset now"), ["usage: reset [dfu]"])
 
+    def test_avg(self):
+        self.assertEqual(self.lines("avg"), ["1"])
+        self.assertEqual(self.lines("avg 8"), [])
+        self.assertEqual(self.lines("avg"), ["8"])
+        for bad in ("avg 0", "avg 17", "avg x"):
+            self.assertEqual(self.lines(bad), ["usage: avg [1-16]"], bad)
+        self.lines("avg 1")
+
     def test_vbat_and_serial(self):
         self.assertEqual(self.lines("vbat"), ["4012 mV"])
         self.assertEqual(len(self.lines("SN")[0]), 24)
@@ -430,6 +438,9 @@ class VnaPy(Served):
         self.assertIsNone(v.open_firmware_image, "none of the F V2's open-firmware commands")
         self.assertTrue(v.has_device_isolation)
         self.assertAlmostEqual(v.battery_volts(), 4.012)
+        v.set_point_averaging(4)
+        self.assertEqual(v.command("avg"), ["4"])
+        v.set_point_averaging(1)
 
     def test_sweeps(self):
         s = self.vna.sweep(100e6, 900e6, 201, raw=True)

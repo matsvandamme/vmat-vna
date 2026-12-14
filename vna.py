@@ -547,7 +547,9 @@ class NanoVNA:
         """Measure each point n times (1 to 16) and average it on the analyser: the open firmware
         from image 3. The analyser forgets it at power-off."""
         image = self.open_firmware_image
-        if image is None or image < 3:
+        if self.open_h and (self.open_h_image or 0) >= 2:
+            pass  # the H's open firmware: each reading over n blocks of its detector
+        elif image is None or image < 3:
             raise DeviceRefused("this firmware doesn't average points on the analyser (the open firmware does, from image 3)")
         if not 1 <= int(n) <= 16:
             raise ValueError("point averaging takes 1 to 16")

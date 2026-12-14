@@ -32,6 +32,8 @@ static bool si_ok, codec_ok, i2s_ok;
 /* Two halves of 48 stereo frames: the DMA fills one while the other is read. */
 static int16_t rx[2 * 2 * DSP_H_SAMPLES];
 static volatile int wait_blocks;
+/* The blocks a reading takes in (`avg`): the last ones of its wait, summed. */
+static volatile int avg_blocks = 1;
 static struct dsp_h_acc acc;
 static volatile uint32_t blocks_seen;
 
@@ -46,7 +48,7 @@ void dma1_channel4_7_dma2_channel3_5_isr(void)
     if (!half) return;
     blocks_seen++;
     if (wait_blocks > 0) {
-        if (wait_blocks == 1) dsp_h_block(half, &acc);
+        if (wait_blocks <= avg_blocks) dsp_h_block(half, &acc);
         wait_blocks--;
     }
 }
@@ -115,9 +117,10 @@ static void i2s_pins(void)
     gpio_set_af(GPIOB, GPIO_AF0, GPIO12 | GPIO13 | GPIO15);
 }
 
-/* One reading: the detector over the last of `blocks` blocks. */
+/* One reading: `blocks` blocks of waiting, then the detector over `avg` blocks more, summed. */
 static bool capture(uint32_t blocks, float out[2])
 {
+    blocks += (uint32_t)avg_blocks - 1;
     /* An overrun or a frame error since the last reading: the channels may have slipped. */
     if (SPI_SR(SPI2) & (SPI_SR_OVR | SR_FRE)) {
         if (!i2s_restart()) {
@@ -146,6 +149,12 @@ static const uint8_t gains[6][2] = {{5, 5}, {42, 40}, {52, 50}, {80, 78}, {90, 8
 static int gain_stretch = -1;
 static uint32_t settle = 2;
 
+uint32_t h_avg_blocks(uint32_t set)
+{
+    if (set >= 1 && set <= 16) avg_blocks = (int)set;
+    return (uint32_t)avg_blocks;
+}
+
 uint32_t h_settle_blocks(uint32_t set)
 {
     if (set) settle = set;
@@ -173,6 +182,14 @@ static void bring_up(void)
     }
 }
 
+#endif
+
+#if IMAGE < 2
+uint32_t h_avg_blocks(uint32_t set)
+{
+    (void)set;
+    return 1;
+}
 #endif
 
 int h_measure(uint32_t freq, float s11[2], float s21[2])

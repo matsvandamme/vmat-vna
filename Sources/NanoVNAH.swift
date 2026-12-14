@@ -188,7 +188,13 @@ final class NanoVNAH: VNADevice {
     }
 
     func setPointAveraging(_ n: Int) throws {
-        throw VNAError.refused("The NanoVNA-H doesn't average points on the analyser")
+        // The H's open firmware averages each reading over n blocks of its detector (`avg`).
+        guard firmware == .open, identity.kind.hasPointAveraging else {
+            throw VNAError.refused("The NanoVNA-H doesn't average points on the analyser (its open firmware does)")
+        }
+        guard FirmwareKind.pointAveragingChoices.contains(n) else { throw VNAError.refused("Averaging takes 1, 2, 4, 8 or 16") }
+        let reply = try shell.command("avg \(n)", timeout: 3)
+        if let problem = reply.first { throw VNAError.refused(problem) }
     }
 
     func resetCalibration() throws {

@@ -18,6 +18,14 @@ bool (*h_stub_stop_hook)(void);
 
 static uint32_t settle = 2;
 
+static uint32_t avg = 1;
+
+uint32_t h_avg_blocks(uint32_t set)
+{
+    if (set >= 1 && set <= 16) avg = set;
+    return avg;
+}
+
 uint32_t h_settle_blocks(uint32_t set)
 {
     if (set) settle = set;

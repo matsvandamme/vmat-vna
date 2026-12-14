@@ -459,6 +459,22 @@ static void cmd_resume(int argc, char **argv)
     paused = false;
 }
 
+/* `avg [1-16]`: each reading averaged over that many blocks of 48 samples (1 ms each), as the
+ * F V2's open firmware's `avg`; without a number it prints it. */
+static void cmd_avg(int argc, char **argv)
+{
+    uint32_t v = 0;
+    if (argc > 1 || (argc == 1 && (!parse_u32(argv[0], &v) || v < 1 || v > 16))) {
+        out_line("usage: avg [1-16]");
+        return;
+    }
+    uint32_t now = h_avg_blocks(v);
+    if (argc == 0) {
+        out_u32(now);
+        out_crlf();
+    }
+}
+
 static void cmd_settle(int argc, char **argv)
 {
     uint32_t v = 0;
@@ -650,6 +666,7 @@ const struct shell_cmd h_commands[] = {
     {"pause", "usage: pause", cmd_pause},
     {"resume", "usage: resume", cmd_resume},
     {"settle", "usage: settle [blocks of 1 ms]", cmd_settle},
+    {"avg", "usage: avg [1-16]: blocks averaged per reading", cmd_avg},
 #endif
 #if IMAGE >= 3
     {"cal", "usage: cal [load|open|short|thru|isoln|done|reset|on|off]", cmd_cal},

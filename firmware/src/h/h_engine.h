@@ -20,6 +20,9 @@ int h_measure(uint32_t freq, float s11[2], float s21[2]);
 /* The waits after a change of frequency and before the transmission reading, in 1 ms blocks of
  * 48 samples: sets them when `set` isn't 0; returns them. */
 uint32_t h_settle_blocks(uint32_t set);
+/* The blocks each reading is averaged over, 1 to 16 (`avg`): sets them when `set` is in range;
+ * returns them. Each one is 1 ms more a reading, two readings a point. */
+uint32_t h_avg_blocks(uint32_t set);
 /* Which chips answer on I2C, as text ("si5351 ok, tlv320aic3204 ok"). */
 void h_hw_report(char *out, size_t n);
 

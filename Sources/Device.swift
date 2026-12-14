@@ -75,8 +75,8 @@ struct FirmwareKind: Equatable {
     /// Save slots for it: the stock firmware, and the open firmware from image 4 (the H's too).
     var hasSlots: Bool { (hOpenImage ?? openImage).map { $0 >= 4 } ?? true }
     /// Each point measured several times and averaged on the analyser (`avg`): the open firmware
-    /// from image 3.
-    var hasPointAveraging: Bool { (openImage ?? 0) >= 3 }
+    /// from image 3, the H's from image 2.
+    var hasPointAveraging: Bool { (openImage ?? 0) >= 3 || (hOpenImage ?? 0) >= 2 }
     static let pointAveragingChoices = [1, 2, 4, 8, 16]
     /// A scan stops part-way on a Ctrl-C: the open firmware from 0.4.1. The stock firmware
     /// finishes every scan it starts.
