@@ -322,6 +322,9 @@ void board_init(void)
     rcc_periph_clock_enable(RCC_GPIOA);
     rcc_periph_clock_enable(RCC_GPIOB);
     rcc_periph_clock_enable(RCC_GPIOC);
+    /* The debug unit's clock, so its ID register (info's MCU line, and the flash writer's check of
+     * the chip) reads whether or not a debugger is attached. */
+    rcc_periph_clock_enable(RCC_DBGMCU);
 
     /* The jog switch: inputs with pull-downs, high while held. */
     gpio_mode_setup(GPIOA, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, GPIO1 | GPIO2 | GPIO3);
