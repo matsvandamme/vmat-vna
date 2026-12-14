@@ -204,6 +204,26 @@ static uint16_t cal_points;
 /* After `cal done` the arrays hold e00, e11, delta, et, ex, in this order. */
 enum { T_E00, T_E11, T_DELTA, T_ET, T_EX };
 
+/* What changed the calibration and when, the last 16 changes since the start (`diag cal`). The
+ * state after each: the standards taken, worked out, applied. */
+enum { EV_MEASURE, EV_TAKEN, EV_STOPPED, EV_FAILED, EV_DONE, EV_RESET, EV_ON, EV_OFF, EV_RECALL, EV_SAVE };
+static const char *const ev_names[] = {"measure", "taken", "stopped", "failed", "done", "reset", "on", "off", "recall", "save"};
+static struct {
+    uint32_t ms;
+    uint8_t what, arg, taken, state;
+} cal_log[16];
+static uint16_t cal_logged;
+
+static void log_cal(int what, int arg)
+{
+    cal_log[cal_logged % 16].ms = h_millis();
+    cal_log[cal_logged % 16].what = (uint8_t)what;
+    cal_log[cal_logged % 16].arg = (uint8_t)arg;
+    cal_log[cal_logged % 16].taken = cal_taken;
+    cal_log[cal_logged % 16].state = (uint8_t)(cal_solved | cal_applied << 1);
+    cal_logged++;
+}
+
 static struct cplx cx(const float v[2]) { return (struct cplx){v[0], v[1]}; }
 
 /* The terms at f, interpolated between the calibration's points; false outside its range. */
@@ -354,6 +374,7 @@ void commands_h_cal_switch(bool on)
 {
     if (cal_solved) cal_applied = on;
     own_next = 0;
+    log_cal(on ? EV_ON : EV_OFF, 1);
 }
 
 void commands_h_shown(struct h_shown *out)
@@ -522,8 +543,26 @@ static void cmd_diag(int argc, char **argv)
         h_diag_codec();
     } else if (argc == 2 && strcmp(argv[0], "levels") == 0) {
         h_diag_levels((uint32_t)strtoul(argv[1], 0, 10));
+#if IMAGE >= 3
+    } else if (argc == 1 && strcmp(argv[0], "cal") == 0) {
+        /* "ms what arg: taken solved applied", oldest first. */
+        for (uint16_t i = cal_logged > 16 ? cal_logged - 16 : 0; i < cal_logged; i++) {
+            out_u32(cal_log[i % 16].ms);
+            out_char(' ');
+            out_str(ev_names[cal_log[i % 16].what]);
+            out_char(' ');
+            out_u32(cal_log[i % 16].arg);
+            out_str(": ");
+            out_u32(cal_log[i % 16].taken);
+            out_char(' ');
+            out_u32(cal_log[i % 16].state & 1);
+            out_char(' ');
+            out_u32(cal_log[i % 16].state >> 1);
+            out_crlf();
+        }
+#endif
     } else {
-        out_line("usage: diag fault|stall|levels {Hz}|codec");
+        out_line("usage: diag fault|stall|levels {Hz}|codec|cal");
     }
 }
 
@@ -686,32 +725,45 @@ const char *commands_h_cal_done(void)
     }
     cal_solved = cal_applied = true;
     cal_slot = -1;
+    log_cal(EV_DONE, 0);
     screen_h_changed();
     return 0;
 }
 
 int commands_h_cal_measure(int k, bool (*progress)(uint16_t done, uint16_t total))
 {
+    log_cal(EV_MEASURE, k);
     if (cal_solved) {
         /* Measuring again after `cal done` starts a new calibration. */
         cal_solved = cal_applied = false;
         cal_taken = 0;
     }
-    if (cal_taken && (cal_start != sweep_start || cal_stop != sweep_stop || cal_points != sweep_points)) return 3;
+    if (cal_taken && (cal_start != sweep_start || cal_stop != sweep_stop || cal_points != sweep_points)) {
+        log_cal(EV_FAILED, 3);
+        return 3;
+    }
     cal_start = sweep_start;
     cal_stop = sweep_stop;
     cal_points = sweep_points;
     h_measure_fresh();
     for (uint16_t i = 0; i < cal_points; i++) {
         float s11[2], s21[2];
-        if (h_measure(point_hz(cal_start, cal_stop, cal_points, i), s11, s21) != 0) return 1;
+        if (h_measure(point_hz(cal_start, cal_stop, cal_points, i), s11, s21) != 0) {
+            log_cal(EV_FAILED, 1);
+            return 1;
+        }
         const float *v = (k == CAL_THRU || k == CAL_ISOLN) ? s21 : s11;
         cal[k][i][0] = v[0];
         cal[k][i][1] = v[1];
-        if (h_stop_requested()) return 2;
-        if (progress && progress((uint16_t)(i + 1), cal_points)) return 2;  /* stopped from the screen */
+        /* Stopped (the point it stopped after, to 255): by the host, or from the screen. */
+        bool host = h_stop_requested();
+        if (host || (progress && progress((uint16_t)(i + 1), cal_points))) {
+            log_cal(EV_STOPPED, i < 255 ? i : 255);
+            return 2;
+        }
     }
     cal_taken |= (uint8_t)(1u << k);
+    log_cal(EV_TAKEN, k);
     screen_h_changed();
     return 0;
 }
@@ -725,6 +777,7 @@ void commands_h_cal_reset(void)
 {
     cal_taken = 0;
     cal_solved = cal_applied = false;
+    log_cal(EV_RESET, 0);
     screen_h_changed();
 }
 
@@ -759,8 +812,10 @@ static void cmd_cal(int argc, char **argv)
     } else if (strcmp(argv[0], "on") == 0) {
         if (cal_solved) cal_applied = true;
         else out_line("cal on: no calibration to switch on");
+        log_cal(EV_ON, 0);
     } else if (strcmp(argv[0], "off") == 0) {
         cal_applied = false;
+        log_cal(EV_OFF, 0);
     } else {
         goto usage;
     }
@@ -785,6 +840,7 @@ const char *commands_h_save(int n)
     struct slot_h_cal c = {cal_start, cal_stop, cal_points, cal_taken, cal_applied, cal};
     const char *why = slots_h_save(n, &c);
     if (!why) cal_slot = (int8_t)n;
+    log_cal(EV_SAVE, why ? 0x80 | n : n);
     return why;
 }
 
@@ -819,7 +875,10 @@ int commands_h_recall(int n)
     /* Read into the arrays only once it is known whole: a damaged slot leaves the one in use. */
     struct slot_h_cal c = {0, 0, 0, 0, false, cal};
     int r = slots_h_load(n, &c);
-    if (r) return r;
+    if (r) {
+        log_cal(EV_RECALL, 0x80 | n);
+        return r;
+    }
     cal_start = c.start;
     cal_stop = c.stop;
     cal_points = c.points;
@@ -833,6 +892,7 @@ int commands_h_recall(int n)
 #if IMAGE >= 5
     own_next = 0;
 #endif
+    log_cal(EV_RECALL, n);
     screen_h_changed();
     return 0;
 }
@@ -1148,7 +1208,7 @@ const struct shell_cmd h_commands[] = {
     {"SN", "usage: MCU unique ID", cmd_sn},
     {"vbat", "usage: battery voltage in mV", cmd_vbat},
     {"reset", "usage: reset [dfu]", cmd_reset},
-    {"diag", "usage: diag fault|stall: test the watchdog (either restarts the analyser)", cmd_diag},
+    {"diag", "usage: diag fault|stall|levels {Hz}|codec|cal: the watchdog (fault, stall restart it), the receiver, the calibration's last changes", cmd_diag},
     {"capture", "usage: capture: the screen, 320 x 240 RGB565, high byte first", cmd_capture},
 #if IMAGE >= 2
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},

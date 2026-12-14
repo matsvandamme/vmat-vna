@@ -530,6 +530,10 @@ class SweepScreen(Screen):
         self.talk("dut stopafter 10\r")
         keys("push")  # Measure, stopped after 10 points
         self.assertEqual(self.lines("cal"), ["none"])
+        log = [line.split(" ", 1)[1] for line in self.lines("diag cal")]
+        self.assertEqual(log[-2][:10], "measure 1:", "the log: open begun")
+        self.assertRegex(log[-1], r"^stopped [0-9]+: 0 0 0$", "then stopped part-way, nothing taken")
+        self.assertLess(int(log[-1].split()[1][:-1]), 100)
         self.assertTrue(self.has(self.screen(), (212, 0, 320, 228), FACE), "the Calibrate panel again")
         for dut, downs in (("open", 0), ("short", 1), ("load", 2), ("thru", 3)):
             self.talk(f"dut {dut}\r")
