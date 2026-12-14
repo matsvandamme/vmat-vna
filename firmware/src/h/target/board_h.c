@@ -128,12 +128,29 @@ static void end_run(uint32_t why, const uint32_t *frame)
     kept.sum = end_sum(&kept);
 }
 
+/* The jog switch, read every tick and taken as changed once steady for 20 ms: the presses and
+ * releases are kept until the main loop takes them, so none is lost while it is busy (a long
+ * drawing). */
+static volatile uint8_t jog_state, jog_pressed, jog_released;
+static volatile uint32_t push_down_at;
+static uint8_t jog_raw, jog_steady;
+
 __attribute__((used)) void h_tick(const uint32_t *frame)
 {
     ticks++;
     if (armed && ticks - fed > STALL_MS) {
         end_run(END_STALL, frame);
         scb_reset_system();
+    }
+    uint8_t raw = (uint8_t)((GPIOA_IDR >> 1) & 7);
+    if (raw != jog_raw) {
+        jog_raw = raw;
+        jog_steady = 0;
+    } else if (jog_steady < 20 && ++jog_steady == 20 && raw != jog_state) {
+        jog_pressed |= (uint8_t)(raw & ~jog_state);
+        jog_released |= (uint8_t)(jog_state & ~raw);
+        if (raw & ~jog_state & JOG_PUSH) push_down_at = ticks;
+        jog_state = raw;
     }
 }
 
@@ -260,7 +277,19 @@ void delay_us(uint32_t us)
     }
 }
 
-uint8_t board_jog(void) { return (uint8_t)((gpio_port_read(GPIOA) >> 1) & 7); }
+uint8_t board_jog(void) { return jog_state; }
+
+uint8_t board_jog_take(uint8_t *released)
+{
+    cm_disable_interrupts();
+    uint8_t p = jog_pressed;
+    *released = jog_released;
+    jog_pressed = jog_released = 0;
+    cm_enable_interrupts();
+    return p;
+}
+
+uint32_t board_push_held_ms(void) { return (jog_state & JOG_PUSH) ? ticks - push_down_at : 0; }
 
 void board_led(bool on)
 {

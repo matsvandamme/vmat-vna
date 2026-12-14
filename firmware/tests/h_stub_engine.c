@@ -143,6 +143,7 @@ void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 }
 
 bool h_host_connected(void) { return true; }
+void h_feed(void) {}
 
 extern void out_write(const char *s, size_t n);
 

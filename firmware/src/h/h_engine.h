@@ -51,6 +51,8 @@ void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 /* The whole screen to the host as hugen79's `capture` sends it: 320 x 240 RGB565, high byte
  * first, row by row, nothing else. */
 void h_screen_capture(void);
+/* The watchdog fed, from a long drawing (the sweep screen's columns). */
+void h_feed(void);
 /* Whether a host has the USB port open (configured). */
 bool h_host_connected(void);
 

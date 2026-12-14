@@ -340,6 +340,15 @@ static void cmd_info(int argc, char **argv)
     out_str("Chips:        ");
     out_line(hw);
 #endif
+#if IMAGE >= 5
+    uint32_t sweep_ms, smith_ms;
+    screen_h_draw_times(&sweep_ms, &smith_ms);
+    out_str("Drawing:      sweep screen ");
+    out_u32(sweep_ms);
+    out_str(" ms, Smith chart ");
+    out_u32(smith_ms);
+    out_line(" ms (the last of each)");
+#endif
 }
 
 static void cmd_sn(int argc, char **argv)
@@ -511,8 +520,9 @@ static void cmd_avg(int argc, char **argv)
 static void cmd_settle(int argc, char **argv)
 {
     uint32_t v = 0;
-    if (argc > 1 || (argc == 1 && (!parse_u32(argv[0], &v) || v < 1 || v > 50))) {
-        out_line("usage: settle [blocks of 1 ms, 1 to 50]");
+    /* At least 2: with 1, the first block averaged could be from before the frequency changed. */
+    if (argc > 1 || (argc == 1 && (!parse_u32(argv[0], &v) || v < 2 || v > 50))) {
+        out_line("usage: settle [blocks of 1 ms, 2 to 50]");
         return;
     }
     out_u32(h_settle_blocks(v));

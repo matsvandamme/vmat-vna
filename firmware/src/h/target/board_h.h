@@ -16,11 +16,16 @@ void delay_ms(uint32_t ms);
 /* Busy wait of at least `us` microseconds at 48 MHz. */
 void delay_us(uint32_t us);
 
-/* The jog switch: bit 0 down (PA1), bit 1 push (PA2), bit 2 up (PA3), set while held. */
+/* The jog switch: bit 0 down (PA1), bit 1 push (PA2), bit 2 up (PA3), set while held, read by the
+ * 1 ms tick. */
 #define JOG_DOWN 1
 #define JOG_PUSH 2
 #define JOG_UP 4
-uint8_t board_jog(void);
+uint8_t board_jog(void);  /* steady for 20 ms */
+/* The presses since the last call (and in *released the releases), taken. */
+uint8_t board_jog_take(uint8_t *released);
+/* How long the push has been held, in ms (0: it isn't). */
+uint32_t board_push_held_ms(void);
 
 void board_led(bool on);
 

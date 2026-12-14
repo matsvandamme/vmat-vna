@@ -148,6 +148,13 @@ enum { VIEW_SWEEP, VIEW_SMITH, VIEW_STATUS, VIEWS };
 static int view;
 static uint32_t plotted_serial;
 static bool plotted;
+static uint32_t draw_ms[2];  /* the last drawing of the sweep screen and of the Smith chart */
+
+void screen_h_draw_times(uint32_t *sweep_ms, uint32_t *smith_ms)
+{
+    *sweep_ms = draw_ms[0];
+    *smith_ms = draw_ms[1];
+}
 
 void screen_h_redraw(void)
 {
@@ -170,8 +177,10 @@ static bool plot_screen(void)
     if (view == VIEW_STATUS || s.n < 2) return false;
     if (!plotted || s.serial != plotted_serial) {
         if (!plotted) h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);  /* from another screen */
+        uint32_t t0 = h_millis();
         if (view == VIEW_SMITH) plot_h_draw_smith();
         else plot_h_draw();
+        draw_ms[view == VIEW_SMITH] = h_millis() - t0;
         plotted = true;
         plotted_serial = s.serial;
         shown.valid = false;  /* the status screen drawn whole when it comes back */

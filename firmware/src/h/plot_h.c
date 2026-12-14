@@ -176,6 +176,7 @@ void plot_h_draw(void)
     for (int c = 0; c < WIDTH; c++) {
         column(c, S11_TOP, S11_H, 25, row_a, s.n, S11_COLOR, mark_c);
         column(c, SWR_TOP, SWR_H, 22, row_b, s.n, SWR_COLOR, mark_c);
+        h_feed();
     }
 
     /* The marker's readout: frequency, SWR, impedance. */
@@ -206,25 +207,26 @@ void plot_h_draw(void)
 
 /* A circle (centre cx, cy, radius r, in pixels) where it crosses column c: marked in px (the
  * chart's rows, top first), only inside the chart when `clip`. */
-static void circle_column(uint16_t *px, int c, double cx, double cy, double r, uint16_t color, bool clip)
+/* In float, not double: the Cortex-M0 has no floating point, and this runs for every column. */
+static void circle_column(uint16_t *px, int c, float cx, float cy, float r, uint16_t color, bool clip)
 {
-    double xl = c - 0.5, xr = c + 0.5;
+    float xl = c - 0.5f, xr = c + 0.5f;
     if (xr < cx - r || xl > cx + r) return;
-    double lo = r, hi = 0;  /* the span of heights above (and below) the centre in this column */
-    double edges[2] = {xl, xr};
+    float lo = r, hi = 0;  /* the span of heights above (and below) the centre in this column */
+    float edges[2] = {xl, xr};
     for (int e = 0; e < 2; e++) {
-        double d = edges[e] - cx;
+        float d = edges[e] - cx;
         if (d < -r || d > r) {
             lo = 0;  /* the column holds the circle's side */
             continue;
         }
-        double h = sqrt(r * r - d * d);
+        float h = sqrtf(r * r - d * d);
         if (h < lo) lo = h;
         if (h > hi) hi = h;
     }
     if (cx >= xl && cx <= xr) hi = r;
     for (int half = -1; half <= 1; half += 2) {
-        int y0 = (int)lround(cy + half * lo), y1 = (int)lround(cy + half * hi);
+        int y0 = (int)lroundf(cy + half * lo), y1 = (int)lroundf(cy + half * hi);
         if (y0 > y1) {
             int t = y0;
             y0 = y1;
@@ -245,24 +247,26 @@ static void smith_column(int c, uint16_t n, int mark)
     uint16_t px[2 * SR + 1];
     for (int i = 0; i <= 2 * SR; i++) px[i] = BG;
     if (c - SX >= -SR && c - SX <= SR) px[SR] = GRID;  /* the real axis */
-    static const double values[] = {0.2, 0.5, 1, 2, 5};
+    static const float values[] = {0.2f, 0.5f, 1, 2, 5};
     for (int k = 0; k < 5; k++) {
-        double v = values[k];
+        float v = values[k];
         circle_column(px, c, SX + SR * v / (1 + v), SY, SR / (1 + v), GRID, false);  /* resistance v */
         circle_column(px, c, SX + SR, SY - SR / v, SR / v, GRID, true);              /* reactance +v */
         circle_column(px, c, SX + SR, SY + SR / v, SR / v, GRID, true);              /* and -v */
     }
-    circle_column(px, c, SX, SY, SR / 3.0, SWR2_COLOR, false);  /* SWR 2: |G| = 1/3 */
+    circle_column(px, c, SX, SY, SR / 3.0f, SWR2_COLOR, false);  /* SWR 2: |G| = 1/3 */
     circle_column(px, c, SX, SY, SR, EDGE, false);
     /* The trace: each stretch between two points where it crosses this column. */
     for (uint16_t i = 0; i + 1 < n; i++) {
-        double x0 = row_a[i] / 16.0, y0 = row_b[i] / 16.0, x1 = row_a[i + 1] / 16.0, y1 = row_b[i + 1] / 16.0;
-        double a = x0 < x1 ? x0 : x1, b = x0 < x1 ? x1 : x0;
-        if (b < c - 0.5 || a > c + 0.5) continue;
-        double from = a > c - 0.5 ? a : c - 0.5, to = b < c + 0.5 ? b : c + 0.5;
-        double ya = x1 == x0 ? y0 : y0 + (y1 - y0) * (from - x0) / (x1 - x0);
-        double yb = x1 == x0 ? y1 : y0 + (y1 - y0) * (to - x0) / (x1 - x0);
-        int lo = (int)lround(ya < yb ? ya : yb), hi = (int)lround(ya < yb ? yb : ya) + 1;
+        /* Integers first: most stretches are nowhere near this column. */
+        int32_t ia = row_a[i] < row_a[i + 1] ? row_a[i] : row_a[i + 1], ib = row_a[i] < row_a[i + 1] ? row_a[i + 1] : row_a[i];
+        if (ib < c * 16 - 8 || ia > c * 16 + 8) continue;
+        float x0 = row_a[i] / 16.0f, y0 = row_b[i] / 16.0f, x1 = row_a[i + 1] / 16.0f, y1 = row_b[i + 1] / 16.0f;
+        float a = x0 < x1 ? x0 : x1, b = x0 < x1 ? x1 : x0;
+        float from = a > c - 0.5f ? a : c - 0.5f, to = b < c + 0.5f ? b : c + 0.5f;
+        float ya = x1 == x0 ? y0 : y0 + (y1 - y0) * (from - x0) / (x1 - x0);
+        float yb = x1 == x0 ? y1 : y0 + (y1 - y0) * (to - x0) / (x1 - x0);
+        int lo = (int)lroundf(ya < yb ? ya : yb), hi = (int)lroundf(ya < yb ? yb : ya) + 1;
         for (int y = lo; y <= hi; y++) {
             int k = y - (SY - SR);
             if (k >= 0 && k <= 2 * SR) px[k] = S11_COLOR;
@@ -309,7 +313,10 @@ void plot_h_draw_smith(void)
     h_screen_fill(SX + SR + 1, SY - SR, H_SCREEN_W - (SX + SR + 1), 2 * SR + 1, BG);
     h_screen_fill(0, SY + SR + 1, H_SCREEN_W, H_SCREEN_H - (SY + SR + 1), BG);
     if (SX - SR > 0) h_screen_fill(0, SY - SR, SX - SR, 2 * SR + 1, BG);
-    for (int c = SX - SR; c <= SX + SR; c++) smith_column(c, s.n, marker);
+    for (int c = SX - SR; c <= SX + SR; c++) {
+        smith_column(c, s.n, marker);
+        h_feed();
+    }
 
     char b[LINE];
     double f = s.start + (double)(s.stop - s.start) * marker / (s.n - 1), r, x;

@@ -25,8 +25,6 @@ int main(void)
     uint32_t beat = millis();
 #if IMAGE >= 5
     uint32_t last_byte = 0;
-    uint8_t jog_was = board_jog();
-    uint32_t jog_at = 0, push_at = 0;
     bool push_long = false;
 #endif
     for (;;) {
@@ -42,26 +40,18 @@ int main(void)
             watchdog_stage(STAGE("OWN "));
             commands_h_own_step();
         }
-        /* The jog switch (each change 50 ms settled). In the menu: up, down, push. Otherwise a
-         * short push, the next screen; held 0.8 s, the menu. */
-        uint8_t jog = board_jog();
-        if (jog != jog_was && millis() - jog_at > 50) {
-            bool pressed = (jog & JOG_PUSH) && !(jog_was & JOG_PUSH), released = !(jog & JOG_PUSH) && (jog_was & JOG_PUSH);
-            if (menu_h_open()) {
-                if ((jog & JOG_UP) && !(jog_was & JOG_UP)) menu_h_key(MENU_UP);
-                if ((jog & JOG_DOWN) && !(jog_was & JOG_DOWN)) menu_h_key(MENU_DOWN);
-                if (released && !push_long) menu_h_key(MENU_PUSH);
-            } else if (released && !push_long) {
-                screen_h_toggle();
-            }
-            if (pressed) {
-                push_at = millis();
-                push_long = false;
-            }
-            jog_was = jog;
-            jog_at = millis();
+        /* The jog switch (read by the tick, nothing lost while a drawing runs). In the menu: up,
+         * down, push. Otherwise a short push, the next screen; held 0.8 s, the menu. */
+        uint8_t released, pressed = board_jog_take(&released);
+        if (pressed & JOG_PUSH) push_long = false;  /* a new press, before its release is looked at */
+        if (menu_h_open()) {
+            if (pressed & JOG_UP) menu_h_key(MENU_UP);
+            if (pressed & JOG_DOWN) menu_h_key(MENU_DOWN);
+            if ((released & JOG_PUSH) && !push_long) menu_h_key(MENU_PUSH);
+        } else if ((released & JOG_PUSH) && !push_long) {
+            screen_h_toggle();
         }
-        if ((jog_was & JOG_PUSH) && !push_long && millis() - push_at > 800) {
+        if (!push_long && board_push_held_ms() > 800) {
             push_long = true;  /* its release does nothing more */
             if (!menu_h_open()) menu_h_show();
         }

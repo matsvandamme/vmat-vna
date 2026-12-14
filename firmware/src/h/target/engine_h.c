@@ -45,8 +45,9 @@ void dma1_channel4_7_dma2_channel3_5_isr(void)
     const int16_t *half = 0;
     if (isr & DMA_ISR_HTIF(DMA_CHANNEL4)) half = rx;
     if (isr & DMA_ISR_TCIF(DMA_CHANNEL4)) half = rx + 2 * DSP_H_SAMPLES;
-    /* Only the flags seen: one that comes after the read stays for the next interrupt. */
-    DMA1_IFCR = isr & (DMA_ISR_HTIF(DMA_CHANNEL4) | DMA_ISR_TCIF(DMA_CHANNEL4) | DMA_ISR_GIF(DMA_CHANNEL4) | DMA_ISR_TEIF(DMA_CHANNEL4));
+    /* Only the flags seen: one that comes after the read stays for the next interrupt. Not the
+     * global flag: on the F0 clearing it clears the others with it. */
+    DMA1_IFCR = isr & (DMA_ISR_HTIF(DMA_CHANNEL4) | DMA_ISR_TCIF(DMA_CHANNEL4) | DMA_ISR_TEIF(DMA_CHANNEL4));
     if (!half) return;
     blocks_seen++;
     if (wait_blocks > 0) {
@@ -316,6 +317,7 @@ void h_restart(bool dfu)
 void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) { lcd_h_fill(x, y, w, h, color); }
 void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px) { lcd_h_blit(x, y, w, h, px); }
 bool h_host_connected(void) { return usb_cdc_configured(); }
+void h_feed(void) { watchdog_feed(); }
 
 void h_screen_capture(void)
 {
