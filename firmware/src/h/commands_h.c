@@ -36,7 +36,7 @@ static uint32_t scans;
 static float shown[H_MAX_POINTS][2];
 static uint16_t shown_n, own_next;
 static uint32_t shown_start, shown_stop, shown_serial;
-static bool shown_corrected, shown_outside, own_outside;
+static bool shown_corrected, shown_outside, own_outside, own_corrected;
 #endif
 
 /* Scan output mask bits, as DiSlord's firmware has them. 16 and 32 (its electrical delay and S21
@@ -187,11 +187,17 @@ static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
 bool commands_h_own_step(void)
 {
     if (paused) return false;
-    if (own_next == 0) own_outside = false;
+    /* The sweep or the correction changed under it: from its start again, so a sweep shown is
+     * all of one range and all corrected or all raw. */
+    if (own_next >= sweep_points || (own_next && own_corrected != cal_applied)) own_next = 0;
+    if (own_next == 0) {
+        own_outside = false;
+        own_corrected = cal_applied;  /* as its points are measured, not as it ends */
+    }
     uint32_t f = point_hz(sweep_start, sweep_stop, sweep_points, own_next);
     float s11[2], s21[2];
     if (h_measure(f, s11, s21) != 0) return false;
-    if (cal_applied) {
+    if (own_corrected) {
         if (f < cal_start || f > cal_stop) own_outside = true;
         correct(f, s11, s21);
     }
@@ -208,7 +214,7 @@ bool commands_h_own_step(void)
     shown_n = sweep_points;
     shown_start = sweep_start;
     shown_stop = sweep_stop;
-    shown_corrected = cal_applied;
+    shown_corrected = own_corrected;
     shown_outside = own_outside;
     shown_serial++;
     own_next = 0;
@@ -380,6 +386,9 @@ static void cmd_sweep(int argc, char **argv)
     sweep_start = v[0];
     sweep_stop = v[1];
     sweep_points = (uint16_t)v[2];
+#if IMAGE >= 5
+    own_next = 0;  /* the own sweep begins again on the new one */
+#endif
     return;
 usage:
     out_line("usage: sweep {start(Hz)} [stop(Hz)] [points]");
@@ -618,6 +627,9 @@ static void cmd_recall(int argc, char **argv)
     sweep_start = c.start;
     sweep_stop = c.stop;
     sweep_points = c.points;
+#if IMAGE >= 5
+    own_next = 0;
+#endif
     screen_h_changed();
 }
 #endif

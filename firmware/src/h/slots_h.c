@@ -55,7 +55,10 @@ const char *slots_h_save(int n, const struct slot_h_cal *c)
     if (c->points < 1 || c->points > H_MAX_POINTS) return "no calibration to keep";
     struct header h = {SLOT_MAGIC, SLOT_VERSION, c->start, c->stop, c->points, c->taken, c->applied ? 1 : 0, 0};
     h.crc = terms_crc(slots_h_crc32(0, (const uint8_t *)&h, offsetof(struct header, crc)), c);
-    for (int p = SLOT_PAGES - 1; p >= 0; p--) {
+    /* The pages it needs (two for 101 points), last to first. */
+    uint32_t bytes = sizeof h + 5u * c->points * 2 * sizeof(float);
+    int pages = (int)((bytes + H_FLASH_PAGE - 1) / H_FLASH_PAGE);
+    for (int p = pages - 1; p >= 0; p--) {
         for (uint32_t i = 0; i < H_FLASH_PAGE; i++) page[i] = byte_at(&h, c, (uint32_t)p * H_FLASH_PAGE + i);
         const char *why = h_flash_write_page(slot_addr(n) + (uint32_t)p * H_FLASH_PAGE, page);
         if (why) return why;

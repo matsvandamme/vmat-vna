@@ -84,11 +84,21 @@ static void column(int c, int top, int h, int division, const int16_t *rows, uin
     h_screen_blit((uint16_t)(LEFT + c), (uint16_t)top, 1, (uint16_t)h, px);
 }
 
+#define LINE 64  /* a line's buffer: 40 characters fit the screen; the rest is cut */
+
 static size_t put(char *b, size_t at, const char *s)
 {
-    while (*s) b[at++] = *s++;
+    while (*s && at + 1 < LINE) b[at++] = *s++;
     b[at] = 0;
     return at;
+}
+
+/* A number into b at `at`, as fmt_fixed writes it, only if it fits. */
+static size_t put_fixed(char *b, size_t at, double v, int decimals)
+{
+    char t[24];
+    t[fmt_fixed(t, v, decimals)] = 0;
+    return put(b, at, t);
 }
 
 void plot_h_draw(void)
@@ -111,12 +121,12 @@ void plot_h_draw(void)
     int mark_c = s.n > 1 ? (int)lround((double)marker * (WIDTH - 1) / (s.n - 1)) : -1;
 
     /* The header: range, points, corrected or raw. */
-    char b[48];
-    size_t k = fmt_fixed(b, s.start / 1e6, 3);
+    char b[LINE];
+    size_t k = put_fixed(b, 0, s.start / 1e6, 3);
     k = put(b, k, " - ");
-    k += fmt_fixed(b + k, s.stop / 1e6, 3);
+    k = put_fixed(b, k, s.stop / 1e6, 3);
     k = put(b, k, " MHz, ");
-    k += fmt_u32(b + k, s.n);
+    k = put_fixed(b, k, s.n, 0);
     put(b, k, " pt");
     h_screen_fill(0, 0, H_SCREEN_W, S11_TOP, BG);
     screen_h_text(2, 3, b, TEXT, BG, 1);
@@ -144,15 +154,19 @@ void plot_h_draw(void)
     double gr = s.s11[marker][0], gi = s.s11[marker][1], d = (1 - gr) * (1 - gr) + gi * gi;
     double r = d > 1e-12 ? 50 * (1 - gr * gr - gi * gi) / d : 1e4, x = d > 1e-12 ? 50 * 2 * gi / d : 0;
     double swr = best < 0.999 ? (1 + best) / (1 - best) : 999;
+    /* R and X within +-99999 ohm: an open read against an open calibration can be any size. */
+    if (r > 99999) r = 99999;
+    if (r < -99999) r = -99999;
+    if (x > 99999) x = 99999;
+    if (x < -99999) x = -99999;
     k = put(b, 0, "SWR ");
-    k += fmt_fixed(b + k, swr, 2);
+    k = put_fixed(b, k, swr, 2);
     k = put(b, k, "  ");
-    k += fmt_fixed(b + k, f / 1e6, 3);
+    k = put_fixed(b, k, f / 1e6, 3);
     k = put(b, k, " MHz  ");
-    k += fmt_fixed(b + k, r, 1);
+    k = put_fixed(b, k, r, 1);
     k = put(b, k, x < 0 ? "-j" : "+j");
-    k += fmt_fixed(b + k, fabs(x), 1);
-    b[k] = 0;
+    put_fixed(b, k, fabs(x), 1);
     h_screen_fill(0, FOOTER_Y, H_SCREEN_W, H_SCREEN_H - FOOTER_Y, BG);
     screen_h_text(2, FOOTER_Y + 3, b, MARKER, BG, 1);
 }

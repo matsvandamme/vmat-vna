@@ -296,7 +296,7 @@ class Image4(Image3):
         self.calibrate(start=200000000, stop=800000000, points=51)
         writes = int(self.lines("dut flash writes")[0])
         self.assertEqual(self.lines("save 2"), [])
-        self.assertEqual(int(self.lines("dut flash writes")[0]), writes + 3, "three pages")
+        self.assertEqual(int(self.lines("dut flash writes")[0]), writes + 2, "the two pages 51 points take")
         # A power-off forgets the calibration in RAM; the slot brings it back, with its range.
         self.lines("sweep 100000000 900000000 101")
         self.talk("dut poweroff\r")
@@ -312,10 +312,10 @@ class Image4(Image3):
         self.lines("cal on")
         self.lines("recall 3")
         self.assertEqual(self.lines("cal"), ["load open short thru isoln"])
-        # A save cut off by a power loss (its second page written, erased): refused, and the
-        # calibration in use stays.
+        # A save cut off by a power loss (its last page, written first, left erased): refused, and
+        # the calibration in use stays.
         self.lines("cal on")
-        self.lines("dut flash fail 1")
+        self.lines("dut flash fail 0")
         self.assertEqual(self.lines("save 2"), ["save: programming failed"])
         self.lines("dut flash fail -1")
         self.assertEqual(self.lines("recall 2"), ["recall: the slot is damaged or from another version"])
@@ -367,6 +367,22 @@ class SweepScreen(Screen):
         self.assertTrue(self.has(self.screen(), (8, 8, 160, 24), self.YELLOW), "the status screen's title")
         self.talk("dut jog\r")
         self.assertTrue(self.has(self.screen(), (36, 18, 317, 119), self.S11), "the sweep again")
+
+    def test_range_changed_mid_sweep(self):
+        """A new range or point count part-way through the own sweep: it starts again on it."""
+        self.lines("resume")
+        self.lines("sweep 100000000 200000000 101")
+        count = int(self.lines("dut count")[0])
+        self.talk("dut idle 60\r")
+        self.lines("sweep 0 0 11")
+        self.talk("dut idle 11\r")
+        self.assertEqual(int(self.lines("dut count")[0]), count + 71, "every turn measured a point")
+        self.assertTrue(self.has(self.screen(), (36, 18, 317, 119), self.S11))
+        # An open read against an open calibration: the readout's R and X any size.
+        Image3.calibrate(self, start=100000000, stop=200000000, points=11)
+        self.talk("dut open\r")
+        self.talk("dut idle 22\r")
+        self.assertTrue(self.has(self.screen(), (0, 226, 320, 240), (240, 240, 240)), "the readout, whole")
 
     def test_host_scan_shown(self):
         self.talk("dut load\r")
