@@ -35,7 +35,7 @@ run_case() {
     qemu-system-arm -M netduino2 -nographic -monitor none -serial none -S -gdb tcp::$PORT -kernel "$ELF" &
     QEMU=$!
     sleep 1
-    timeout 30 "$GDB" -q -batch -nx "$ELF" -ex "target remote :$PORT" -ex "set confirm off" "$@" > "$OUT/qemu/case.log" 2>&1 || true
+    perl -e 'alarm shift; exec @ARGV' 30 "$GDB" -q -batch -nx "$ELF" -ex "target remote :$PORT" -ex "set confirm off" "$@" > "$OUT/qemu/case.log" 2>&1 || true
     kill $QEMU 2>/dev/null; wait $QEMU 2>/dev/null || true
     echo "=== $name" >> "$LOG"; cat "$OUT/qemu/case.log" >> "$LOG"
     if grep -q "$want" "$OUT/qemu/case.log"; then
