@@ -27,7 +27,8 @@
 
 uint16_t screen_h_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale)
 {
-    uint16_t glyph[16 * 16];
+    /* A glyph's row at a time: 32 bytes of stack, not 512 (the Smith chart draws text deep in). */
+    uint16_t line[16];
     if (scale < 1) scale = 1;
     if (scale > 2) scale = 2;
     uint16_t size = (uint16_t)(8 * scale);
@@ -35,12 +36,12 @@ uint16_t screen_h_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint1
         unsigned char c = (unsigned char)*s;
         if (c < FONT8X8_FIRST || c >= FONT8X8_FIRST + FONT8X8_COUNT) c = '?';
         const uint8_t *g = font8x8[c - FONT8X8_FIRST];
-        uint16_t *p = glyph;
-        for (uint8_t row = 0; row < 8; row++)
-            for (uint8_t sy = 0; sy < scale; sy++)
-                for (uint8_t col = 0; col < 8; col++)
-                    for (uint8_t sx = 0; sx < scale; sx++) *p++ = (g[row] >> col) & 1 ? fg : bg;
-        h_screen_blit(x, y, size, size, glyph);
+        for (uint8_t row = 0; row < 8; row++) {
+            uint16_t *p = line;
+            for (uint8_t col = 0; col < 8; col++)
+                for (uint8_t sx = 0; sx < scale; sx++) *p++ = (g[row] >> col) & 1 ? fg : bg;
+            for (uint8_t sy = 0; sy < scale; sy++) h_screen_blit(x, (uint16_t)(y + row * scale + sy), size, 1, line);
+        }
     }
     return x;
 }
@@ -137,6 +138,9 @@ void screen_h_changed(void) { changed = true; }
 
 void screen_h_poll(uint32_t now)
 {
+#if IMAGE >= 5
+    menu_h_poll(now);
+#endif
     if ((int32_t)(now - next_poll) < 0) return;
     next_poll = now + 500;
     screen_h_flush();

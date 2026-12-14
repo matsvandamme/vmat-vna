@@ -64,6 +64,7 @@ int main(void)
         if (!push_long && board_push_held_ms() > 800) {
             push_long = true;  /* its release does nothing more */
             if (!menu_h_open()) menu_h_show();
+            else menu_h_close();  /* held again: closed, as a tap beside it closes it on the F V2 */
         }
         /* The touch panel, every 20 ms: a tap as on the F V2 (the first on an uncalibrated panel
          * starts the crosses). */

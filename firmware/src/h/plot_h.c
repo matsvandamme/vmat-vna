@@ -597,10 +597,11 @@ static bool layer(int l) { return (layers >> l) & 1; }
 /* A circle of the chart in pixels; `clip`: only its part inside the chart; `dash`: 0 solid,
  * 1 dashed, 2 dotted. */
 struct ring {
-    float x, y, r;
+    int16_t x, y, r;  /* quarter pixels: 480 bytes for the 48, on the stack while the chart is drawn */
     uint16_t color;
     uint8_t clip, dash;
 };
+#define QP(v) ((int16_t)lroundf((v) * 4))
 #define RINGS 48
 static const float swr_circles[] = {1.5f, 2, 3};
 static const float rl_circles[] = {6, 10, 15, 20};
@@ -613,35 +614,35 @@ static int rings(struct ring *out)
     static const float values[] = {0.2f, 0.5f, 1, 2, 5};
     const float R = SR, cx = SX, cy = SY;
     int n = 0;
-    out[n++] = (struct ring){cx, cy, R, EDGE, 0, 0};
+    out[n++] = (struct ring){QP(cx), QP(cy), QP(R), EDGE, 0, 0};
     if (layer(PH_LAYER_SWR))
-        for (int i = 0; i < 3; i++) out[n++] = (struct ring){cx, cy, R * (swr_circles[i] - 1) / (swr_circles[i] + 1), SWR_COLOR, 0, 0};
+        for (int i = 0; i < 3; i++) out[n++] = (struct ring){QP(cx), QP(cy), QP(R * (swr_circles[i] - 1) / (swr_circles[i] + 1)), SWR_COLOR, 0, 0};
     if (layer(PH_LAYER_RL))
-        for (int i = 0; i < 4; i++) out[n++] = (struct ring){cx, cy, R * powf(10, -rl_circles[i] / 20), RL_COLOR, 0, 2};
+        for (int i = 0; i < 4; i++) out[n++] = (struct ring){QP(cx), QP(cy), QP(R * powf(10, -rl_circles[i] / 20)), RL_COLOR, 0, 2};
     if (layer(PH_LAYER_Q))
         for (int i = 0; i < 4; i++) {
             /* Q: centre (0, +-1 / Q), radius sqrt(1 + 1 / Q^2), inside the chart only. */
             float q = q_arcs[i], r = sqrtf(1 + 1 / (q * q));
-            out[n++] = (struct ring){cx, cy - R / q, R * r, Q_COLOR, 1, 1};
-            out[n++] = (struct ring){cx, cy + R / q, R * r, Q_COLOR, 1, 1};
+            out[n++] = (struct ring){QP(cx), QP(cy - R / q), QP(R * r), Q_COLOR, 1, 1};
+            out[n++] = (struct ring){QP(cx), QP(cy + R / q), QP(R * r), Q_COLOR, 1, 1};
         }
     for (int i = 0; i < 5; i++) {
         float v = values[i];
         /* Conductance v and susceptance +-v: the impedance grid mirrored, dashed. */
-        if (layer(PH_LAYER_G)) out[n++] = (struct ring){cx - R * v / (1 + v), cy, R / (1 + v), ADMITTANCE_COLOR, 0, 1};
+        if (layer(PH_LAYER_G)) out[n++] = (struct ring){QP(cx - R * v / (1 + v)), QP(cy), QP(R / (1 + v)), ADMITTANCE_COLOR, 0, 1};
         if (layer(PH_LAYER_B)) {
-            out[n++] = (struct ring){cx - R, cy - R / v, R / v, ADMITTANCE_COLOR, 1, 1};
-            out[n++] = (struct ring){cx - R, cy + R / v, R / v, ADMITTANCE_COLOR, 1, 1};
+            out[n++] = (struct ring){QP(cx - R), QP(cy - R / v), QP(R / v), ADMITTANCE_COLOR, 1, 1};
+            out[n++] = (struct ring){QP(cx - R), QP(cy + R / v), QP(R / v), ADMITTANCE_COLOR, 1, 1};
         }
     }
     for (int i = 0; i < 5; i++) {
         float v = values[i];
         /* Resistance v: centre (v / (1 + v), 0), radius 1 / (1 + v); reactance +-v: centre
          * (1, +-1 / v), radius 1 / v, inside the chart only. */
-        if (layer(PH_LAYER_R)) out[n++] = (struct ring){cx + R * v / (1 + v), cy, R / (1 + v), GRID, 0, 0};
+        if (layer(PH_LAYER_R)) out[n++] = (struct ring){QP(cx + R * v / (1 + v)), QP(cy), QP(R / (1 + v)), GRID, 0, 0};
         if (layer(PH_LAYER_X)) {
-            out[n++] = (struct ring){cx + R, cy - R / v, R / v, GRID, 1, 0};
-            out[n++] = (struct ring){cx + R, cy + R / v, R / v, GRID, 1, 0};
+            out[n++] = (struct ring){QP(cx + R), QP(cy - R / v), QP(R / v), GRID, 1, 0};
+            out[n++] = (struct ring){QP(cx + R), QP(cy + R / v), QP(R / v), GRID, 1, 0};
         }
     }
     return n;
@@ -651,7 +652,7 @@ static int rings(struct ring *out)
  * where it runs more across than up and down, by y elsewhere, as the F V2's. */
 static bool dashed_off(const struct ring *g, int c, int y)
 {
-    float dx = c - g->x, dy = y - g->y;
+    float dx = c - g->x / 4.0f, dy = y - g->y / 4.0f;
     int along = fabsf(dy) > fabsf(dx) ? c : y;
     if (g->dash == 1) return (along / 3) % 2 == 1;
     return along % 3 != 0;
@@ -662,23 +663,24 @@ static bool dashed_off(const struct ring *g, int c, int y)
  * floating point, and doubles would be slower still. */
 static void ring_column(uint16_t *px, int c, const struct ring *g)
 {
+    float gx = g->x / 4.0f, gy = g->y / 4.0f, gr = g->r / 4.0f;
     float xl = c - 0.5f, xr = c + 0.5f;
-    if (xr < g->x - g->r || xl > g->x + g->r) return;
-    float lo = g->r, hi = 0;
+    if (xr < gx - gr || xl > gx + gr) return;
+    float lo = gr, hi = 0;
     float edges[2] = {xl, xr};
     for (int e = 0; e < 2; e++) {
-        float d = edges[e] - g->x;
-        if (d < -g->r || d > g->r) {
+        float d = edges[e] - gx;
+        if (d < -gr || d > gr) {
             lo = 0;  /* the column holds the ring's side */
             continue;
         }
-        float h = sqrtf(g->r * g->r - d * d);
+        float h = sqrtf(gr * gr - d * d);
         if (h < lo) lo = h;
         if (h > hi) hi = h;
     }
-    if (g->x >= xl && g->x <= xr) hi = g->r;
+    if (gx >= xl && gx <= xr) hi = gr;
     for (int half = -1; half <= 1; half += 2) {
-        int y0 = (int)lroundf(g->y + half * lo), y1 = (int)lroundf(g->y + half * hi);
+        int y0 = (int)lroundf(gy + half * lo), y1 = (int)lroundf(gy + half * hi);
         if (y0 > y1) {
             int t = y0;
             y0 = y1;

@@ -253,6 +253,8 @@ bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points)
 }
 
 int commands_h_cal_state(void) { return cal_solved ? (cal_applied ? 1 : 0) : -1; }
+bool commands_h_paused(void) { return paused; }
+void commands_h_set_paused(bool on) { paused = on; }
 int commands_h_cal_slot(void) { return cal_solved ? cal_slot : -1; }
 
 void commands_h_cal_switch(bool on)
@@ -557,18 +559,16 @@ static void cal_status(void)
     out_line(t);
 }
 
-static void cal_done(void)
+const char *commands_h_cal_done(void)
 {
     uint8_t need = (1u << CAL_LOAD) | (1u << CAL_OPEN) | (1u << CAL_SHORT);
     if ((cal_taken & need) != need) {
-        out_line("cal done: the calibration needs open, short and load");
-        return;
+        return "the calibration needs open, short and load";
     }
     for (uint16_t i = 0; i < cal_points; i++) {
         struct cal_terms t;
         if (!cal_one_port(cx(cal[CAL_OPEN][i]), cx(cal[CAL_SHORT][i]), cx(cal[CAL_LOAD][i]), &t)) {
-            out_line("cal done: open, short and load read too much alike");
-            return;
+            return "open, short and load read too much alike";
         }
     }
     for (uint16_t i = 0; i < cal_points; i++) {
@@ -584,6 +584,46 @@ static void cal_done(void)
     }
     cal_solved = cal_applied = true;
     cal_slot = -1;
+    screen_h_changed();
+    return 0;
+}
+
+int commands_h_cal_measure(int k, void (*progress)(uint16_t done, uint16_t total))
+{
+    if (cal_solved) {
+        /* Measuring again after `cal done` starts a new calibration. */
+        cal_solved = cal_applied = false;
+        cal_taken = 0;
+    }
+    if (cal_taken && (cal_start != sweep_start || cal_stop != sweep_stop || cal_points != sweep_points)) return 3;
+    cal_start = sweep_start;
+    cal_stop = sweep_stop;
+    cal_points = sweep_points;
+    h_measure_fresh();
+    for (uint16_t i = 0; i < cal_points; i++) {
+        float s11[2], s21[2];
+        if (h_measure(point_hz(cal_start, cal_stop, cal_points, i), s11, s21) != 0) return 1;
+        const float *v = (k == CAL_THRU || k == CAL_ISOLN) ? s21 : s11;
+        cal[k][i][0] = v[0];
+        cal[k][i][1] = v[1];
+        if (h_stop_requested()) return 2;
+        if (progress) progress((uint16_t)(i + 1), cal_points);
+    }
+    cal_taken |= (uint8_t)(1u << k);
+    screen_h_changed();
+    return 0;
+}
+
+uint8_t commands_h_cal_taken(void)
+{
+    return cal_start == sweep_start && cal_stop == sweep_stop && cal_points == sweep_points ? cal_taken : 0;
+}
+
+void commands_h_cal_reset(void)
+{
+    cal_taken = 0;
+    cal_solved = cal_applied = false;
+    screen_h_changed();
 }
 
 static void cmd_cal(int argc, char **argv)
@@ -595,49 +635,25 @@ static void cmd_cal(int argc, char **argv)
     if (argc != 1) goto usage;
     for (int k = 0; k < CAL_N; k++) {
         if (strcmp(argv[0], cal_names[k]) != 0) continue;
-        if (cal_solved) {
-            /* Measuring again after `cal done` starts a new calibration. */
-            cal_solved = cal_applied = false;
-            cal_taken = 0;
-        }
-        if (cal_taken && (cal_start != sweep_start || cal_stop != sweep_stop || cal_points != sweep_points)) {
+        static const char *const why[4] = {0, ": the receiver didn't answer", ": stopped; the standard isn't taken",
+                                           ": the sweep changed since the last standard: cal reset first"};
+        int r = commands_h_cal_measure(k, 0);
+        if (r) {
             out_str("cal ");
             out_str(cal_names[k]);
-            out_line(": the sweep changed since the last standard: cal reset first");
-            return;
+            out_line(why[r]);
         }
-        cal_start = sweep_start;
-        cal_stop = sweep_stop;
-        cal_points = sweep_points;
-        h_measure_fresh();
-        for (uint16_t i = 0; i < cal_points; i++) {
-            float s11[2], s21[2];
-            if (h_measure(point_hz(cal_start, cal_stop, cal_points, i), s11, s21) != 0) {
-                out_str("cal ");
-                out_str(cal_names[k]);
-                out_line(": the receiver didn't answer");
-                return;
-            }
-            const float *v = (k == CAL_THRU || k == CAL_ISOLN) ? s21 : s11;
-            cal[k][i][0] = v[0];
-            cal[k][i][1] = v[1];
-            if (h_stop_requested()) {
-                out_str("cal ");
-                out_str(cal_names[k]);
-                out_line(": stopped; the standard isn't taken");
-                return;
-            }
-        }
-        cal_taken |= (uint8_t)(1u << k);
-        screen_h_changed();
         return;
     }
     screen_h_changed();
     if (strcmp(argv[0], "done") == 0) {
-        cal_done();
+        const char *why = commands_h_cal_done();
+        if (why) {
+            out_str("cal done: ");
+            out_line(why);
+        }
     } else if (strcmp(argv[0], "reset") == 0) {
-        cal_taken = 0;
-        cal_solved = cal_applied = false;
+        commands_h_cal_reset();
     } else if (strcmp(argv[0], "on") == 0) {
         if (cal_solved) cal_applied = true;
         else out_line("cal on: no calibration to switch on");
@@ -661,6 +677,15 @@ static bool slot_number(int argc, char **argv, uint32_t *n)
     return argc == 1 && parse_u32(argv[0], n) && *n < H_SLOTS;
 }
 
+const char *commands_h_save(int n)
+{
+    if (!cal_solved) return "no calibration to keep (cal done first)";
+    struct slot_h_cal c = {cal_start, cal_stop, cal_points, cal_taken, cal_applied, cal};
+    const char *why = slots_h_save(n, &c);
+    if (!why) cal_slot = (int8_t)n;
+    return why;
+}
+
 static void cmd_save(int argc, char **argv)
 {
     uint32_t n;
@@ -668,17 +693,10 @@ static void cmd_save(int argc, char **argv)
         out_line("usage: save {slot 0-4}");
         return;
     }
-    if (!cal_solved) {
-        out_line("save: no calibration to keep (cal done first)");
-        return;
-    }
-    struct slot_h_cal c = {cal_start, cal_stop, cal_points, cal_taken, cal_applied, cal};
-    const char *why = slots_h_save((int)n, &c);
+    const char *why = commands_h_save((int)n);
     if (why) {
         out_str("save: ");
         out_line(why);
-    } else {
-        cal_slot = (int8_t)n;
     }
 }
 
@@ -689,17 +707,17 @@ static void cmd_recall(int argc, char **argv)
         out_line("usage: recall {slot 0-4}");
         return;
     }
+    int r = commands_h_recall((int)n);
+    if (r == 1) out_line("recall: the slot is empty");
+    else if (r < 0) out_line("recall: the slot is damaged or from another version");
+}
+
+int commands_h_recall(int n)
+{
     /* Read into the arrays only once it is known whole: a damaged slot leaves the one in use. */
     struct slot_h_cal c = {0, 0, 0, 0, false, cal};
-    int r = slots_h_load((int)n, &c);
-    if (r == 1) {
-        out_line("recall: the slot is empty");
-        return;
-    }
-    if (r < 0) {
-        out_line("recall: the slot is damaged or from another version");
-        return;
-    }
+    int r = slots_h_load(n, &c);
+    if (r) return r;
     cal_start = c.start;
     cal_stop = c.stop;
     cal_points = c.points;
@@ -714,6 +732,7 @@ static void cmd_recall(int argc, char **argv)
     own_next = 0;
 #endif
     screen_h_changed();
+    return 0;
 }
 #endif
 

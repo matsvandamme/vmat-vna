@@ -118,7 +118,8 @@ static void cmd_dut(int argc, char **argv)
     }
     /* `dut menu`: a long push (the menu); `dut key up|down|push` in it. */
     if (argc == 1 && strcmp(argv[0], "menu") == 0) {
-        menu_h_show();
+        if (menu_h_open()) menu_h_close();
+        else menu_h_show();
         return;
     }
     if (argc == 2 && strcmp(argv[0], "key") == 0) {

@@ -87,6 +87,7 @@ int slots_h_load(int n, struct slot_h_cal *c)
     c->points = h.points;
     c->taken = h.taken;
     c->applied = h.applied != 0;
-    for (int t = 0; t < 5; t++) memcpy(c->terms[t], at + sizeof h + t * per_term, per_term);
+    if (c->terms)
+        for (int t = 0; t < 5; t++) memcpy(c->terms[t], at + sizeof h + t * per_term, per_term);
     return 0;
 }

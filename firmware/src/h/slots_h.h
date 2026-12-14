@@ -22,7 +22,8 @@ struct slot_h_cal {
 /* Keeps c in slot n: its pages written last to first, so a cut-off save leaves the slot refused
  * (its header's CRC no longer matching), never wrong. Returns NULL, or why not. */
 const char *slots_h_save(int n, const struct slot_h_cal *c);
-/* Slot n into c (its terms into c->terms): 0, or 1 empty, -1 damaged (or another version). */
+/* Slot n into c (its terms into c->terms; with c->terms NULL, only what it holds): 0, or 1 empty,
+ * -1 damaged (or another version). */
 int slots_h_load(int n, struct slot_h_cal *c);
 
 uint32_t slots_h_crc32(uint32_t crc, const uint8_t *p, uint32_t n);

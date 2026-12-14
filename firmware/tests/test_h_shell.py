@@ -444,10 +444,12 @@ class SweepScreen(Screen):
         self.assertEqual(marker[0], "1")
         self.assertTrue(abs(int(marker[1]) - (points - 1) / 5) <= 1, (marker, points))
         self.assertTrue(cal[1].startswith("last touch: raw "), cal)
-        # A tap on the status line: the menu; a tap on its first item (868 MHz ISM) chooses it.
-        self.talk("dut tap 160 234\r")
-        self.assertTrue(self.has(self.screen(), (0, 0, 120, 24), (255, 214, 10)), "the menu's title")
-        self.talk("dut tap 100 34\r")
+        # A tap on the status line: the menu's panel; taps on More, Presets, 868 MHz ISM choose them.
+        self.talk("dut tap 100 234\r")
+        self.assertTrue(self.has(self.screen(), (212, 0, 320, 228), (24, 28, 24)), "the panel")
+        self.talk("dut tap 260 200\r")  # More, the seventh button
+        self.talk("dut tap 260 45\r")   # Presets, the second
+        self.talk("dut tap 260 15\r")   # 868 MHz ISM, the first
         self.assertEqual(self.lines("sweep")[0].split()[:2], ["818000000", "918000000"])
 
     def test_range_changed_mid_sweep(self):
@@ -467,33 +469,39 @@ class SweepScreen(Screen):
         self.assertTrue(self.has(self.screen(), (0, 210, 320, 224), (240, 240, 240)), "the readout, whole")
 
     def test_menu(self):
-        """The jog switch's menu: a preset, the points, the calibration, close."""
+        """The F V2's menu by the jog switch: a preset, the points, a calibration from the screen, close."""
+        FACE, CHOSEN = (24, 28, 24), (40, 68, 128)
         self.lines("sweep 100000000 900000000 101")
         self.talk("dut menu\r")
-        px = self.screen()
-        self.assertTrue(self.has(px, (8, 6, 72, 22), self.YELLOW), "its title")
-        self.talk("dut key down\r")  # 433 MHz ISM
-        self.talk("dut key push\r")
+        self.assertTrue(self.has(self.screen(), (212, 0, 320, 228), FACE), "the panel's buttons")
+
+        def keys(*seq):
+            for k in seq:
+                self.talk(f"dut key {k}\r")
+
+        keys(*["down"] * 6, "push")  # More
+        keys("down", "push")         # Presets
+        keys("down", "push")         # 433 MHz ISM: chosen, the menu closed
         self.assertEqual(self.lines("sweep"), ["383000000 483000000 101"])
         self.talk("dut menu\r")
-        for _ in range(6):
-            self.talk("dut key down\r")  # Points
-        self.talk("dut key push\r")
+        keys("down", "push")         # Points
+        keys("down", "push")         # 51
         self.assertEqual(self.lines("sweep"), ["383000000 483000000 51"])
-        self.talk("dut key up\r")  # back round: the last preset
-        self.talk("dut key down\r")
-        self.talk("dut key down\r")  # Calibration (none yet: nothing happens)
-        self.talk("dut key push\r")
+        keys("down", "down", "push")  # Back
+        # Calibrate: each standard measured from the screen, as the F V2's Calibrate menu.
+        keys(*["down"] * 4, "push")
         self.assertEqual(self.lines("cal"), ["none"])
-        Image3.calibrate(self, start=383000000, stop=483000000, points=51)
-        self.talk("dut key push\r")  # Calibration: on, off
-        self.assertEqual(self.lines("cal"), ["load open short thru isoln"])
-        self.talk("dut key push\r")
-        self.assertEqual(self.lines("cal"), ["load open short thru isoln cal'ed"])
-        self.talk("dut key down\r")  # Close
-        self.talk("dut key push\r")
+        for dut, downs in (("open", 0), ("short", 1), ("load", 2), ("thru", 3)):
+            self.talk(f"dut {dut}\r")
+            keys(*["down"] * downs, "push")  # from Open, where the panel comes back focused
+            self.assertTrue(self.has(self.screen(), (0, 0, 320, 40), (240, 240, 240)), f"the {dut} page")
+            keys("push")  # Measure
+        self.assertEqual(self.lines("cal"), ["load open short thru"])
+        keys(*["down"] * 4, "push")  # Done
+        self.assertEqual(self.lines("cal"), ["load open short thru cal'ed"])
+        self.talk("dut menu\r")  # held again: closed
         self.talk("dut idle 51\r")
-        self.assertTrue(self.has(self.screen(), (36, 18, 317, 119), self.S11), "the sweep screen again")
+        self.assertTrue(self.has(self.screen(), (40, 22, 311, 103), self.S11), "the sweep screen again")
 
     def test_host_scan_shown(self):
         self.talk("dut load\r")

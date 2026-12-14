@@ -43,8 +43,24 @@ void commands_h_sweep(uint32_t *start, uint32_t *stop, uint16_t *points);
 bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points);
 /* The calibration: -1 none worked out, 0 off, 1 on; and switching it (as `cal on|off`). */
 int commands_h_cal_state(void);
+/* The analyser's own sweep paused (as `pause` and `resume`). */
+bool commands_h_paused(void);
+void commands_h_set_paused(bool on);
 /* The slot the calibration in use came from or went to (-1: none, or not since worked out). */
 int commands_h_cal_slot(void);
+
+/* The calibration from the screen's menu, as `cal`, `save` and `recall` do it. The standards, in
+ * `cal`'s order; a standard measured over the analyser's own sweep (progress called after each
+ * point): 0, or 1 the receiver failed, 2 stopped, 3 the sweep changed since the last standard;
+ * those taken over the sweep as it is (bit per standard); worked out (NULL, or why not); reset. */
+enum { H_CAL_LOAD, H_CAL_OPEN, H_CAL_SHORT, H_CAL_THRU, H_CAL_ISOLN, H_CAL_STANDARDS };
+int commands_h_cal_measure(int k, void (*progress)(uint16_t done, uint16_t total));
+uint8_t commands_h_cal_taken(void);
+const char *commands_h_cal_done(void);
+void commands_h_cal_reset(void);
+/* Slot n: kept (NULL, or why not); recalled (0, 1 empty, -1 damaged). */
+const char *commands_h_save(int n);
+int commands_h_recall(int n);
 void commands_h_cal_switch(bool on);
 
 #endif
