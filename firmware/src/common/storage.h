@@ -41,6 +41,8 @@ struct stored_settings {
     uint8_t beep;        /* 1 on, 2 off; 0: not set */
     uint8_t avg_sweeps;  /* the screen's average over sweeps, 1 to 16; 0: not set */
     uint8_t vf_percent;  /* version 3's byte for a TDR view's velocity factor, no longer used; 0 */
+    uint8_t smith_layers;  /* the Smith chart's layers (plot.h), when smith_set (0.5.10 on) */
+    bool smith_set;
 };
 const char *storage_save_settings(const struct stored_settings *s);
 void storage_load_settings(struct stored_settings *s);

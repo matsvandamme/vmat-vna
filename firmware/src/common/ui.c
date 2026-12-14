@@ -120,13 +120,14 @@ void ui_init(void)
     if (s.brightness) ui_set_brightness(s.brightness);
     if (s.beep) beeping = s.beep == 1;
     if (s.avg_sweeps) plot_set_avg_sweeps(s.avg_sweeps);
+    if (s.smith_set) plot_set_smith_layers(s.smith_layers);
 }
 
 const char *ui_save_settings(void)
 {
     struct stored_settings s = {calibrated, true, {0}, (uint8_t)plot_view(), (uint8_t)plot_format(0), (uint8_t)plot_format(1),
                                 sweep_averaging(), (uint16_t)engine_settle_us(0), plot_edelay(), (uint8_t)brightness,
-                                (uint8_t)(beeping ? 1 : 2), plot_avg_sweeps(), 0};
+                                (uint8_t)(beeping ? 1 : 2), plot_avg_sweeps(), 0, plot_smith_layers(), true};
     if (calibrated) memcpy(s.touch, coef, sizeof coef);
     return storage_save_settings(&s);
 }
@@ -275,15 +276,16 @@ static void finish_calibration(uint32_t now)
 enum screen {
     SCREEN_NONE, SCREEN_MAIN, SCREEN_RANGE, SCREEN_POINTS, SCREEN_VIEW, SCREEN_FORMAT, SCREEN_SCREEN, SCREEN_MARKERS,
     SCREEN_SEARCH, SCREEN_MORE,
-    SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2,
+    SCREEN_AVG, SCREEN_CAL, SCREEN_CAL2, SCREEN_FORMAT_LIST, SCREEN_LAYERS,
     SCREEN_KEYPAD, SCREEN_MEASURE, SCREEN_SLOTS, SCREEN_NOTE,
 };
 enum action {
     DO_OPEN, DO_RUN, DO_CLOSE, DO_FIELD, DO_POINTS, DO_VIEW, DO_AVG, DO_STANDARD, DO_DONE, DO_RESET, DO_CORRECTION, DO_SLOTS,
     DO_SLOT_FORMAT, DO_FORMAT, DO_MARKER, DO_MARKER_OFF, DO_MARKER_MODE, DO_MARKER_STEP, DO_KEEP,
-    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP, DO_SWEEPS, DO_SAVE_SWEEP,
+    DO_TOGGLE_VIEW, DO_BRIGHTNESS, DO_BEEP, DO_SWEEPS, DO_SAVE_SWEEP, DO_FORMAT_GROUP, DO_LAYERS, DO_NOTHING,
 };
-static int format_slot;  /* the plot whose format is being chosen */
+static int format_slot;   /* the plot whose format is being chosen */
+static int format_group;  /* and the group of formats it is chosen from */
 enum field { FIELD_START, FIELD_STOP, FIELD_CENTRE, FIELD_SPAN, FIELD_DELAY, FIELD_MARKER, FIELD_CW };
 
 struct button {
@@ -438,10 +440,17 @@ static void build(enum screen s)
     case SCREEN_VIEW:
         add("View", DO_TOGGLE_VIEW, 0, false);
         value_text(&button[buttons - 1], plot_view() == PLOT_VIEW_SMITH ? "Smith chart" : "sweep");
-        add("Top plot", DO_SLOT_FORMAT, 0, false);
-        value_text(&button[buttons - 1], plot_format_labels[plot_format(0)]);
-        add("Bottom plot", DO_SLOT_FORMAT, 1, false);
-        value_text(&button[buttons - 1], plot_format_labels[plot_format(1)]);
+        if (plot_view() == PLOT_VIEW_SMITH) {
+            /* The plots' formats are the sweep view's; the chart has its layers instead. The place
+             * of the second stays empty, so the buttons below don't move when the view changes. */
+            add("Smith layers", DO_OPEN, SCREEN_LAYERS, false);
+            add(NULL, DO_NOTHING, 0, false);
+        } else {
+            add("Top plot", DO_SLOT_FORMAT, 0, false);
+            value_text(&button[buttons - 1], plot_format_labels[plot_format(0)]);
+            add("Bottom plot", DO_SLOT_FORMAT, 1, false);
+            value_text(&button[buttons - 1], plot_format_labels[plot_format(1)]);
+        }
         add("Delay", DO_FIELD, FIELD_DELAY, plot_edelay() != 0);
         {
             int32_t ps = plot_edelay();
@@ -464,9 +473,39 @@ static void build(enum screen s)
         break;
     }
     case SCREEN_FORMAT:
-        /* Seven formats and no Back: choosing one goes back. */
-        for (int f = 0; f < PLOT_FORMATS; f++) add(plot_format_labels[f], DO_FORMAT, (uint32_t)f, (int)plot_format(format_slot) == f);
+        /* The groups, as VMAT VNA's chart menus: the one holding the plot's format chosen. */
+        for (int g = 0; g < PLOT_FORMAT_GROUPS; g++) {
+            bool in = false;
+            for (int k = 0; plot_format_groups[g][k] != PLOT_FORMATS; k++) in |= plot_format_groups[g][k] == plot_format(format_slot);
+            add(plot_format_group_names[g], DO_FORMAT_GROUP, (uint32_t)g, in);
+        }
+        add("Back", DO_OPEN, SCREEN_VIEW, false);
         break;
+    case SCREEN_FORMAT_LIST: {
+        /* A group's formats; choosing one goes back to Display. Back when there is room. */
+        const uint8_t *g = plot_format_groups[format_group];
+        for (int k = 0; g[k] != PLOT_FORMATS; k++) add(plot_format_labels[g[k]], DO_FORMAT, g[k], plot_format(format_slot) == g[k]);
+        if (buttons < MAX_BUTTONS) add("Back", DO_OPEN, SCREEN_FORMAT, false);
+        break;
+    }
+    case SCREEN_LAYERS: {
+        /* Each tap switches a layer (the grids by pairs, as the app's menu has them). */
+        static const struct {
+            const char *label;
+            uint8_t bits;
+        } layer_buttons[] = {
+            {"Halves", 1u << PLOT_LAYER_HALVES},
+            {"Impedance", (1u << PLOT_LAYER_R) | (1u << PLOT_LAYER_X)},
+            {"Admittance", (1u << PLOT_LAYER_G) | (1u << PLOT_LAYER_B)},
+            {"SWR circles", 1u << PLOT_LAYER_SWR},
+            {"Return loss", 1u << PLOT_LAYER_RL},
+            {"Q arcs", 1u << PLOT_LAYER_Q},
+        };
+        for (unsigned k = 0; k < sizeof layer_buttons / sizeof layer_buttons[0]; k++)
+            add(layer_buttons[k].label, DO_LAYERS, layer_buttons[k].bits, (plot_smith_layers() & layer_buttons[k].bits) != 0);
+        add("Back", DO_OPEN, SCREEN_VIEW, false);
+        break;
+    }
     case SCREEN_AVG:
         /* Each tap doubles it, from 16 back to 1. Per point: each point measured that often (the
          * shell's `avg`); over sweeps: the screen's running average of that many sweeps. */
@@ -500,7 +539,7 @@ static void draw_menu(void)
 {
     engine_screen_fill(PANEL_X - 4, 0, PANEL_W + 4, PLOT_FOOTER_TOP, PLOT_BG);
     for (int i = 0; i < buttons; i++)
-        draw_button(PANEL_X, button_y(i), PANEL_W, BUTTON_H, button[i].label, button[i].value, button[i].chosen);
+        if (button[i].label) draw_button(PANEL_X, button_y(i), PANEL_W, BUTTON_H, button[i].label, button[i].value, button[i].chosen);
 }
 
 static void open_menu(enum screen s)
@@ -1049,6 +1088,8 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
         if (y < button_y(i) || y >= button_y(i) + BUTTON_H) continue;
         struct button *b = &button[i];
         switch (b->action) {
+        case DO_NOTHING:
+            return;
         case DO_OPEN:
             open_menu((enum screen)b->arg);
             return;
@@ -1137,6 +1178,16 @@ static void menu_tap(int16_t x, int16_t y, uint32_t now)
             format_slot = (int)b->arg;
             open_menu(SCREEN_FORMAT);
             return;
+        case DO_FORMAT_GROUP:
+            format_group = (int)b->arg;
+            open_menu(SCREEN_FORMAT_LIST);
+            return;
+        case DO_LAYERS: {
+            /* A pair partly on goes off; off goes on. */
+            uint8_t l = plot_smith_layers(), bits = (uint8_t)b->arg;
+            plot_set_smith_layers((uint8_t)((l & bits) ? l & ~bits : l | bits));
+            break;
+        }
         case DO_FORMAT:
             plot_set_format(format_slot, (enum plot_format)b->arg);
             plot_set_view(PLOT_VIEW_SWEEP);  /* a format is the sweep view's */

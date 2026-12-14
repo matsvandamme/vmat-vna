@@ -174,10 +174,11 @@ struct page_v2 {
     uint32_t crc;  /* over the bytes before it */
 };
 
-/* Version 3: version 2's fields, then the TDR's velocity factor. */
+/* Version 3: version 2's fields, then the TDR's velocity factor; from 0.5.10 the Smith chart's
+ * layers in what were reserved bytes, which earlier firmwares wrote as 0 (smith_set false). */
 struct page_v3 {
     struct page_v2 v2;  /* its crc field unused: the CRC is at the end */
-    uint8_t vf_percent, reserved[3];
+    uint8_t vf_percent, smith_layers, smith_set, reserved;
     uint32_t crc;       /* over the bytes before it */
 };
 
@@ -202,6 +203,8 @@ const char *storage_save_settings(const struct stored_settings *in)
     p.avg_sweeps = in->avg_sweeps;
     page3.v2 = p;
     page3.vf_percent = in->vf_percent;
+    page3.smith_layers = in->smith_layers;
+    page3.smith_set = in->smith_set ? 1 : 0;
     page3.crc = storage_crc32(0, (const uint8_t *)&page3, offsetof(struct page_v3, crc));
     memset(page, 0xFF, sizeof page);
     memcpy(page, &page3, sizeof page3);
@@ -253,5 +256,7 @@ void storage_load_settings(struct stored_settings *out)
         if (storage_crc32(0, (const uint8_t *)&v, offsetof(struct page_v3, crc)) != v.crc) return;
         from_v2(&v.v2, out);
         out->vf_percent = v.vf_percent;
+        out->smith_layers = v.smith_layers;
+        out->smith_set = v.smith_set == 1;
     }
 }

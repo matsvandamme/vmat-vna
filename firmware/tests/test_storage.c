@@ -137,7 +137,7 @@ int main(void)
     /* Image 5's settings page: the touch calibration, after slot 6, under its own magic. */
     check(flash_page_allowed(FLASH_SETTINGS_PAGE) && FLASH_SETTINGS_PAGE >= STORAGE_BASE + STORAGE_SLOTS * STORAGE_SLOT_SPACING,
           "the settings page is inside the window, past the last slot");
-    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2, 8, 75}, back;
+    struct stored_settings kept = {true, false, {12345, -6789, 1000000, -42, 99999, -3000000}, 1, 5, 6, 4, 500, -1200, 60, 2, 8, 75, 0xA5, true}, back;
     stub_flash_reset();  /* erases the simulated flash */
     check(storage_save(6) == 0, "a calibration in slot 6 beside it");
     storage_load_settings(&back);
@@ -150,8 +150,15 @@ int main(void)
           "in one page, the settings page");
     storage_load_settings(&back);
     check(back.touch_ok && back.rest_ok && memcmp(back.touch, kept.touch, sizeof kept.touch) == 0 && back.view == 1 &&
-              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2 && back.avg_sweeps == 8 && back.vf_percent == 75,
-          "and come back");
+              back.format_top == 5 && back.format_bottom == 6 && back.averaging == 4 && back.settle_us == 500 && back.edelay_ps == -1200 && back.brightness == 60 && back.beep == 2 && back.avg_sweeps == 8 && back.vf_percent == 75 &&
+              back.smith_layers == 0xA5 && back.smith_set,
+          "and come back, the Smith chart's layers too");
+    /* A page from before 0.5.10 had zeros where the layers are: not set, so the defaults stay. */
+    kept.smith_layers = 0;
+    kept.smith_set = false;
+    check(storage_save_settings(&kept) == 0, "kept again");
+    storage_load_settings(&back);
+    check(back.rest_ok && !back.smith_set, "a page without the layers leaves them unset");
     stub_flash_at(FLASH_SETTINGS_PAGE)[10] ^= 1;
     storage_load_settings(&back);
     check(!back.touch_ok && !back.rest_ok, "a damaged page is refused");
