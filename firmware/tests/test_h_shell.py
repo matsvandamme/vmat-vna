@@ -250,6 +250,16 @@ class Screen(Served):
             subprocess.run(["sips", "-s", "format", "png", os.path.join(os.path.dirname(SERVERS[3]), "h_screen.ppm"),
                             "--out", SERVERS["png"]], capture_output=True)
 
+    def test_capture_through_vna_py(self):
+        """`capture` as hugen79's sends it: vna.py reads it, by its length, into a picture."""
+        v = vna.NanoVNA(self.port)
+        try:
+            data = v.capture()
+        finally:
+            v.close()
+        self.assertTrue(data.startswith(b"\x89PNG"), "a PNG")
+        self.assertGreater(len(data), 1000)
+
     def test_dfu_message(self):
         self.assertEqual(self.lines("reset dfu"), ["Performing reset to DFU mode"])
         px = self.screen()

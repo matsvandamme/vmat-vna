@@ -208,5 +208,5 @@ This project's own firmware for the H (`firmware/src/h`, [h-firmware.md](h-firmw
 - `cal`: the words measured (`load open short thru isoln`) and `cal'ed` when applied, or `none`. `cal load|open|short|thru|isoln` measures the standard itself over the analyser's own sweep; `cal done` works it out; `cal on|off|reset`. It stays in RAM until switched off; outside its range a corrected reading is zero. From image 4, `save n` keeps it (terms, range, on or off) in slot 0 to 4 of the flash and `recall n` brings it back with its range as the analyser's own sweep; `recall: the slot is empty` loads nothing, `recall: the slot is damaged or from another version` leaves the calibration in use. `save` with nothing worked out: `save: no calibration to keep (cal done first)`.
 - A refusal starts with the command and a colon, as the F V2's open firmware: `cal done: the calibration needs open, short and load`, `scan: the receiver didn't answer`; a malformed command gives `usage: …`.
 - `reset dfu` restarts into the chip's ROM loader, as hugen79's and DiSlord's; so do the jog switch held at power-on and a fourth start in a row that doesn't run for 10 s.
-- No `capture` yet.
+- `capture`: 320 × 240 RGB565, high byte first, as hugen79's.
 - vna.py and VMAT VNA take it as a third H firmware, raw family `open`.

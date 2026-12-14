@@ -70,6 +70,7 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 | `info` | 1 | `Board: NanoVNA-H` (how software knows an H), `Firmware:`, `Version:` (no `[p:`, which marks DiSlord's), build time, licence, `Reset:`, `Last run:`, `MCU:`, and from image 2 `Chips:` (which I2C chips answer, whether I2S has a clock) |
 | `SN`, `vbat`, `help` | 1 | the chip's ID; battery mV; the commands |
 | `reset [dfu]`, `diag fault\|stall` | 1 | section 2 |
+| `capture` | 1 | the screen read back from the display (as hugen79's: a dummy byte, then three bytes a pixel), sent as hugen79's and DiSlord's send it: 320 x 240 RGB565, high byte first; so `vna.py capture` and the app's screenshot work |
 | `scan start stop [points] [mask]` | 2 | up to 101 points; with a mask, as DiSlord's: 1 frequency, 2 S11, 4 S21, 8 raw (no correction); 16 and 32 taken and ignored. Without, silent, as hugen79's, read back by `frequencies` and `data 0\|1`. Ctrl-C stops it |
 | `sweep [start] [stop] [points]` | 2 | the analyser's own sweep (what calibration measures over); a zero leaves a value as it is |
 | `pause`, `resume` | 2 | accepted; there is no sweep of its own to pause yet |

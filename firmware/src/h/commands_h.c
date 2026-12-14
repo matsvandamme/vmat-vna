@@ -374,6 +374,14 @@ static void cmd_reset(int argc, char **argv)
     h_restart(false);
 }
 
+/* `capture`: the screen, as hugen79's and DiSlord's send it (320 x 240, RGB565, high byte first). */
+static void cmd_capture(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    h_screen_capture();
+}
+
 static void cmd_diag(int argc, char **argv)
 {
     if (argc == 1 && strcmp(argv[0], "fault") == 0) {
@@ -683,6 +691,7 @@ const struct shell_cmd h_commands[] = {
     {"vbat", "usage: battery voltage in mV", cmd_vbat},
     {"reset", "usage: reset [dfu]", cmd_reset},
     {"diag", "usage: diag fault|stall: test the watchdog (either restarts the analyser)", cmd_diag},
+    {"capture", "usage: capture: the screen, 320 x 240 RGB565, high byte first", cmd_capture},
 #if IMAGE >= 2
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},
     {"scan", "usage: scan {start(Hz)} {stop(Hz)} [points] [outmask: 1 freq, 2 S11, 4 S21, 8 raw]", cmd_scan},

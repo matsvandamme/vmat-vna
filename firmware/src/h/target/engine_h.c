@@ -2,6 +2,8 @@
  * battery, the chip's identity, restarts (docs/h-firmware.md, section 3). */
 #include "../h_engine.h"
 
+#include <string.h>
+
 #include <libopencm3/cm3/cortex.h>
 #include <libopencm3/cm3/nvic.h>
 #include <libopencm3/stm32/adc.h>
@@ -314,6 +316,17 @@ void h_restart(bool dfu)
 void h_screen_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) { lcd_h_fill(x, y, w, h, color); }
 void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *px) { lcd_h_blit(x, y, w, h, px); }
 bool h_host_connected(void) { return usb_cdc_configured(); }
+
+void h_screen_capture(void)
+{
+    uint16_t row[H_LCD_W];  /* one row at a time: the stack has little to spare */
+    for (uint16_t y = 0; y < H_LCD_H; y++) {
+        if (!lcd_h_read_row(y, row)) memset(row, 0, sizeof row);  /* a display not there: black */
+        /* High byte first, in place. */
+        for (uint16_t x = 0; x < H_LCD_W; x++) row[x] = (uint16_t)((row[x] >> 8) | (row[x] << 8));
+        usb_cdc_write((const char *)row, sizeof row);
+    }
+}
 
 const uint8_t *h_flash_map(uint32_t addr)
 {

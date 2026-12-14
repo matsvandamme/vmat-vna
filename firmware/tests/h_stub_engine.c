@@ -144,6 +144,17 @@ void h_screen_blit(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_
 
 bool h_host_connected(void) { return true; }
 
+extern void out_write(const char *s, size_t n);
+
+void h_screen_capture(void)
+{
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 320; x++) {
+            char b[2] = {(char)(h_stub_screen[y][x] >> 8), (char)h_stub_screen[y][x]};
+            out_write(b, 2);
+        }
+}
+
 /* The flash window, 32 KB, erased to begin with; a write can be made to fail after n pages. */
 uint8_t h_stub_flash[32 * 1024] = {0};
 int h_stub_flash_writes, h_stub_flash_fail_after = -1;

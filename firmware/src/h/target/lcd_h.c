@@ -130,6 +130,38 @@ static void window(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
     bits(16);
 }
 
+/* One byte out and one in. */
+static uint8_t exchange(uint8_t v)
+{
+    wait_tx_room();
+    *(volatile uint8_t *)&SPI_DR(SPI1) = v;
+    for (uint32_t i = 0; !(SPI_SR(SPI1) & SPI_SR_RXNE) && i < 10000; i++) {
+    }
+    return *(volatile uint8_t *)&SPI_DR(SPI1);
+}
+
+bool lcd_h_read_row(uint16_t y, uint16_t *px)
+{
+    if (!ready) return false;
+    /* As hugen79's ili9341_read_memory: the row's window, memory read (0x2E), a dummy byte, then
+     * three bytes a pixel (6 bits of each colour, high-aligned). */
+    uint8_t xx[4] = {0, 0, (uint8_t)((H_LCD_W - 1) >> 8), (uint8_t)(H_LCD_W - 1)};
+    uint8_t yy[4] = {(uint8_t)(y >> 8), (uint8_t)y, (uint8_t)(y >> 8), (uint8_t)y};
+    command(0x2A, 4, xx);
+    command(0x2B, 4, yy);
+    command(0x2E, 0, 0);
+    bits(8);
+    for (uint32_t i = 0; (SPI_SR(SPI1) & SPI_SR_RXNE) && i < 64; i++) (void)*(volatile uint8_t *)&SPI_DR(SPI1);
+    (void)exchange(0);
+    for (uint16_t i = 0; i < H_LCD_W; i++) {
+        uint8_t r = exchange(0), g = exchange(0), b = exchange(0);
+        px[i] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    }
+    wait_flag_clear(SPI_SR_BSY);
+    CS_HIGH();
+    return true;
+}
+
 void lcd_h_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
     if (!ready || !w || !h) return;
