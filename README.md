@@ -4,7 +4,7 @@
 
 # VMAT VNA
 
-**Run a SYSJOINT NanoVNA-F V2 or a NanoVNA-H from your Mac, and give either one an open firmware.**
+**A Mac app and open firmwares for the SYSJOINT NanoVNA-F V2 and the NanoVNA-H.**
 
 [![Release](https://img.shields.io/github/v/release/matsvandamme/vmat-vna?style=flat-square)](https://github.com/matsvandamme/vmat-vna/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/matsvandamme/vmat-vna/build.yml?branch=main&style=flat-square&label=build)](https://github.com/matsvandamme/vmat-vna/actions/workflows/build.yml)
@@ -14,35 +14,59 @@
 [![App: MIT](https://img.shields.io/badge/app-MIT-blue?style=flat-square)](LICENSE)
 [![Firmware: GPL-3.0](https://img.shields.io/badge/firmware-GPL--3.0-green?style=flat-square)](firmware/LICENSE)
 
-[Overview](#overview) • [Features](#features) • [Getting started](#getting-started) • [Open firmware](#the-open-firmware) • [On the H](#the-hs-open-firmware) • [Command line](#command-line-and-python) • [Documentation](#documentation)
+[Overview](#overview) • [The app](#the-app) • [Getting started](#getting-started) • [F V2 firmware](#open-firmware-for-the-f-v2) • [H firmware](#open-firmware-for-the-h) • [Scripts and AI](#scripts-and-ai-assistants) • [Documentation](#documentation)
 
 <img src="docs/images/app.png" alt="VMAT VNA with an 868 MHz antenna: SWR and return loss read-outs, a Smith chart, and return loss, SWR and S21 charts with two markers" width="820" />
 
 </div>
 
 > [!IMPORTANT]
-> For the **SYSJOINT NanoVNA-F V2** (the 4.3-inch, metal-cased model, 50 kHz to 3 GHz) and the **NanoVNA-H** (nanovna.com, 2.8-inch, 50 kHz to 1.5 GHz, with hugen79's, DiSlord's or the open firmware). Each has its own open firmware: the F V2's, and the H's for the H with an STM32F072 (schematic 3.3.1). The NanoRFE "NanoVNA V2" (S-A-A-2), the NanoVNA-H4 and other models are different devices and are refused. Not affiliated with SYSJOINT or nanovna.com.
+> Two analysers are supported:
+> - the **SYSJOINT NanoVNA-F V2**: 4.3-inch screen, metal case, 50 kHz to 3 GHz;
+> - the **NanoVNA-H** (nanovna.com): 2.8-inch screen, 50 kHz to 1.5 GHz, STM32F072, with hugen79's, DiSlord's or the open firmware.
+>
+> Other models are refused, among them the NanoRFE "NanoVNA V2" (S-A-A-2) and the NanoVNA-H4. Not affiliated with SYSJOINT or nanovna.com.
 
 ## Overview
 
-VMAT VNA is three things that work together:
+VMAT VNA is four things that work together:
 
-- **A native Mac app** that finds the analyser on USB, sweeps it, and shows return loss, SWR, impedance, S21 and a Smith chart, with markers, calibration, tuning, comparison and logging.
-- **A command-line tool, a Python library, an MCP server and a local JSON API**, so scripts and AI assistants can measure too.
-- **An open firmware for each analyser**: on the F V2, faster and quieter than the stock one, with a touch-screen interface of its own and updates over USB; on the H, the same screen and menu as the F V2's.
+| | What it is |
+|---|---|
+| **The app** | A native Mac app that finds the analyser on USB, sweeps it and charts what it measures, with calibration, markers, tuning, comparison and logging. |
+| **The tools** | A command-line tool, a Python library, an MCP server for AI assistants and a local JSON API, so scripts can measure too. |
+| **F V2 firmware** | An open firmware for the NanoVNA-F V2: faster and quieter than the stock one, with the app's charts on its own screen and updates over USB. |
+| **H firmware** | An open firmware for the NanoVNA-H, with the F V2 firmware's screen and menu on the H's smaller display. |
 
-The app and the tools work with the F V2's stock firmware 0.6.0 as well as with the open one, and with the NanoVNA-H on any of its three firmwares: its 101 points a scan are stitched into longer sweeps, and everything but the firmware updates and the analyser's files works the same. With both plugged in, **Analyser › Connect To** chooses.
+The app and the tools work with the stock firmwares as well as the open ones. With both analysers plugged in, **Analyser › Connect To** chooses one.
 
-## Features
+## The app
 
-- **Charts that answer the question**: return loss, SWR, S21 gain and phase, group delay, resistance and reactance, |Z| and phase, Q, series L and C, conductance and susceptance, mismatch loss and power delivered, beside a Smith chart (with resistance, reactance, admittance, SWR, return-loss and Q circles to switch on) or a polar chart, with the lowest SWR and the bandwidth below SWR 2 and 1.5 worked out for you.
-- **Markers** by click or drag, up to eight, with large read-outs; one keystroke marks the lowest SWR or the edges of SWR 2.
-- **Calibration** on the Mac (open, short, load and a through, checked as you go) or in the analyser itself, kept in its save slots (seven on the F V2, five on the H).
-- **Tune** an antenna: a fast, narrow sweep around your band, again and again, telling you which way the dip moves as you trim.
-- **Compare** against kept sweeps or Touchstone files, judge against **limit lines**, and **log** a reading over time to CSV.
-- **Read-outs for filters, cables and components**: insertion loss, bandwidths and Q; a cable's length and loss and the reflections along it; a part's impedance, L or C and Q.
-- **Demo mode** with a simulated analyser, to try everything without one.
-- **Firmware updates** for the F V2 from the app: over USB with the open firmware, through the analyser's drive with any other. The app tells you when a new release is out.
+- **Charts**: a Smith chart (or a polar chart) beside three stacked charts. Each stacked chart can show:
+  - return loss, SWR or mismatch loss;
+  - S21 gain, S11 or S21 phase, or group delay;
+  - resistance, reactance, |Z|, Q, series L or C;
+  - conductance or susceptance.
+
+  The Smith chart can add resistance, reactance, admittance, SWR, return-loss and Q circles. Under it are the lowest SWR and how wide the bands below SWR 2 and 1.5 are.
+- **Markers**: up to eight, placed by click or drag, with large read-outs. One keystroke marks the lowest SWR, another the edges of SWR 2.
+- **Calibration**: open, short and load on port 1, and a through cable for S21. Each standard is checked as it is measured. The set is kept on the Mac, or as the analyser's own in one of its save slots (seven on the F V2, five on the H).
+- **Tune**: a fast, narrow sweep around your band, repeated, to show which way the dip moves as you trim an antenna.
+- **Compare and judge**:
+  - **Compare**: kept sweeps or Touchstone files drawn behind the live one.
+  - **Limits**: lines such as "SWR below 2 from 863 to 870 MHz", passed or failed on every sweep.
+  - **Log**: a reading over time, written to CSV.
+- **Filters, cables and components**:
+  - a filter's insertion loss, bandwidths, Q and shape factor;
+  - a cable's length, loss and the reflections along it;
+  - a part's impedance, its L or C, and its Q.
+- **Sweeps beyond the analyser's limit**: up to 1601 points, stitched from several scans. Optional averaging over 2 to 16 sweeps.
+- **Port extension**: the delay and loss of a cable after the calibration plane are taken out.
+- **Export**: the sweep as Touchstone (`.s1p`, `.s2p`).
+- **Firmware updates** for the F V2: over USB with the open firmware, through the analyser's update drive with any other. The app tells you when a new release is out.
+- **Demo mode**: a simulated analyser with an antenna, a filter, a cable or a load on its port.
+
+When it quits, the app leaves the analyser as it found it: its own sweep range, its correction on. **Help › VMAT VNA Help** describes every feature, and a short tour runs on the first launch.
 
 ## Getting started
 
@@ -53,28 +77,39 @@ The app and the tools work with the F V2's stock firmware 0.6.0 as well as with 
    brew install --cask vmat-vna
    ```
 2. Open it. The app is signed without a paid Apple developer certificate, so the first time macOS asks: right-click it, choose **Open**, then **Open** again.
-3. Plug the analyser in, an F V2 or an H. The app finds it, connects and runs a first sweep. **Help › VMAT VNA Help** describes every feature, and a short tour runs on the first launch.
+3. Plug in the analyser. The app finds it, connects and runs a first sweep.
 
 > [!TIP]
-> No analyser at hand? **Analyser › Demo Mode** connects a simulated one with an antenna, a filter, a cable or a load on its port.
+> No analyser at hand? **Analyser › Demo Mode** connects a simulated one.
 
 To build it yourself you need only the Command Line Tools (`xcode-select --install`), no Xcode and no packages:
 
 ```sh
 ./build.sh --no-install   # builds build/VMAT VNA.app
-./test.sh                 # every test; none needs the analyser
+./test.sh                 # every test; none needs an analyser
 ```
 
-GitHub builds the app and the firmware and runs every test on each push to `main` and each pull request.
+GitHub builds the app and both firmwares, and runs every test, on each push to `main`.
 
-## The open firmware
+## Open firmware for the F V2
 
 <p align="center">
-  <img src="docs/images/analyser-sweep.png" alt="The open firmware's sweep screen: return loss and SWR of an 868 MHz antenna with a marker" width="400" />
-  <img src="docs/images/analyser-smith.png" alt="The open firmware's Smith chart with SWR circles and the marker's readings" width="400" />
+  <img src="docs/images/analyser-sweep.png" alt="The F V2's open firmware: return loss and SWR of an 868 MHz antenna with a marker" width="400" />
+  <img src="docs/images/analyser-smith.png" alt="The F V2's open firmware: a Smith chart with SWR circles and the marker's readings" width="400" />
 </p>
 
-A new firmware for the NanoVNA-F V2, written from scratch ([firmware/](firmware/README.md)). On its own screen it shows the sweep as two plots, each any of the quantities the app charts (group delay, |Z|, Q, admittance and the rest), or a Smith chart with the app's layers (admittance grid, return-loss circles, Q arcs), with markers, and a touch menu covers range, points, calibration, save slots and averaging. It saves sweeps as Touchstone files on the analyser's drive, and takes updates over USB without the button.
+A firmware for the NanoVNA-F V2, written from scratch ([firmware/](firmware/README.md)). It contains no SYSJOINT code. On its own screen it has:
+
+- **Plots**: two of them, each any of seventeen quantities (the app's charts), or a Smith chart with the app's layers (impedance and admittance grids, SWR, return-loss and Q circles, the inductive and capacitive halves).
+- **Markers**: four. Each stays on a frequency or follows the lowest SWR, the highest |S21| or the lowest |S21|.
+- **A touch menu**:
+  - range and CW, points (51 to 301);
+  - calibration, standard by standard, kept in seven save slots;
+  - averaging per point and over sweeps;
+  - electrical delay, brightness and sound.
+- **Sweeps as files**: saved as Touchstone files on the analyser's drive, which the app and `vna.py` can fetch.
+- **Updates over USB**, with no button to hold.
+- **A watchdog**: it restarts the analyser if it hangs, and `info` then reports why.
 
 Measured against the stock 0.6.0 on the same F V2, with the same cables ([details](firmware/bench/2026-12-12-compare/README.md)):
 
@@ -84,62 +119,76 @@ Measured against the stock 0.6.0 on the same F V2, with the same cables ([detail
 | S11 noise on a load, open / stock | −65 / −59 dB | −68 / −62 dB | −47 / −46 dB |
 | Dynamic range, open / stock | 90 / 89 dB | 88 / 87 dB | 82 / 82 dB |
 
-**Installing it.** Download `open-firmware-*-update.bin` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest), then in the app choose **Analyser › Update Firmware…**. The first time, from the stock firmware, the sheet walks you through the analyser's update drive. Switch the analyser off, hold the middle button, and switch it on until it shows "Bootloader V2.0". The app then copies the file and ejects the drive. After that, updates go over USB in about 15 seconds.
+**Installing it.** Download `open-firmware-*-update.bin` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest), then in the app choose **Analyser › Update Firmware…**. The first time, from the stock firmware, the app walks you through the analyser's update drive:
+1. Switch the analyser off.
+2. Hold the middle button and switch it on, until it shows "Bootloader V2.0".
+3. The app copies the file and ejects the drive.
+
+After that, updates go over USB in about 15 seconds.
 
 > [!WARNING]
 > Leave the analyser on until the app says the drive is ejected. macOS can take a minute to finish writing, and switching off during that can wipe the drive's directory.
 
 > [!NOTE]
-> The firmware never writes the analyser's bootloader, so the update drive and the middle button always work, whatever is installed. To go back to the stock firmware, install SYSJOINT's own `update.bin` the same way.
+> The firmware never writes the analyser's bootloader or its option bytes, so the update drive and the middle button always work, whatever is installed. To go back to the stock firmware, install SYSJOINT's own `update.bin` the same way.
 
-## The H's open firmware
+## Open firmware for the H
 
 <p align="center">
   <img src="docs/images/h-sweep.png" alt="The H's open firmware: return loss and SWR of an 868 MHz antenna with a marker on the lowest SWR" width="400" />
   <img src="docs/images/h-smith.png" alt="The H's open firmware: the same antenna on the Smith chart, its inductive and capacitive halves tinted" width="400" />
 </p>
 
-A firmware for the NanoVNA-H, also written from scratch ([docs/h-firmware.md](docs/h-firmware.md)), with the F V2's screen laid out for the H's 2.8-inch panel:
-- two plots, each any of the same seventeen quantities;
-- the Smith chart with the same layers;
-- four markers;
-- the F V2's touch menu for range, points, display, markers, calibration, save slots and averaging.
+A firmware for the NanoVNA-H, also written from scratch ([docs/h-firmware.md](docs/h-firmware.md)), with the F V2 firmware's screen laid out for the H's 320 × 240 panel:
 
-The jog switch works the menu too. The calibration is measured standard by standard (each can be stopped), kept in five slots, and slot 0's is loaded at power-on. Not on the H: saving sweeps (it has no drive), brightness and sound, and updates over USB.
+- **Plots**: the same seventeen quantities, and the Smith chart with the same eight layers.
+- **Markers**: four, with the same readout.
+- **The F V2's menu**, by touch (a four-cross touch calibration first) or by the jog switch:
+  - range, CW and presets;
+  - points (11, 51 or 101);
+  - display, markers and averaging;
+  - calibration, standard by standard, each measurement stoppable.
+- **Calibration slots**: five. Slot 0's calibration is loaded at power-on.
+- **Settings**: the view, the plots, the Smith layers, the averaging and the delay, kept until changed.
+- **Shell commands**: the stock ones (`scan`, `data`, `cal`, `save`, `recall`, `capture`, `trace`, `edelay`, `cwfreq`), plus `diag` for the receiver and the watchdog.
 
-On the bench, on one H (2026-12-14), calibrated by the analyser over 400 MHz to 1 GHz:
+Not on the H: saving sweeps (it has no drive), brightness and sound, and updates over USB.
 
-| | open firmware | hugen79's, same H |
+On the bench with one H (2026-12-14), calibrated by the analyser itself over 400 MHz to 1 GHz:
+
+| | Open firmware | hugen79's, same H |
 |---|---|---|
 | Through | ±0.08 dB, ±0.5° | ±0.13 dB |
 | Load at 868 MHz | 49.6 to 50.1 Ω | 49.4 to 50.6 Ω |
 
-A sweep of 101 points takes 1.04 s. Readings were checked from 1 MHz to 1.375 GHz; above that, this H's Si5351 gives weak readings.
+A sweep of 101 points takes 1.04 s. Readings were checked from 1 MHz to 1.375 GHz. Above that, this H's Si5351 gives weak readings.
 
-> [!NOTE]
-> Not in a release yet: it is built from the `h-open-firmware` branch.
-
-**Installing it** takes [dfu-util](https://dfu-util.sourceforge.net) (`brew install dfu-util`) and the ARM toolchain that builds the firmware. Put the H in DFU mode from hugen79's or DiSlord's menu (CONFIG › DFU), then:
+**Installing it** takes [dfu-util](https://dfu-util.sourceforge.net) (`brew install dfu-util`). Download `open-h-firmware-*.bin` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest), put the H in DFU mode from its menu (CONFIG › DFU), then:
 
 ```sh
-make -C firmware h                                                 # build/firmware/h-image5/firmware.bin
-python3 firmware/tools/h_bench.py backup my-h                      # the whole flash, read twice and compared
-python3 firmware/tools/h_bench.py install build/firmware/h-image5/firmware.bin
+dfu-util -a 0 -s 0x08000000:131072 -U h-backup.bin            # the whole flash: firmware and slots
+dfu-util -a 0 -s 0x08000000:leave -D open-h-firmware-0.1.0.bin
 ```
 
+From a clone of this repository, `firmware/tools/h_bench.py` does the same with checks: it reads the backup twice and compares the two, and checks an image built from source before installing it.
+
 > [!IMPORTANT]
-> Keep the backup: it holds the old firmware with its calibration slots. The H's DFU jumper is inside the case, so the firmware itself gives three ways back to DFU: `reset dfu` from the shell, the jog switch held while switching on, and the fourth failed start in a row. To go back, enter DFU and run `h_bench.py restore build/h-firmware/my-h-read1.bin`.
+> Keep the backup. It holds the old firmware with its calibration slots, and `dfu-util -a 0 -s 0x08000000:leave -D h-backup.bin` puts it back. The H's DFU jumper is inside the case, so the open firmware itself gives three ways back to DFU:
+> - `reset dfu` from the shell;
+> - the jog switch held while switching on;
+> - the fourth failed start in a row.
 
-## Command line and Python
+## Scripts and AI assistants
 
-Python 3 with the standard library only, on macOS or Linux. While the app is running, `vna.py` works through it.
+`vna.py` is a command-line tool and a Python library, with Python 3's standard library only. While the app runs, it works through the app.
 
 ```sh
-python3 vna.py ports                             # the analysers on USB
+python3 vna.py ports                                    # the analysers on USB
 python3 vna.py sweep --start 800M --stop 900M --points 201 -o antenna.s1p
-python3 vna.py watch --freq 868M                 # live readings until Ctrl-C
-python3 vna.py capture screen.png                # the analyser's own screen
-python3 vna.py update open-firmware-update.bin   # install firmware over USB (F V2)
+python3 vna.py cal measure bench --start 50k --stop 3G  # a calibration set kept on this Mac
+python3 vna.py watch --freq 868M                        # live readings until Ctrl-C
+python3 vna.py capture screen.png                       # the analyser's own screen
+python3 vna.py update open-firmware-update.bin          # the F V2's open firmware, over USB
 ```
 
 ```python
@@ -150,12 +199,13 @@ with open_vna() as vna:
     print(min(sweep.swr()))
 ```
 
-**AI assistants** can run sweeps, read them, tune and calibrate through the included MCP server: **Settings › Integrations** adds it to Claude Code, Codex, Claude Desktop, Cursor or VS Code in one click. The app also serves a **local JSON API** on `127.0.0.1:53006`.
+- **MCP server**: lets Claude Code, Codex, Claude Desktop, Cursor or VS Code sweep, calibrate, tune and read results. **Settings › Integrations** adds it in one click. It asks you before measuring a standard, and installs no firmware.
+- **Local JSON API**: the app serves it on `127.0.0.1:53006`, reachable from this Mac only.
 
 ## Documentation
 
-- [VMAT VNA in detail](docs/guide.md): every feature, keyboard shortcuts, the command line, the MCP tools and the API endpoints
-- [The open firmware](firmware/README.md): what each image does, building it, and the [comparison with the stock firmware](firmware/bench/2026-12-12-compare/README.md)
-- [The F V2's board](docs/firmware-hardware.md) (receiver, synthesizers, display, storage and the bench results) and [the study](docs/firmware-study.md) (the recovery path and the pin map)
+- [VMAT VNA in detail](docs/guide.md): every feature, the keyboard shortcuts, the command line, the MCP tools and the API endpoints
+- [The F V2's open firmware](firmware/README.md): its images, building it, its tests, and the [comparison with the stock firmware](firmware/bench/2026-12-12-compare/README.md)
 - [The H's open firmware](docs/h-firmware.md): the board, the receiver, the shell, the screen and the bench session
+- [The F V2's board](docs/firmware-hardware.md) (receiver, synthesizers, display, storage) and [the study](docs/firmware-study.md) (the recovery path and the pin map)
 - [The device protocol](docs/device-protocol.md) of both analysers, as measured
