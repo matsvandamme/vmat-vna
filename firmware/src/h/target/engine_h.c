@@ -424,6 +424,10 @@ void h_diag_levels(uint32_t freq)
     k = put_num(b, k, overruns);
     k = put(b, k, sizeof b, ", frame errors");
     k = put_num(b, k, frame_errors);
+    k = put(b, k, sizeof b, "; I2C failures: Si5351");
+    k = put_num(b, k, hw_h_i2c_failures[0]);
+    k = put(b, k, sizeof b, ", codec");
+    k = put_num(b, k, hw_h_i2c_failures[1]);
     b[k] = 0;
     out_line(b);
     k = put(b, 0, sizeof b, "words:");

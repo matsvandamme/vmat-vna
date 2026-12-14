@@ -112,16 +112,18 @@ def main(dump):
             failures.append(f"{f}: CLK2 {float(out[2]):.3f} Hz, not 8 MHz")
         used = {0} if reg[16] & 0x20 == 0 and reg[17] & 0x20 == 0 else {0, 1}
         out_of_spec += any(not 600e6 <= plls[p] <= 900e6 for p in used)
-        # The bench H's Si5351 lost its output above a PLL of about 1.13 GHz.
-        if f <= 1_375_000_000 and any(plls[p] > 1_100_100_000 for p in used):
-            failures.append(f"{f}: a PLL at {max(plls[p] for p in used) / 1e6:.0f} MHz, above 1.1 GHz")
+        # The bench H's Si5351 lost its output above a PLL of about 1.13 GHz, and a PLL below
+        # 600 MHz (the LO's, with hugen79's dividers) didn't always lock.
+        for q in used:
+            if plls[q] < 600_000_000 or (f <= 1_375_000_000 and plls[q] > 1_100_100_000):
+                failures.append(f"{f}: PLL {'AB'[q]} at {plls[q] / 1e6:.0f} MHz, outside 600 MHz to 1.1 GHz")
     for problem in failures[:20]:
         print("FAIL si5351_h:", problem)
     if failures:
         return 1
     print(f"ok   si5351_h: {len(freqs)} plans decoded to the right stimulus, LO, IF and 8 MHz clock"
-          f" (outputs within {worst[0]:.1f} Hz, IF within {worst[1]:.1f} Hz; {out_of_spec} with a PLL outside"
-          f" 600-900 MHz, as hugen79's)")
+          f" (outputs within {worst[0]:.1f} Hz, IF within {worst[1]:.1f} Hz; every PLL 600 MHz to 1.1 GHz up to"
+          f" 1.375 GHz, {out_of_spec} above the datasheet's 900 MHz)")
     return 0
 
 

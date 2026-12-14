@@ -25,4 +25,7 @@ bool hw_h_codec_select(int channel);
 /* The PGAs' gain, 0 to 95 half-dB steps, left (reference) and right. */
 bool hw_h_codec_gain(uint8_t left, uint8_t right);
 
+/* The I2C writes that failed: [0] the Si5351's, [1] the codec's. */
+extern uint32_t hw_h_i2c_failures[2];
+
 #endif

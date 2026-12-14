@@ -78,12 +78,13 @@ int h_measure(uint32_t freq, float s11[2], float s21[2])
     device(f, &g, &t);
     z m11 = g, m21 = t;
     if (h_stub_errors) {
-        /* The raw readings of an H are small (a load about 0.015): a bridge that loses most of the
-         * signal, with directivity, source match and tracking that wander with frequency. */
+        /* The raw readings of an H are small, as the bench H's (2026-12-14, at 868 MHz: a load
+         * 0.018, an open 0.06, a short 0.0005, a through -12.6 dB): a bridge that loses most of
+         * the signal, with directivity, source match and tracking that wander with frequency. */
         double u = f / 1.5e9;
         z e00 = zpolar(0.015 + 0.01 * u, 1.0 + 3 * u);
-        z e11 = zpolar(0.05 + 0.1 * u, -0.5 + 2 * u);
-        z e10e01 = zpolar(0.4 - 0.2 * u, -2 * M_PI * f * 2e-9);
+        z e11 = zpolar(0.3 + 0.2 * u, -0.5 + 2 * u);
+        z e10e01 = zpolar(0.045 - 0.015 * u, -2 * M_PI * f * 2e-9);
         z et = zpolar(0.3 - 0.1 * u, -2 * M_PI * f * 3e-9);
         z ex = zpolar(0.001, 0.3);
         z one = {1, 0};

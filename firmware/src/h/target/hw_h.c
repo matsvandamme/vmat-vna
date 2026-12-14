@@ -17,6 +17,11 @@
 /* About 2 ms of polling at 48 MHz. */
 #define I2C_LOOPS 20000u
 
+/* For `diag levels`: the writes that failed, by chip. */
+uint32_t hw_h_i2c_failures[2];
+
+static void failed(uint8_t addr) { hw_h_i2c_failures[addr == CODEC_ADDR]++; }
+
 static bool wait_flag(uint32_t mask)
 {
     for (uint32_t i = 0; i < I2C_LOOPS; i++) {
@@ -49,12 +54,14 @@ static bool write_bytes(uint8_t addr, const uint8_t *d, uint8_t n)
     I2C_CR2(I2C1) = ((uint32_t)addr << 1) | ((uint32_t)n << I2C_CR2_NBYTES_SHIFT) | I2C_CR2_AUTOEND | I2C_CR2_START;
     for (uint8_t i = 0; i < n; i++) {
         if (!wait_flag(I2C_ISR_TXIS)) {
+            failed(addr);
             recover();
             return false;
         }
         I2C_TXDR(I2C1) = d[i];
     }
     if (!wait_flag(I2C_ISR_STOPF)) {
+        failed(addr);
         recover();
         return false;
     }

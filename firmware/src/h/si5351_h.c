@@ -172,6 +172,19 @@ void si5351h_harmonics(uint32_t f, uint32_t *rf, uint32_t *lo)
     }
 }
 
+/* The LO's own even divider from 4, its PLL kept from 600 MHz: in the harmonic bands the LO runs at
+ * f / 5 or f / 7, far below the stimulus, and with the stimulus's divider (hugen79's plan) its PLL
+ * fell to 360 MHz. On the bench H a PLL that low didn't always lock when stepped to from the point
+ * before (a load read 0.0005 instead of 0.018 at 868 MHz until a change of band reset it). The
+ * stimulus's own PLL is 600 MHz to 1.1 GHz by its divider (6 or 4) up to 1.375 GHz. */
+#define PLL_MIN_HZ 600000000u
+static uint32_t lo_divider(uint32_t lo)
+{
+    uint32_t d = 4;
+    while ((uint64_t)lo * d < PLL_MIN_HZ) d += 2;
+    return d;
+}
+
 int si5351h_plan(uint32_t f, uint32_t offset, uint8_t drive, int *band, int *extra_blocks, struct si5351h_write *w, int max)
 {
     if (f < 10000 || f > 1600000000u || drive > 3) return -1;
@@ -180,6 +193,9 @@ int si5351h_plan(uint32_t f, uint32_t offset, uint8_t drive, int *band, int *ext
     si5351h_harmonics(f, &rf_h, &lo_h);
     uint32_t rf = f / rf_h, lo = (f + offset) / lo_h;
     int b = rf <= 100000000u ? 0 : rf < 150000000u ? 1 : 2;
+    uint32_t lo_div = b ? lo_divider(lo) : 0;
+    /* What a change resets the PLLs for: the band and, with it, the LO's divider. */
+    int key = b | (int)(lo_div << 2);
     uint8_t rdiv = R_DIV_1;
     uint32_t rmul = 1;
     if (rf <= 500000u) {
@@ -189,35 +205,45 @@ int si5351h_plan(uint32_t f, uint32_t offset, uint8_t drive, int *band, int *ext
         rdiv = R_DIV_8;
         rmul = 8;
     }
-    int was = *band;
-    if (was != b) outputs_off(&p);
+    int was = *band, was_b = was < 0 ? -1 : was & 3;
+    if (was != key) outputs_off(&p);
     if (b == 0) {
         /* Both outputs and the codec's clock divide PLL A at 832 MHz. Coming from band 2, PLL A is
          * set twice, as hugen79's firmware does. */
-        if (was == 1 || was == 2) pll(&p, PLL_A, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
-        if (was == 2) pll(&p, PLL_A, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
+        if (was_b == 1 || was_b == 2) pll(&p, PLL_A, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
+        if (was_b == 2) pll(&p, PLL_A, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
         from_pll(&p, 0, PLL_A, SI5351H_PLL_HZ, lo * rmul, rdiv, drive);
         from_pll(&p, 1, PLL_A, SI5351H_PLL_HZ, rf * rmul, rdiv, drive);
         from_pll(&p, 2, PLL_A, SI5351H_PLL_HZ, SI5351H_MCLK_HZ, R_DIV_1, DRIVE_2MA);
     } else {
-        /* A PLL for each output at 6 or 4 times its frequency; the codec's clock from PLL B. */
+        /* A PLL for each output: the stimulus's at 6 or 4 times its frequency, the LO's at its own
+         * divider; the codec's clock from PLL B. */
         uint32_t div = b == 1 ? 6 : 4;
-        int twice = (b == 1 && was == 2) ? 2 : 1;
+        int twice = (b == 1 && was_b == 2) ? 2 : 1;
+        if (was != key && was_b >= 1) {
+            /* From one of these bands to another (or to another LO divider): both PLLs to
+             * 832 MHz and reset first, as on the way into band 0. Straight from a stimulus PLL
+             * at 1.08 GHz (810 MHz) to 940 MHz, the bench H's Si5351 gave no IF at all, reset
+             * or not, until it had been through band 0. */
+            pll(&p, PLL_A, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
+            pll(&p, PLL_B, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
+            put1(&p, REG_PLL_RESET, PLL_RESET_BOTH);
+        }
         for (int k = 0; k < twice; k++) {
-            with_div(&p, 0, PLL_A, lo, div, drive);
+            with_div(&p, 0, PLL_A, lo, lo_div, drive);
             with_div(&p, 1, PLL_B, rf, div, drive);
         }
         from_pll(&p, 2, PLL_B, rf * div, SI5351H_MCLK_HZ, R_DIV_1, DRIVE_2MA);
     }
     int extra = 0;
-    if (was != b) {
+    if (was != key) {
         put1(&p, REG_PLL_RESET, PLL_RESET_BOTH);
         put1(&p, REG_OUTPUT_ENABLE, 0x00);
         extra += 1;
     }
     if (b == 0) extra += 1;
     if (p.n > max) return -1;
-    *band = b;
+    *band = key;
     *extra_blocks = extra;
     return p.n;
 }

@@ -72,7 +72,7 @@ H_SOURCES="tests/h_host_shell.c tests/h_stub_engine.c src/h/commands_h.c src/h/s
 ASAN=""
 if echo 'int main(void){return 0;}' | $CC -fsanitize=address -x c - -o "$OUT/asan_probe" 2>/dev/null; then ASAN="-fsanitize=address -fno-omit-frame-pointer"; fi
 for i in 1 2 3 4 5; do
-    $CC $CFLAGS $ASAN -UIMAGE -DIMAGE=$i -o "$OUT/h_host_shell_$i" $H_SOURCES -lm
+    $CC $CFLAGS $ASAN -DNANOVNA_H_BOARD -UIMAGE -DIMAGE=$i -o "$OUT/h_host_shell_$i" $H_SOURCES -lm
 done
 if python3 tests/test_h_shell.py "$OUT/h_host_shell_1" "$OUT/h_host_shell_2" "$OUT/h_host_shell_3" "$OUT/h_host_shell_4" "$OUT/h_host_shell_5" "$OUT/h_screen.png" 2>"$OUT/test_h_shell.log"; then
     echo "ok   test_h_shell: $(grep -Eo '^Ran [0-9]+ tests' "$OUT/test_h_shell.log" | grep -Eo '[0-9]+') tests"
