@@ -74,7 +74,7 @@ GitHub builds the app and the firmware and runs every test on each push to `main
   <img src="docs/images/analyser-smith.png" alt="The open firmware's Smith chart with SWR circles and the marker's readings" width="400" />
 </p>
 
-A new firmware for the NanoVNA-F V2, written from scratch ([firmware/](firmware/README.md)). On its own screen it shows the sweep as two plots or a Smith chart, with markers, and a touch menu covers range, points, calibration, save slots and averaging. It saves sweeps as Touchstone files on the analyser's drive, and takes updates over USB without the button.
+A new firmware for the NanoVNA-F V2, written from scratch ([firmware/](firmware/README.md)). On its own screen it shows the sweep as two plots, each any of the quantities the app charts (group delay, |Z|, Q, admittance and the rest), or a Smith chart with the app's layers (admittance grid, return-loss circles, Q arcs), with markers, and a touch menu covers range, points, calibration, save slots and averaging. It saves sweeps as Touchstone files on the analyser's drive, and takes updates over USB without the button.
 
 Measured against the stock 0.6.0 on the same F V2, with the same cables ([details](firmware/bench/2026-12-12-compare/README.md)):
 
