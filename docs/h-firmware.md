@@ -1,6 +1,6 @@
 # The NanoVNA-H open firmware
 
-Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image5/`: 1 USB and the ways back to DFU, 2 raw scans, 3 calibration, 4 slots, 5 the sweep on its own screen. **Not yet run on the analyser.** Everything below marked *tested* was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
+Started 2026-12-13/14, overnight, on the branch `h-open-firmware`. Source in `firmware/src/h/`, built by `make h` (and `make`) into `build/firmware/h-image1/firmware.bin` to `h-image5/`: 1 USB and the ways back to DFU, 2 raw scans, 3 calibration, 4 slots, 5 the sweep on its own screen. All five run on the owner's H since 2026-12-14 (section 9). Everything below marked *tested* without "on the bench" was tested on the Mac: against a simulated H, by decoding what the firmware would write, or in QEMU.
 
 Sources for the hardware: hugen79's NanoVNA-H firmware at commit `8ac9166` (GPL-3.0, the firmware the user's H shipped with, v0.2.3) and its schematic `doc/Schematic_nanovna_3.3.1.png`, both read for facts: pins, register values, timings. The code here is written from scratch, as the F V2's was; where a value comes from hugen79's source it says so. Our firmware is GPL-3.0-or-later too, so nothing stands in the way of reading it.
 
