@@ -68,10 +68,13 @@ case, after a power-on with the 290-byte reply, then had 40 openings without a f
 ## The night on 0.5.9
 
 The analyser plugged straight into the Mac (no hub), same set-up, from 22:53 to 00:49
-(`through-059.jsonl.gz`, `through-059.log`). 42 of 58 rounds measured. Thirteen were skipped
+(`through-059.jsonl.gz`, `through-059.log`). 43 of 59 rounds measured. Thirteen were skipped
 from 23:33 to 23:57 because another program had the port; after that gap S11 at 868 MHz read
-−37.5 dB instead of −34, a changed set-up rather than drift, and the run's 0.119 dB of S21 is
-that step. The other three skipped rounds were the analyser itself: three times the watchdog
+−37.5 dB instead of −34, a changed set-up rather than drift. The run's 0.119 dB of S21 is made of
+steps, not a slope: at 868 MHz the through read +0.11 to +0.12 dB, then +0.07, +0.14 to +0.16 and
++0.04 to +0.06 dB after each of the three restarts below, steady in between; after the gap, with no restart,
+50 minutes stayed within 0.050 dB (S11 0.0017). Why a restart shifts the through, with the same
+calibration in use, isn't known yet. The other three skipped rounds were the analyser itself: three times the watchdog
 restarted it (after 1212 s, 238 s and 718 s), each time stalled in the USB interrupt
 (pc 0x0801DDCC, 0x080145CA, 0x0801DDCE, lr 0xFFFFFFF9). A reception the USB driver had read
 with its endpoint still marked VALID kept its interrupt flag set, so the interrupt came back
