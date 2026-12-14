@@ -401,6 +401,35 @@ class SweepScreen(Screen):
         self.talk("dut idle 22\r")
         self.assertTrue(self.has(self.screen(), (0, 226, 320, 240), (240, 240, 240)), "the readout, whole")
 
+    def test_menu(self):
+        """The jog switch's menu: a preset, the points, the calibration, close."""
+        self.lines("sweep 100000000 900000000 101")
+        self.talk("dut menu\r")
+        px = self.screen()
+        self.assertTrue(self.has(px, (8, 6, 72, 22), self.YELLOW), "its title")
+        self.talk("dut key down\r")  # 433 MHz ISM
+        self.talk("dut key push\r")
+        self.assertEqual(self.lines("sweep"), ["383000000 483000000 101"])
+        self.talk("dut menu\r")
+        for _ in range(6):
+            self.talk("dut key down\r")  # Points
+        self.talk("dut key push\r")
+        self.assertEqual(self.lines("sweep"), ["383000000 483000000 51"])
+        self.talk("dut key up\r")  # back round: the last preset
+        self.talk("dut key down\r")
+        self.talk("dut key down\r")  # Calibration (none yet: nothing happens)
+        self.talk("dut key push\r")
+        self.assertEqual(self.lines("cal"), ["none"])
+        Image3.calibrate(self, start=383000000, stop=483000000, points=51)
+        self.talk("dut key push\r")  # Calibration: on, off
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln"])
+        self.talk("dut key push\r")
+        self.assertEqual(self.lines("cal"), ["load open short thru isoln cal'ed"])
+        self.talk("dut key down\r")  # Close
+        self.talk("dut key push\r")
+        self.talk("dut idle 51\r")
+        self.assertTrue(self.has(self.screen(), (36, 18, 317, 119), self.S11), "the sweep screen again")
+
     def test_host_scan_shown(self):
         self.talk("dut load\r")
         self.lines("scan 100000000 900000000 51 7")

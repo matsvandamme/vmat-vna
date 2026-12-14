@@ -8,6 +8,7 @@
 #include "h_engine.h"
 #include "version_h.h"
 #if IMAGE >= 5
+#include "menu_h.h"
 #include "plot_h.h"
 #endif
 
@@ -148,12 +149,17 @@ static int view;
 static uint32_t plotted_serial;
 static bool plotted;
 
-void screen_h_toggle(void)
+void screen_h_redraw(void)
 {
-    view = (view + 1) % VIEWS;
     plotted = false;
     shown.valid = false;  /* drawn whole, whichever comes */
     changed = true;
+}
+
+void screen_h_toggle(void)
+{
+    view = (view + 1) % VIEWS;
+    screen_h_redraw();
 }
 
 /* True when the sweep or the Smith chart is up (and drawn again when a new sweep came). */
@@ -177,6 +183,7 @@ static bool plot_screen(void)
 void screen_h_flush(void)
 {
 #if IMAGE >= 5
+    if (menu_h_open()) return;  /* the menu has the screen */
     if (plot_screen()) return;
     plotted = false;
 #endif

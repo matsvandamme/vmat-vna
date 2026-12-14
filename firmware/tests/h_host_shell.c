@@ -14,6 +14,7 @@
 #include "../src/common/shell.h"
 #include "../src/h/commands_h.h"
 #include "../src/h/h_engine.h"
+#include "../src/h/menu_h.h"
 #include "../src/h/screen_h.h"
 #include "h_stub_engine.h"
 
@@ -98,6 +99,15 @@ static void cmd_dut(int argc, char **argv)
     }
     if (argc == 1 && strcmp(argv[0], "jog") == 0) {
         screen_h_toggle();
+        return;
+    }
+    /* `dut menu`: a long push (the menu); `dut key up|down|push` in it. */
+    if (argc == 1 && strcmp(argv[0], "menu") == 0) {
+        menu_h_show();
+        return;
+    }
+    if (argc == 2 && strcmp(argv[0], "key") == 0) {
+        menu_h_key(strcmp(argv[1], "up") == 0 ? MENU_UP : strcmp(argv[1], "down") == 0 ? MENU_DOWN : MENU_PUSH);
         return;
     }
 #endif

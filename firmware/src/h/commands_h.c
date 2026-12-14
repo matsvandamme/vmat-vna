@@ -221,6 +221,31 @@ bool commands_h_own_step(void)
     return true;
 }
 
+void commands_h_sweep(uint32_t *start, uint32_t *stop, uint16_t *points)
+{
+    *start = sweep_start;
+    *stop = sweep_stop;
+    *points = sweep_points;
+}
+
+bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points)
+{
+    if (start < H_MIN_HZ || stop > H_MAX_HZ || start > stop || points < 1 || points > H_MAX_POINTS) return false;
+    sweep_start = start;
+    sweep_stop = stop;
+    sweep_points = points;
+    own_next = 0;
+    return true;
+}
+
+int commands_h_cal_state(void) { return cal_solved ? (cal_applied ? 1 : 0) : -1; }
+
+void commands_h_cal_switch(bool on)
+{
+    if (cal_solved) cal_applied = on;
+    own_next = 0;
+}
+
 void commands_h_shown(struct h_shown *out)
 {
     out->s11 = (const float (*)[2])shown;

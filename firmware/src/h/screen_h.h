@@ -23,6 +23,8 @@ void screen_h_flush(void);
 void screen_h_changed(void);
 /* Image 5: the next screen, sweep, Smith chart, status (the jog switch's push). */
 void screen_h_toggle(void);
+/* Image 5: everything drawn again at the next poll (after the menu). */
+void screen_h_redraw(void);
 /* The message before the DFU loader takes over. */
 void screen_h_dfu(void);
 

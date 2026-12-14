@@ -33,5 +33,11 @@ struct h_shown {
     uint32_t serial;  /* counts the sweeps shown, so the screen knows a new one */
 };
 void commands_h_shown(struct h_shown *out);
+/* The analyser's own sweep, and setting it (false when out of range), as `sweep` does. */
+void commands_h_sweep(uint32_t *start, uint32_t *stop, uint16_t *points);
+bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points);
+/* The calibration: -1 none worked out, 0 off, 1 on; and switching it (as `cal on|off`). */
+int commands_h_cal_state(void);
+void commands_h_cal_switch(bool on);
 
 #endif
