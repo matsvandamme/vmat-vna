@@ -142,9 +142,9 @@ void screen_h_poll(uint32_t now)
 }
 
 #if IMAGE >= 5
-/* Image 5: the sweep screen once there is a sweep, the status screen before it; the jog switch's
- * push goes sweep, Smith chart, status, and round again. */
-enum { VIEW_SWEEP, VIEW_SMITH, VIEW_STATUS, VIEWS };
+/* Image 5: the sweep screen once there is a sweep, the status screen before it; as on the F V2,
+ * the jog switch's push (its middle button) goes between the sweep and the Smith chart. */
+enum { VIEW_SWEEP, VIEW_SMITH, VIEWS };
 static int view;
 static uint32_t plotted_serial;
 static bool plotted;
@@ -169,12 +169,20 @@ void screen_h_toggle(void)
     screen_h_redraw();
 }
 
+int screen_h_view(void) { return view; }
+
+void screen_h_set_view(int v)
+{
+    if (v >= 0 && v < VIEWS) view = v;
+    screen_h_redraw();
+}
+
 /* True when the sweep or the Smith chart is up (and drawn again when a new sweep came). */
 static bool plot_screen(void)
 {
     struct h_shown s;
     commands_h_shown(&s);
-    if (view == VIEW_STATUS || s.n < 2) return false;
+    if (s.n < 2) return false;
     if (!plotted || s.serial != plotted_serial) {
         if (!plotted) h_screen_fill(0, 0, H_SCREEN_W, H_SCREEN_H, BG);  /* from another screen */
         uint32_t t0 = h_millis();

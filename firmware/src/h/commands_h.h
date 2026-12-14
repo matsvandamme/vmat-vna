@@ -25,8 +25,13 @@ bool commands_h_own_step(void);
 /* The sweep the screen shows: the last whole one, its own or a host's scan; S11 as measured
  * (corrected when the calibration was applied). n is 0 before the first. outside: corrected
  * points beyond the calibration's range, read as zeros. */
+#define H_GAMMA_ONE 8192
+struct h_point {
+    int16_t g[2];             /* S11, re and im, times H_GAMMA_ONE */
+    int16_t s21_db, s21_deg;  /* |S21| in hundredths of a dB, its phase in hundredths of a degree */
+};
 struct h_shown {
-    const float (*s11)[2];
+    const struct h_point *p;
     uint16_t n;
     uint32_t start, stop;
     bool corrected, outside;
@@ -38,6 +43,8 @@ void commands_h_sweep(uint32_t *start, uint32_t *stop, uint16_t *points);
 bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points);
 /* The calibration: -1 none worked out, 0 off, 1 on; and switching it (as `cal on|off`). */
 int commands_h_cal_state(void);
+/* The slot the calibration in use came from or went to (-1: none, or not since worked out). */
+int commands_h_cal_slot(void);
 void commands_h_cal_switch(bool on);
 
 #endif

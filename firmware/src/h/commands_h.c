@@ -4,6 +4,7 @@
  * `sweep`, `cal`, `vbat`, `info`, `version`, `reset`. */
 #include "commands_h.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +18,9 @@
 #endif
 #if IMAGE >= 4
 #include "slots_h.h"
+#endif
+#if IMAGE >= 5
+#include "plot_h.h"
 #endif
 
 #if IMAGE >= 2
@@ -32,8 +36,9 @@ static uint16_t meas_points;
 static uint32_t scans;
 
 #if IMAGE >= 5
-/* The sweep on the screen (S11 only), and the analyser's own one being measured into it. */
-static float shown[H_MAX_POINTS][2];
+/* The sweep on the screen, and the analyser's own one being measured into it, kept as the F V2's
+ * screen keeps them: S11 to 1/8192, S21 in hundredths of a dB and of a degree. */
+static struct h_point shown[H_MAX_POINTS], next[H_MAX_POINTS];
 static uint16_t shown_n, own_next;
 static uint32_t shown_start, shown_stop, shown_serial;
 static bool shown_corrected, shown_outside, own_outside, own_corrected;
@@ -64,6 +69,19 @@ static uint32_t point_hz(uint32_t start, uint32_t stop, uint16_t n, uint16_t i)
     return start + (uint32_t)(((uint64_t)(stop - start) * i) / (n - 1));
 }
 
+#if IMAGE >= 5
+static int16_t clamp16(double v) { return (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : lround(v)); }
+
+static void keep(struct h_point *p, const float s11[2], const float s21[2])
+{
+    p->g[0] = clamp16(s11[0] * H_GAMMA_ONE);
+    p->g[1] = clamp16(s11[1] * H_GAMMA_ONE);
+    double m = sqrt((double)s21[0] * s21[0] + (double)s21[1] * s21[1]);
+    p->s21_db = clamp16(m > 1e-9 ? 2000 * log10(m) : -18000);
+    p->s21_deg = clamp16(atan2(s21[1], s21[0]) * (18000 / 3.14159265358979));
+}
+#endif
+
 #endif
 
 #if IMAGE >= 3
@@ -74,6 +92,7 @@ static const char *const cal_names[CAL_N] = {"load", "open", "short", "thru", "i
 static float cal[CAL_N][H_MAX_POINTS][2];
 static uint8_t cal_taken;    /* bit per standard measured since `cal reset` */
 static bool cal_solved, cal_applied;
+static int8_t cal_slot = -1;  /* the slot the calibration in use was saved to or recalled from */
 static uint32_t cal_start, cal_stop;
 static uint16_t cal_points;
 /* After `cal done` the arrays hold e00, e11, delta, et, ex, in this order. */
@@ -163,10 +182,7 @@ static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
 #if IMAGE >= 5
     /* A whole scan is what the screen shows next (the own sweep starts again from its start). */
     if (meas_points == n) {
-        for (uint16_t i = 0; i < n; i++) {
-            shown[i][0] = meas[0][i][0];
-            shown[i][1] = meas[0][i][1];
-        }
+        for (uint16_t i = 0; i < n; i++) keep(&shown[i], meas[0][i], meas[1][i]);
         bool corrected = false;
 #if IMAGE >= 3
         corrected = !(mask & MASK_RAW) && cal_applied;
@@ -203,16 +219,10 @@ bool commands_h_own_step(void)
         if (f < cal_start || f > cal_stop) own_outside = true;
         correct(f, s11, s21);
     }
-    /* Measured over the shown sweep's place only when it is the same sweep; a new range or point
-     * count starts a new one, shown when whole. */
-    static float next[H_MAX_POINTS][2];
-    next[own_next][0] = s11[0];
-    next[own_next][1] = s11[1];
+    /* Measured into its own place, the sweep before staying on the screen; shown when whole. */
+    keep(&next[own_next], s11, s21);
     if (++own_next < sweep_points) return false;
-    for (uint16_t i = 0; i < sweep_points; i++) {
-        shown[i][0] = next[i][0];
-        shown[i][1] = next[i][1];
-    }
+    memcpy(shown, next, sizeof shown);
     shown_n = sweep_points;
     shown_start = sweep_start;
     shown_stop = sweep_stop;
@@ -241,6 +251,7 @@ bool commands_h_set_sweep(uint32_t start, uint32_t stop, uint16_t points)
 }
 
 int commands_h_cal_state(void) { return cal_solved ? (cal_applied ? 1 : 0) : -1; }
+int commands_h_cal_slot(void) { return cal_solved ? cal_slot : -1; }
 
 void commands_h_cal_switch(bool on)
 {
@@ -250,7 +261,7 @@ void commands_h_cal_switch(bool on)
 
 void commands_h_shown(struct h_shown *out)
 {
-    out->s11 = (const float (*)[2])shown;
+    out->p = shown;
     out->n = shown_n;
     out->start = shown_start;
     out->stop = shown_stop;
@@ -570,6 +581,7 @@ static void cal_done(void)
         }
     }
     cal_solved = cal_applied = true;
+    cal_slot = -1;
 }
 
 static void cmd_cal(int argc, char **argv)
@@ -663,6 +675,8 @@ static void cmd_save(int argc, char **argv)
     if (why) {
         out_str("save: ");
         out_line(why);
+    } else {
+        cal_slot = (int8_t)n;
     }
 }
 
@@ -690,6 +704,7 @@ static void cmd_recall(int argc, char **argv)
     cal_taken = c.taken;
     cal_solved = true;
     cal_applied = c.applied;
+    cal_slot = (int8_t)n;
     sweep_start = c.start;
     sweep_stop = c.stop;
     sweep_points = c.points;
@@ -697,6 +712,119 @@ static void cmd_recall(int argc, char **argv)
     own_next = 0;
 #endif
     screen_h_changed();
+}
+#endif
+
+#if IMAGE >= 5
+/* The F V2's screen commands, in its words (src/common/commands.c). */
+
+/* `view [sweep|smith]`: what the screen shows. */
+static void cmd_view(int argc, char **argv)
+{
+    static const char *const names[2] = {"sweep", "smith"};
+    if (argc == 0) {
+        out_line(names[screen_h_view()]);
+        return;
+    }
+    for (int v = 0; v < 2; v++)
+        if (argc == 1 && strcmp(argv[0], names[v]) == 0) {
+            screen_h_set_view(v);
+            return;
+        }
+    out_line("usage: view [sweep|smith]");
+}
+
+/* `traces [top] [bottom]`: the sweep view's two plots. */
+static void cmd_traces(int argc, char **argv)
+{
+    for (int slot = 0; slot < argc; slot++) {
+        int f = 0;
+        while (f < PH_FORMATS && strcmp(argv[slot], plot_h_format_names[f]) != 0) f++;
+        if (f == PH_FORMATS || argc > 2) {
+            out_str("usage: traces [");
+            for (int k = 0; k < PH_FORMATS; k++) {
+                if (k) out_char('|');
+                out_str(plot_h_format_names[k]);
+            }
+            out_line("] [the same, for the lower plot]");
+            return;
+        }
+    }
+    for (int slot = 0; slot < argc; slot++) {
+        int f = 0;
+        while (strcmp(argv[slot], plot_h_format_names[f]) != 0) f++;
+        plot_h_set_format(slot, (enum plot_h_format)f);
+    }
+    if (argc == 0) {
+        out_str(plot_h_format_names[plot_h_format(0)]);
+        out_char(' ');
+        out_line(plot_h_format_names[plot_h_format(1)]);
+    }
+}
+
+/* `marker`: each marker that is on, as "n index frequency"; `marker n` makes it the active one;
+ * `marker n on|off|swr|peak|dip|{index}|freq {Hz}|value`, as the F V2's. */
+static void cmd_marker(int argc, char **argv)
+{
+    static const char *const usage = "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}|value]";
+    bool on;
+    enum plot_h_mark mode;
+    uint32_t hz, n, index;
+    int at;
+    if (argc == 0) {
+        for (int k = 0; k < PH_MARKERS; k++) {
+            plot_h_marker(k, &on, &mode, &hz, &at);
+            if (!on) continue;
+            out_u32((uint32_t)k + 1);
+            out_char(' ');
+            out_i32(at);
+            out_char(' ');
+            out_u32(hz);
+            out_crlf();
+        }
+        return;
+    }
+    if (!parse_u32(argv[0], &n) || n < 1 || n > PH_MARKERS || argc > 3) {
+        out_line(usage);
+        return;
+    }
+    int k = (int)n - 1;
+    plot_h_marker(k, &on, &mode, &hz, &at);
+    if (argc == 3) {
+        if (strcmp(argv[1], "freq") != 0 || !parse_u32(argv[2], &hz) || hz < H_MIN_HZ || hz > H_MAX_HZ) {
+            out_line(usage);
+            return;
+        }
+        plot_h_marker_set(k, true, PH_MARK_FIXED, hz);
+    } else if (argc == 1 || strcmp(argv[1], "on") == 0) {
+        plot_h_marker_select(k);
+    } else if (strcmp(argv[1], "off") == 0) {
+        plot_h_marker_set(k, false, mode, hz);
+    } else if (strcmp(argv[1], "value") == 0) {
+        double f, g[2];
+        if (!plot_h_marker_value(k, &f, g)) {
+            out_line("marker: off, or outside the sweep shown");
+            return;
+        }
+        out_u32((uint32_t)(f + 0.5));
+        out_char(' ');
+        out_fixed(g[0], 6);
+        out_char(' ');
+        out_fixed(g[1], 6);
+        out_crlf();
+    } else if (strcmp(argv[1], "swr") == 0 || strcmp(argv[1], "peak") == 0 || strcmp(argv[1], "dip") == 0) {
+        plot_h_marker_set(k, true, argv[1][0] == 's' ? PH_MARK_SWR : argv[1][0] == 'p' ? PH_MARK_PEAK : PH_MARK_DIP, hz);
+    } else if (parse_u32(argv[1], &index)) {
+        struct h_shown s;
+        commands_h_shown(&s);
+        if (index >= s.n) {
+            out_line("marker: the sweep hasn't that many points");
+            return;
+        }
+        plot_h_marker_set(k, true, PH_MARK_FIXED, point_hz(s.start, s.stop, s.n, (uint16_t)index));
+    } else {
+        out_line(usage);
+    }
 }
 #endif
 
@@ -725,6 +853,11 @@ const struct shell_cmd h_commands[] = {
 #if IMAGE >= 4
     {"save", "usage: save {slot 0-4}: the calibration in a slot", cmd_save},
     {"recall", "usage: recall {slot 0-4}: a slot's calibration and range", cmd_recall},
+#endif
+#if IMAGE >= 5
+    {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
+    {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
+    {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}|value]", cmd_marker},
 #endif
     {NULL, NULL, NULL},
 };

@@ -7,6 +7,7 @@
 #include "../../target/usb_cdc.h"
 #include "../commands_h.h"
 #include "../menu_h.h"
+#include "../plot_h.h"
 #include "../screen_h.h"
 #include "board_h.h"
 #include "engine_h.h"
@@ -41,15 +42,19 @@ int main(void)
             commands_h_own_step();
         }
         /* The jog switch (read by the tick, nothing lost while a drawing runs). In the menu: up,
-         * down, push. Otherwise a short push, the next screen; held 0.8 s, the menu. */
+         * down, push. Otherwise, as the F V2's buttons: up and down step the active marker right
+         * and left, a short push switches between the sweep and the Smith chart; held 0.8 s, the
+         * menu. */
         uint8_t released, pressed = board_jog_take(&released);
         if (pressed & JOG_PUSH) push_long = false;  /* a new press, before its release is looked at */
         if (menu_h_open()) {
             if (pressed & JOG_UP) menu_h_key(MENU_UP);
             if (pressed & JOG_DOWN) menu_h_key(MENU_DOWN);
             if ((released & JOG_PUSH) && !push_long) menu_h_key(MENU_PUSH);
-        } else if ((released & JOG_PUSH) && !push_long) {
-            screen_h_toggle();
+        } else {
+            if (pressed & JOG_UP) plot_h_marker_step(1);
+            if (pressed & JOG_DOWN) plot_h_marker_step(-1);
+            if ((released & JOG_PUSH) && !push_long) screen_h_toggle();
         }
         if (!push_long && board_push_held_ms() > 800) {
             push_long = true;  /* its release does nothing more */

@@ -370,7 +370,7 @@ class SweepScreen(Screen):
         px = self.screen()
         self.assertTrue(self.has(px, (36, 18, 317, 119), self.S11), "|S11| in its plot")
         self.assertTrue(self.has(px, (36, 130, 317, 219), self.SWR), "SWR in its plot")
-        self.assertTrue(self.has(px, (0, 226, 320, 240), (240, 240, 240)), "the marker's readout")
+        self.assertTrue(self.has(px, (0, 210, 320, 224), (240, 240, 240)), "the marker's readout")
         if SERVERS.get("png"):
             ppm = os.path.join(os.path.dirname(SERVERS[5]), "h_screen5.ppm")
             subprocess.run(["sips", "-s", "format", "png", ppm, "--out", SERVERS["png"].replace(".png", "5.png")], capture_output=True)
@@ -380,20 +380,37 @@ class SweepScreen(Screen):
         self.talk("dut idle 50\r")
         self.assertEqual(int(self.lines("dut count")[0]), count)
         self.lines("resume")
-        # The jog switch's push: the Smith chart, the status screen, the sweep again.
+        # The jog switch's push, as the F V2's middle button: the Smith chart, then the sweep again.
         self.talk("dut jog\r")
         px = self.screen()
-        self.assertTrue(self.near(px(112 + 104, 124), (130, 130, 130)), "the chart's edge on the right")
-        self.assertTrue(self.near(px(112, 124 - 104), (130, 130, 130)), "and at its top")
-        self.assertTrue(self.has(px, (8, 20, 217, 229), self.S11), "the trace on the chart")
-        self.assertTrue(self.has(px, (228, 40, 320, 140), (240, 240, 240)), "the readout beside it")
+        self.assertTrue(self.near(px(110 + 100, 120), (130, 130, 130)), "the chart's edge on the right")
+        self.assertTrue(self.near(px(110, 120 - 100), (130, 130, 130)), "and at its top")
+        self.assertTrue(self.has(px, (10, 20, 211, 221), self.S11), "the trace on the chart")
+        self.assertTrue(self.has(px, (220, 24, 320, 120), (240, 240, 240)), "the active marker read out beside it")
+        self.assertTrue(self.has(px, (0, 228, 320, 240), (150, 150, 150)), "the status line")
         if SERVERS.get("png"):
             ppm = os.path.join(os.path.dirname(SERVERS[5]), "h_screen5.ppm")
             subprocess.run(["sips", "-s", "format", "png", ppm, "--out", SERVERS["png"].replace(".png", "5-smith.png")], capture_output=True)
         self.talk("dut jog\r")
-        self.assertTrue(self.has(self.screen(), (8, 8, 160, 24), self.YELLOW), "the status screen's title")
-        self.talk("dut jog\r")
-        self.assertTrue(self.has(self.screen(), (36, 18, 317, 119), self.S11), "the sweep again")
+        self.assertTrue(self.has(self.screen(), (40, 22, 311, 103), self.S11), "the sweep again")
+        # The F V2's screen commands.
+        self.assertEqual(self.lines("traces"), ["s11db swr"])
+        self.lines("traces s21db delay")
+        self.assertEqual(self.lines("traces"), ["s21db delay"])
+        self.assertTrue(self.lines("traces nonsense")[0].startswith("usage: traces [s11db|swr|"))
+        self.lines("traces s11db swr")
+        self.assertEqual(self.lines("view"), ["sweep"])
+        self.lines("view smith")
+        self.assertEqual(self.lines("view"), ["smith"])
+        self.lines("view sweep")
+        first = self.lines("marker")
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0].startswith("1 "), "marker 1 on, following the lowest SWR")
+        self.lines("marker 2 10")
+        self.assertEqual(self.lines("marker")[1].split()[:2], ["2", "10"])
+        self.assertEqual(len(self.lines("marker 2 value")[0].split()), 3)
+        self.lines("marker 2 off")
+        self.assertEqual(len(self.lines("marker")), 1)
 
     def test_range_changed_mid_sweep(self):
         """A new range or point count part-way through the own sweep: it starts again on it."""
@@ -409,7 +426,7 @@ class SweepScreen(Screen):
         Image3.calibrate(self, start=100000000, stop=200000000, points=11)
         self.talk("dut open\r")
         self.talk("dut idle 22\r")
-        self.assertTrue(self.has(self.screen(), (0, 226, 320, 240), (240, 240, 240)), "the readout, whole")
+        self.assertTrue(self.has(self.screen(), (0, 210, 320, 224), (240, 240, 240)), "the readout, whole")
 
     def test_menu(self):
         """The jog switch's menu: a preset, the points, the calibration, close."""
