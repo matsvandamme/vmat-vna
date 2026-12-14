@@ -372,8 +372,9 @@ class NanoVNA:
             os.write(self.fd, b"\r")  # a fresh prompt, whatever was typed before
             self._read_reply(1.0, required=False)
             self.identity = self._identify()
-            # The device's own sweep, put back on close: scans leave it changed.
-            self.home = self.sweep_range()
+            # The device's own sweep, put back on close: scans leave it changed. The H's open
+            # firmware image 1 measures nothing and has no sweep.
+            self.home = None if self.open_h_image == 1 else self.sweep_range()
             # The H's correction is switched off for a raw sweep only if it was on: with nothing
             # measured, switching it on would correct with whatever its arrays hold.
             self._correction_was_on = "cal'ed" in " ".join(self.command("cal"))
@@ -476,9 +477,13 @@ class NanoVNA:
         if model is None:
             raise OSError(f"{self.port} is not a NanoVNA-F V2 or NanoVNA-H "
                           f"(it says {info.get('model') or info.get('board') or 'nothing'})")
+        firmware = " ".join(self.command("version"))
+        # The open firmware for the H (firmware/src/h, "open-h-0.1.0-i3"): mask scans as DiSlord's,
+        # its calibration measured by itself and, in image 3, kept in RAM only.
+        self.open_h = model == MODEL_H and firmware.startswith("open-h-")
         return {
             "model": model,
-            "firmware": " ".join(self.command("version")),
+            "firmware": firmware,
             "build": info.get("build time", ""),
             # The H has no serial number command.
             "serial": " ".join(self.command("SN")) if model == MODEL else "",
@@ -487,14 +492,23 @@ class NanoVNA:
     @property
     def raw_family(self):
         """Whose firmware, where that changes the raw readings a calibration set is made of: on the
-        H, "hugen79" or "DiSlord"; None on the F V2, whose firmwares read the same raw values."""
-        return ("DiSlord" if self.dislord else "hugen79") if self.is_h else None
+        H, "hugen79", "DiSlord" or "open"; None on the F V2, whose firmwares read the same raw values."""
+        if not self.is_h:
+            return None
+        return "open" if self.open_h else "DiSlord" if self.dislord else "hugen79"
 
     @property
     def has_device_isolation(self):
         """The device's own calibration has an isolation step (`cal isoln`): both of the H's
         firmwares and the open firmware from image 3; SYSJOINT's stock firmware has none."""
         return self.is_h or (self.open_firmware_image or 0) >= 3
+
+    @property
+    def open_h_image(self):
+        """The H's open firmware's image number (4 for "open-h-0.1.0-i4"), or None."""
+        fw = self.identity.get("firmware", "")
+        tail = fw.rsplit("-i", 1)[1] if self.open_h and "-i" in fw else ""
+        return int(tail) if tail.isdigit() else None
 
     @property
     def is_h(self):
@@ -523,6 +537,8 @@ class NanoVNA:
     def open_firmware_image(self):
         """The open firmware's image number (3 for "open-0.4.0-i3"), or None for the stock firmware."""
         fw = self.identity.get("firmware", "")
+        if fw.startswith("open-h-"):
+            return None  # the H's open firmware: none of the F V2's open-firmware commands
         if fw.startswith("open-") and "-i" in fw:
             tail = fw.rsplit("-i", 1)[1]
             return int(tail) if tail.isdigit() else None
@@ -532,7 +548,9 @@ class NanoVNA:
         """Measure each point n times (1 to 16) and average it on the analyser: the open firmware
         from image 3. The analyser forgets it at power-off."""
         image = self.open_firmware_image
-        if image is None or image < 3:
+        if self.open_h and (self.open_h_image or 0) >= 2:
+            pass  # the H's open firmware: each reading over n blocks of its detector
+        elif image is None or image < 3:
             raise DeviceRefused("this firmware doesn't average points on the analyser (the open firmware does, from image 3)")
         if not 1 <= int(n) <= 16:
             raise ValueError("point averaging takes 1 to 16")
@@ -601,7 +619,7 @@ class NanoVNA:
         if not MIN_HZ <= start <= stop <= self.limits["max_hz"]:
             raise ValueError(f"the NanoVNA-H covers {format_hz(MIN_HZ)} to {format_hz(self.limits['max_hz'])}")
         self._paused = True
-        if self.dislord:
+        if self.dislord or self.open_h:
             return self._scan_dislord(start, stop, points, raw)
         # hugen79's firmware cuts a scan short at a touch or the jog switch, or what it takes for
         # one, and says nothing: past the first point its arrays still hold the scan before. Real
@@ -672,7 +690,7 @@ class NanoVNA:
             # Left off by an earlier raw sweep; a scan of the same range would not bring it back.
             self.command("cal on")
             self._correction_off = False
-        if raw and self.is_h and not self.dislord and self._correction_was_on and not self._correction_off:
+        if raw and self.is_h and not (self.dislord or self.open_h) and self._correction_was_on and not self._correction_off:
             # The H's scans don't touch its correction: off once, for the whole sweep.
             self.command("cal off")
             self._correction_off = True
@@ -705,10 +723,17 @@ class NanoVNA:
         two can't be told apart, so `changed` is False for both.
         """
         self._check_slot(slot)  # the F V2's firmware reads a word that isn't a number as slot 0
+        if self.open_h and self.open_h_image < 4:
+            raise DeviceRefused("the H's open firmware has save slots from image 4")
         if self.is_h:
             self.restore()
         before = (self._range_now(), self.device_calibration(), self.command("data 2"))
-        self.checked(f"recall {slot:d}")
+        try:
+            self.checked(f"recall {slot:d}")
+        except DeviceRefused as e:
+            # The H's open firmware says so for an empty slot, and loads nothing, as the others do.
+            if not (self.open_h and "empty" in str(e)):
+                raise
         after = (self._range_now(), self.device_calibration(), self.command("data 2"))
         self.home, self._moved = after[0], False  # the device keeps this range now
         if self.is_h:
@@ -725,6 +750,14 @@ class NanoVNA:
     def save(self, slot):
         """Keep the device's own calibration and sweep in save slot 0-6 (0-4 on the H), replacing what it held."""
         self._check_slot(slot)
+        if self.open_h:
+            if self.open_h_image < 4:
+                raise DeviceRefused("the H's open firmware has save slots from image 4")
+            # It keeps the calibration in use, its correction on or off as it is: on, as the
+            # app leaves it.
+            self.restore()
+            self.checked(f"save {slot:d}", timeout=10)
+            return
         if self.is_h:
             if self._unsaved:
                 # As it is: resuming first would work the calibration out again from the slot saved
@@ -759,7 +792,11 @@ class NanoVNA:
                 self.command("cal reset")
                 self._correction_was_on = self._correction_off = False
             freqs, s11, s21 = self.scan(int(start), int(stop), int(points), raw=True)
-            if self.dislord:
+            if self.open_h:
+                # It measures the standard itself, over its own sweep, as DiSlord's does.
+                self.command(f"sweep {int(start):d} {int(stop):d} {int(points):d}")
+                self.checked(f"cal {DEVICE_STEPS[standard]}", timeout=60)
+            elif self.dislord:
                 # It measures the standard itself, over its own sweep: that becomes this range. At
                 # least 100 Hz of bandwidth, so a few seconds.
                 self.command(f"sweep {int(start):d} {int(stop):d} {int(points):d}")
@@ -791,6 +828,19 @@ class NanoVNA:
         """
         if slot is not None:
             self._check_slot(slot)
+        if self.open_h:
+            # Image 3 of the H's open firmware keeps its calibration in RAM, on its own sweep.
+            self.command(f"sweep {int(start):d} {int(stop):d} {int(points):d}")
+            self.checked("cal done", timeout=10)
+            self.home = self.sweep_range()
+            self._moved = self._correction_off = False
+            self._correction_was_on = True
+            if slot is None:
+                return None
+            if self.open_h_image < 4:
+                return "this firmware keeps its calibration until power-off; its slots come with image 4"
+            self.save(slot)
+            return None
         if self.is_h:
             # It follows a slot: whenever the range changes, the firmware works the calibration out
             # again from the slot saved or recalled last. So it goes in one, before anything resumes.

@@ -22,7 +22,7 @@ struct DeviceIdentity: Equatable {
 
     /// Why the analyser can't make its own calibration, or keep it in a slot; nil when it can.
     func deviceCalibrationProblem(slot: Int?) -> String? {
-        if analyser == .h, slot == nil {
+        if analyser == .h, kind.hOpenImage == nil, slot == nil {
             return "On the NanoVNA-H the analyser's own calibration goes in a slot: its firmware works the calibration out again from the slot whenever the range changes."
         }
         return kind.deviceCalibrationProblem(slot: slot)
@@ -40,32 +40,43 @@ struct DeviceIdentity: Equatable {
 }
 
 /// What the analyser's firmware can do, read from its version: the stock firmware ("0.6.0"), or the
-/// open firmware ("open-0.4.0-i4", image 4), whose images add abilities one by one.
+/// open firmware ("open-0.4.0-i4", image 4), whose images add abilities one by one. The NanoVNA-H's
+/// open firmware ("open-h-0.1.0-i3", firmware/src/h) is a firmware of its own: none of the F V2's
+/// open-firmware abilities, its calibration from image 3, its slots from image 4.
 struct FirmwareKind: Equatable {
-    /// The open firmware's image number, or nil for the stock firmware.
+    /// The open firmware's image number, or nil for the stock firmware (and the H's).
     let openImage: Int?
     /// The open firmware's version numbers, e.g. [0, 4, 1]; empty for the stock firmware.
     let openVersion: [Int]
+    /// The H's open firmware's image number, or nil.
+    let hOpenImage: Int?
 
     init(version: String) {
-        if version.hasPrefix("open-"), let i = version.range(of: "-i", options: .backwards),
+        if version.hasPrefix("open-h-") {
+            openImage = nil
+            openVersion = []
+            hOpenImage = version.range(of: "-i", options: .backwards).flatMap { Int(version[$0.upperBound...]) }
+        } else if version.hasPrefix("open-"), let i = version.range(of: "-i", options: .backwards),
            let n = Int(version[i.upperBound...]) {
             openImage = n
             openVersion = version[version.index(version.startIndex, offsetBy: 5)..<i.lowerBound].split(separator: ".").compactMap { Int($0) }
+            hOpenImage = nil
         } else {
             openImage = nil
             openVersion = []
+            hOpenImage = nil
         }
     }
 
     var isOpen: Bool { openImage != nil }
-    /// The analyser's own calibration: the stock firmware, and the open firmware from image 3.
-    var hasOwnCalibration: Bool { openImage.map { $0 >= 3 } ?? true }
-    /// Save slots for it: the stock firmware, and the open firmware from image 4.
-    var hasSlots: Bool { openImage.map { $0 >= 4 } ?? true }
+    /// The analyser's own calibration: the stock firmware, and the open firmware from image 3 (the
+    /// H's too).
+    var hasOwnCalibration: Bool { (hOpenImage ?? openImage).map { $0 >= 3 } ?? true }
+    /// Save slots for it: the stock firmware, and the open firmware from image 4 (the H's too).
+    var hasSlots: Bool { (hOpenImage ?? openImage).map { $0 >= 4 } ?? true }
     /// Each point measured several times and averaged on the analyser (`avg`): the open firmware
-    /// from image 3.
-    var hasPointAveraging: Bool { (openImage ?? 0) >= 3 }
+    /// from image 3, the H's from image 2.
+    var hasPointAveraging: Bool { (openImage ?? 0) >= 3 || (hOpenImage ?? 0) >= 2 }
     static let pointAveragingChoices = [1, 2, 4, 8, 16]
     /// A scan stops part-way on a Ctrl-C: the open firmware from 0.4.1. The stock firmware
     /// finishes every scan it starts.
@@ -80,11 +91,12 @@ struct FirmwareKind: Equatable {
     /// Why this firmware can't make the analyser's own calibration, or keep it in a slot; nil
     /// when it can. The open firmware's image 2 has no calibration, image 3 no slots.
     func deviceCalibrationProblem(slot: Int?) -> String? {
+        let image = hOpenImage.map { "the H's open image \($0)" } ?? "open image \(openImage ?? 0)"
         if !hasOwnCalibration {
-            return "This firmware (open image \(openImage ?? 0)) has no calibration of its own: choose “Kept on this Mac”."
+            return "This firmware (\(image)) has no calibration of its own: choose “Kept on this Mac”."
         }
         if slot != nil, !hasSlots {
-            return "This firmware (open image \(openImage ?? 0)) has no save slots: choose “No slot”. Its calibration stays until the analyser is switched off."
+            return "This firmware (\(image)) has no save slots: choose “No slot”. Its calibration stays until the analyser is switched off."
         }
         return nil
     }

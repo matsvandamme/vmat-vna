@@ -15,8 +15,14 @@ struct cal_terms {
 };
 
 /* How far apart (as raw reflections) the open, short and load must read at every point for the
- * set to be solved: identical "standards" are refused instead of giving a meaningless answer. */
+ * set to be solved: identical "standards" are refused instead of giving a meaningless answer.
+ * The NanoVNA-H's raw readings are about twenty times smaller than the F V2's (on the bench, an
+ * open, a short and a load 0.02 to 0.06 apart, with a noise of 0.0003 at most): its own. */
+#ifdef NANOVNA_H_BOARD
+#define CAL_MIN_SPREAD 0.002
+#else
 #define CAL_MIN_SPREAD 0.05
+#endif
 
 /* e00, e11 and delta from the raw readings of an open, a short and a load. Returns false when
  * they read too much alike to solve (CAL_MIN_SPREAD). */
