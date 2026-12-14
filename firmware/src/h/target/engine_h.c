@@ -220,6 +220,13 @@ uint32_t h_avg_blocks(uint32_t set)
 }
 #endif
 
+void h_measure_fresh(void)
+{
+#if IMAGE >= 2
+    hw_h_si5351_forget();
+#endif
+}
+
 int h_measure(uint32_t freq, float s11[2], float s21[2])
 {
 #if IMAGE < 2
@@ -435,12 +442,41 @@ void h_diag_levels(uint32_t freq)
     b[k] = 0;
     out_line(b);
 }
+
+/* The codec's registers that set the receiver, read back: page.register=value. */
+void h_diag_codec(void)
+{
+    static const uint8_t regs[][2] = {{0, 0x04}, {0, 0x05}, {0, 0x1B}, {0, 0x1E}, {0, 0x24}, {0, 0x2A}, {0, 0x2C},
+                                      {0, 0x3D}, {0, 0x51}, {0, 0x52}, {0, 0x53}, {0, 0x54}, {1, 0x01}, {1, 0x02},
+                                      {1, 0x0A}, {1, 0x34}, {1, 0x36}, {1, 0x37}, {1, 0x39}, {1, 0x3B}, {1, 0x3C},
+                                      {1, 0x3D}, {1, 0x3E}, {1, 0x47}, {1, 0x7B}};
+    char b[160];
+    size_t k = put(b, 0, sizeof b, "codec:");
+    for (unsigned i = 0; i < sizeof regs / sizeof regs[0]; i++) {
+        int v = hw_h_codec_read(regs[i][0], regs[i][1]);
+        b[k++] = ' ';
+        b[k++] = (char)('0' + regs[i][0]);
+        b[k++] = '.';
+        k += fmt_hex(b + k, regs[i][1], 2);
+        b[k++] = '=';
+        if (v < 0) k = put(b, k, sizeof b, "??");
+        else k += fmt_hex(b + k, (uint32_t)v, 2);
+        if (k > sizeof b - 12) {
+            b[k] = 0;
+            out_line(b);
+            k = put(b, 0, sizeof b, "codec:");
+        }
+    }
+    b[k] = 0;
+    out_line(b);
+}
 #else
 void h_diag_levels(uint32_t freq)
 {
     (void)freq;
     out_line("levels: image 2 on");
 }
+void h_diag_codec(void) { out_line("codec: image 2 on"); }
 #endif
 
 void engine_h_init(void)

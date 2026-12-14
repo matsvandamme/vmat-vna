@@ -123,6 +123,7 @@ static int run_scan(uint32_t start, uint32_t stop, uint16_t n, uint32_t mask)
 {
     h_led(true);
     meas_points = 0;
+    h_measure_fresh();
     for (uint16_t i = 0; i < n; i++) {
         uint32_t f = point_hz(start, stop, n, i);
         float s11[2], s21[2];
@@ -191,6 +192,7 @@ bool commands_h_own_step(void)
      * all of one range and all corrected or all raw. */
     if (own_next >= sweep_points || (own_next && own_corrected != cal_applied)) own_next = 0;
     if (own_next == 0) {
+        h_measure_fresh();
         own_outside = false;
         own_corrected = cal_applied;  /* as its points are measured, not as it ends */
     }
@@ -399,10 +401,12 @@ static void cmd_diag(int argc, char **argv)
     } else if (argc == 1 && strcmp(argv[0], "stall") == 0) {
         out_line("diag: stalling; the watchdog restarts the analyser in 8 s");
         h_diag(1);
+    } else if (argc == 1 && strcmp(argv[0], "codec") == 0) {
+        h_diag_codec();
     } else if (argc == 2 && strcmp(argv[0], "levels") == 0) {
         h_diag_levels((uint32_t)strtoul(argv[1], 0, 10));
     } else {
-        out_line("usage: diag fault|stall|levels {Hz}");
+        out_line("usage: diag fault|stall|levels {Hz}|codec");
     }
 }
 
@@ -591,6 +595,7 @@ static void cmd_cal(int argc, char **argv)
         cal_start = sweep_start;
         cal_stop = sweep_stop;
         cal_points = sweep_points;
+        h_measure_fresh();
         for (uint16_t i = 0; i < cal_points; i++) {
             float s11[2], s21[2];
             if (h_measure(point_hz(cal_start, cal_stop, cal_points, i), s11, s21) != 0) {

@@ -69,6 +69,49 @@ static bool write_bytes(uint8_t addr, const uint8_t *d, uint8_t n)
     return true;
 }
 
+/* One of the codec's registers read back on `page` (for `diag codec`); -1 when it doesn't answer.
+ * The page is left at 0, as everything else here expects. */
+int hw_h_codec_read(uint8_t page, uint8_t reg)
+{
+    uint8_t sel[2] = {0x00, page};
+    if (!write_bytes(CODEC_ADDR, sel, 2)) return -1;
+    int v = -1;
+    for (uint32_t i = 0; I2C_ISR(I2C1) & I2C_ISR_BUSY; i++) {
+        if (i > I2C_LOOPS) {
+            recover();
+            goto back;
+        }
+    }
+    I2C_ICR(I2C1) = 0x3F38;
+    I2C_CR2(I2C1) = ((uint32_t)CODEC_ADDR << 1) | (1u << I2C_CR2_NBYTES_SHIFT) | I2C_CR2_START;  /* the register, no stop */
+    if (!wait_flag(I2C_ISR_TXIS)) {
+        recover();
+        goto back;
+    }
+    I2C_TXDR(I2C1) = reg;
+    if (!wait_flag(I2C_ISR_TC)) {
+        recover();
+        goto back;
+    }
+    I2C_CR2(I2C1) = ((uint32_t)CODEC_ADDR << 1) | I2C_CR2_RD_WRN | (1u << I2C_CR2_NBYTES_SHIFT) | I2C_CR2_AUTOEND |
+                    I2C_CR2_START;  /* a repeated start, one byte back */
+    if (!wait_flag(I2C_ISR_RXNE)) {
+        recover();
+        goto back;
+    }
+    v = (int)(I2C_RXDR(I2C1) & 0xFF);
+    if (!wait_flag(I2C_ISR_STOPF)) {
+        recover();
+        v = -1;
+        goto back;
+    }
+    I2C_ICR(I2C1) = I2C_ICR_STOPCF;
+back:
+    sel[1] = 0;
+    if (!write_bytes(CODEC_ADDR, sel, 2)) return -1;
+    return v;
+}
+
 bool hw_h_probe(uint8_t addr)
 {
     /* A write of nothing: the chip answers its address or doesn't. */
@@ -179,6 +222,8 @@ bool hw_h_codec_gain(uint8_t left, uint8_t right)
 }
 
 static int band = SI5351H_NO_BAND;
+
+void hw_h_si5351_forget(void) { band = SI5351H_NO_BAND; }
 
 bool hw_h_si5351_init(void)
 {

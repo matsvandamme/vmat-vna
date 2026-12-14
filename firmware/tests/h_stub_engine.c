@@ -128,6 +128,8 @@ void h_restart(bool dfu)
 }
 
 void h_diag(int what) { (void)what; }
+void h_diag_codec(void) { out_line("codec: simulated"); }
+void h_measure_fresh(void) {}
 void h_diag_levels(uint32_t freq)
 {
     (void)freq;

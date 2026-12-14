@@ -220,11 +220,12 @@ int si5351h_plan(uint32_t f, uint32_t offset, uint8_t drive, int *band, int *ext
          * divider; the codec's clock from PLL B. */
         uint32_t div = b == 1 ? 6 : 4;
         int twice = (b == 1 && was_b == 2) ? 2 : 1;
-        if (was != key && was_b >= 1) {
+        if (was != key && was_b != 0) {
             /* From one of these bands to another (or to another LO divider): both PLLs to
              * 832 MHz and reset first, as on the way into band 0. Straight from a stimulus PLL
              * at 1.08 GHz (810 MHz) to 940 MHz, the bench H's Si5351 gave no IF at all, reset
-             * or not, until it had been through band 0. */
+             * or not, until it had been through band 0. From an unknown state (the start, or
+             * h_measure_fresh) the same way. */
             pll(&p, PLL_A, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
             pll(&p, PLL_B, SI5351H_PLL_HZ / SI5351H_XTAL_HZ, 0, 1);
             put1(&p, REG_PLL_RESET, PLL_RESET_BOTH);

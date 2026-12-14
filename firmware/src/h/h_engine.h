@@ -17,6 +17,10 @@
 /* One point, raw: the reflection (port 1) and the transmission (port 2), each the receiver's
  * reading divided by the reference channel's. Returns 0, or -1 when the hardware didn't answer. */
 int h_measure(uint32_t freq, float s11[2], float s21[2]);
+/* The synthesiser set up from scratch at the next reading (its PLLs reset, by way of 832 MHz):
+ * at the start of each scan, calibration standard and own sweep. On the bench H a reading could
+ * twice stay wrong (a load 0.0004 instead of 0.018 at 868 MHz) until that happened. */
+void h_measure_fresh(void);
 /* The waits after a change of frequency and before the transmission reading, in 1 ms blocks of
  * 48 samples: sets them when `set` isn't 0; returns them. */
 uint32_t h_settle_blocks(uint32_t set);
@@ -46,6 +50,8 @@ void h_diag(int what);
  * channel's detector sums (reference and receiver), the I2S status, the blocks a second and a
  * few raw I2S words. */
 void h_diag_levels(uint32_t freq);
+/* For the bench: the codec's receiver registers read back. */
+void h_diag_codec(void);
 
 /* The display, 320 x 240 (RGB565): a rectangle of one colour, a rectangle of pixels row by row. */
 #define H_SCREEN_W 320
