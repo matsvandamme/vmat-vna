@@ -764,6 +764,35 @@ static void cmd_traces(int argc, char **argv)
     }
 }
 
+/* `smith [layer on|off ...]`: the Smith chart's layers; without words, those that are on. */
+static void cmd_smith(int argc, char **argv)
+{
+    uint8_t l = plot_h_layers();
+    if (argc % 2) goto usage;
+    for (int i = 0; i < argc; i += 2) {
+        int k = 0;
+        while (k < PH_LAYERS && strcmp(argv[i], plot_h_layer_names[k]) != 0) k++;
+        bool on = strcmp(argv[i + 1], "on") == 0;
+        if (k == PH_LAYERS || (!on && strcmp(argv[i + 1], "off") != 0)) goto usage;
+        l = (uint8_t)(on ? l | (1u << k) : l & ~(1u << k));
+    }
+    if (argc) {
+        plot_h_set_layers(l);
+        return;
+    }
+    bool any = false;
+    for (int k = 0; k < PH_LAYERS; k++) {
+        if (!((l >> k) & 1)) continue;
+        if (any) out_char(' ');
+        out_str(plot_h_layer_names[k]);
+        any = true;
+    }
+    out_line(any ? "" : "none");
+    return;
+usage:
+    out_line("usage: smith [halves|r|x|g|b|swr|rl|q on|off] ...");
+}
+
 /* `marker`: each marker that is on, as "n index frequency"; `marker n` makes it the active one;
  * `marker n on|off|swr|peak|dip|{index}|freq {Hz}|value`, as the F V2's. */
 static void cmd_marker(int argc, char **argv)
@@ -909,6 +938,7 @@ const struct shell_cmd h_commands[] = {
 #if IMAGE >= 5
     {"view", "usage: view [sweep|smith]: what the screen shows", cmd_view},
     {"traces", "usage: traces [top] [bottom]: the sweep view's two plots", cmd_traces},
+    {"smith", "usage: smith [layer on|off] ...: the Smith chart's layers", cmd_smith},
     {"marker", "usage: marker [1-4] [on|off|swr|peak|dip|{index}|freq {Hz}|value]", cmd_marker},
     {"touch", "usage: touch [cal]: the touch calibration and the last touch", cmd_touch},
     {"saveconfig", "usage: saveconfig: the settings kept", cmd_saveconfig},

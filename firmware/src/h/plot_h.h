@@ -36,6 +36,16 @@ bool plot_h_place_marker(int view, int x, int y);
 /* What marker n reads: its frequency and the reflection there; false when off or outside. */
 bool plot_h_marker_value(int n, double *f, double g[2]);
 
+/* The Smith chart's layers, as the F V2's (and VMAT VNA's): the inductive and capacitive halves
+ * tinted, the impedance grid (R circles, X arcs), the admittance grid (G circles, B arcs), SWR
+ * circles (1.5, 2, 3), return-loss circles (6, 10, 15, 20 dB), arcs of constant Q (0.5, 1, 2, 5).
+ * One bit each; R, X and SWR by default. */
+enum plot_h_layer { PH_LAYER_HALVES, PH_LAYER_R, PH_LAYER_X, PH_LAYER_G, PH_LAYER_B, PH_LAYER_SWR, PH_LAYER_RL, PH_LAYER_Q, PH_LAYERS };
+#define PH_LAYERS_DEFAULT ((1u << PH_LAYER_R) | (1u << PH_LAYER_X) | (1u << PH_LAYER_SWR))
+extern const char *const plot_h_layer_names[PH_LAYERS];
+uint8_t plot_h_layers(void);
+void plot_h_set_layers(uint8_t layers);
+
 /* The whole screen drawn for the sweep commands_h_shown gives (nothing before the first). */
 void plot_h_draw(void);
 /* The same sweep on a Smith chart, the active marker read out beside it. */

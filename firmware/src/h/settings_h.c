@@ -26,7 +26,7 @@ struct settings {
     uint16_t version, size;
     uint8_t touch_ok, view, format[2];
     int32_t touch[6];
-    uint8_t settle, avg, reserved[2];
+    uint8_t settle, avg, smith_layers, smith_set;
     uint32_t crc;  /* of everything before it */
 };
 
@@ -45,6 +45,7 @@ void settings_h_load(void)
     screen_h_set_view(s.view);
     if (s.settle >= 2 && s.settle <= 50) h_settle_blocks(s.settle);
     if (s.avg >= 1 && s.avg <= 16) h_avg_blocks(s.avg);
+    if (s.smith_set == 1) plot_h_set_layers(s.smith_layers);
 }
 
 const char *settings_h_save(void)
@@ -60,6 +61,8 @@ const char *settings_h_save(void)
     s.format[1] = (uint8_t)plot_h_format(1);
     s.settle = (uint8_t)h_settle_blocks(0);
     s.avg = (uint8_t)h_avg_blocks(0);
+    s.smith_layers = plot_h_layers();
+    s.smith_set = 1;
     s.crc = slots_h_crc32(0, (const uint8_t *)&s, offsetof(struct settings, crc));
     uint8_t *page = slots_h_page_buffer();
     memset(page, 0xFF, H_FLASH_PAGE);

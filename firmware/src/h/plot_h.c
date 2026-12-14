@@ -575,60 +575,136 @@ void plot_h_draw(void)
 
 /* The chart: its centre and radius (SX, SY, SR above); the panel to its right. */
 #define PANEL_X 220
-#define SWR2_COLOR RGB(40, 120, 140)
 #define EDGE RGB(130, 130, 130)
+/* The F V2's layer colours. */
+#define SWR_COLOR RGB(40, 120, 140)
+#define RL_COLOR RGB(120, 120, 120)
+#define ADMITTANCE_COLOR RGB(120, 80, 170)
+#define Q_COLOR RGB(190, 130, 50)
+#define INDUCTIVE_BG RGB(32, 20, 12)
+#define CAPACITIVE_BG RGB(10, 20, 34)
 
-/* A circle (centre cx, cy, radius r, in pixels) where it crosses column c: marked in px (the
- * chart's rows, top first), only inside the chart when `clip`. In float, not double: the
- * Cortex-M0 has no floating point, and this runs for every column. */
-static void circle_column(uint16_t *px, int c, float cx, float cy, float r, uint16_t color, bool clip)
+const char *const plot_h_layer_names[PH_LAYERS] = {"halves", "r", "x", "g", "b", "swr", "rl", "q"};
+static uint8_t layers = PH_LAYERS_DEFAULT;
+uint8_t plot_h_layers(void) { return layers; }
+void plot_h_set_layers(uint8_t l)
+{
+    layers = l;
+    screen_h_redraw();
+}
+static bool layer(int l) { return (layers >> l) & 1; }
+
+/* A circle of the chart in pixels; `clip`: only its part inside the chart; `dash`: 0 solid,
+ * 1 dashed, 2 dotted. */
+struct ring {
+    float x, y, r;
+    uint16_t color;
+    uint8_t clip, dash;
+};
+#define RINGS 48
+static const float swr_circles[] = {1.5f, 2, 3};
+static const float rl_circles[] = {6, 10, 15, 20};
+static const float q_arcs[] = {0.5f, 1, 2, 5};
+
+/* The rings the layers on draw, as the F V2's, the outer circle first; drawn last to first, so
+ * SWR and return loss stay whole over Q, Q over the admittance grid, that over the impedance one. */
+static int rings(struct ring *out)
+{
+    static const float values[] = {0.2f, 0.5f, 1, 2, 5};
+    const float R = SR, cx = SX, cy = SY;
+    int n = 0;
+    out[n++] = (struct ring){cx, cy, R, EDGE, 0, 0};
+    if (layer(PH_LAYER_SWR))
+        for (int i = 0; i < 3; i++) out[n++] = (struct ring){cx, cy, R * (swr_circles[i] - 1) / (swr_circles[i] + 1), SWR_COLOR, 0, 0};
+    if (layer(PH_LAYER_RL))
+        for (int i = 0; i < 4; i++) out[n++] = (struct ring){cx, cy, R * powf(10, -rl_circles[i] / 20), RL_COLOR, 0, 2};
+    if (layer(PH_LAYER_Q))
+        for (int i = 0; i < 4; i++) {
+            /* Q: centre (0, +-1 / Q), radius sqrt(1 + 1 / Q^2), inside the chart only. */
+            float q = q_arcs[i], r = sqrtf(1 + 1 / (q * q));
+            out[n++] = (struct ring){cx, cy - R / q, R * r, Q_COLOR, 1, 1};
+            out[n++] = (struct ring){cx, cy + R / q, R * r, Q_COLOR, 1, 1};
+        }
+    for (int i = 0; i < 5; i++) {
+        float v = values[i];
+        /* Conductance v and susceptance +-v: the impedance grid mirrored, dashed. */
+        if (layer(PH_LAYER_G)) out[n++] = (struct ring){cx - R * v / (1 + v), cy, R / (1 + v), ADMITTANCE_COLOR, 0, 1};
+        if (layer(PH_LAYER_B)) {
+            out[n++] = (struct ring){cx - R, cy - R / v, R / v, ADMITTANCE_COLOR, 1, 1};
+            out[n++] = (struct ring){cx - R, cy + R / v, R / v, ADMITTANCE_COLOR, 1, 1};
+        }
+    }
+    for (int i = 0; i < 5; i++) {
+        float v = values[i];
+        /* Resistance v: centre (v / (1 + v), 0), radius 1 / (1 + v); reactance +-v: centre
+         * (1, +-1 / v), radius 1 / v, inside the chart only. */
+        if (layer(PH_LAYER_R)) out[n++] = (struct ring){cx + R * v / (1 + v), cy, R / (1 + v), GRID, 0, 0};
+        if (layer(PH_LAYER_X)) {
+            out[n++] = (struct ring){cx + R, cy - R / v, R / v, GRID, 1, 0};
+            out[n++] = (struct ring){cx + R, cy + R / v, R / v, GRID, 1, 0};
+        }
+    }
+    return n;
+}
+
+/* Whether pixel (c, y) of a dashed (1) or dotted (2) ring is left out: counted along it, by x
+ * where it runs more across than up and down, by y elsewhere, as the F V2's. */
+static bool dashed_off(const struct ring *g, int c, int y)
+{
+    float dx = c - g->x, dy = y - g->y;
+    int along = fabsf(dy) > fabsf(dx) ? c : y;
+    if (g->dash == 1) return (along / 3) % 2 == 1;
+    return along % 3 != 0;
+}
+
+/* A ring where it crosses column c: each half from its height at the column's left edge to the
+ * right one, through its top or bottom when that is inside. In float: the Cortex-M0 has no
+ * floating point, and doubles would be slower still. */
+static void ring_column(uint16_t *px, int c, const struct ring *g)
 {
     float xl = c - 0.5f, xr = c + 0.5f;
-    if (xr < cx - r || xl > cx + r) return;
-    float lo = r, hi = 0;  /* the span of heights above (and below) the centre in this column */
+    if (xr < g->x - g->r || xl > g->x + g->r) return;
+    float lo = g->r, hi = 0;
     float edges[2] = {xl, xr};
     for (int e = 0; e < 2; e++) {
-        float d = edges[e] - cx;
-        if (d < -r || d > r) {
-            lo = 0;  /* the column holds the circle's side */
+        float d = edges[e] - g->x;
+        if (d < -g->r || d > g->r) {
+            lo = 0;  /* the column holds the ring's side */
             continue;
         }
-        float h = sqrtf(r * r - d * d);
+        float h = sqrtf(g->r * g->r - d * d);
         if (h < lo) lo = h;
         if (h > hi) hi = h;
     }
-    if (cx >= xl && cx <= xr) hi = r;
+    if (g->x >= xl && g->x <= xr) hi = g->r;
     for (int half = -1; half <= 1; half += 2) {
-        int y0 = (int)lroundf(cy + half * lo), y1 = (int)lroundf(cy + half * hi);
+        int y0 = (int)lroundf(g->y + half * lo), y1 = (int)lroundf(g->y + half * hi);
         if (y0 > y1) {
             int t = y0;
             y0 = y1;
             y1 = t;
         }
+        if (y0 < SY - SR) y0 = SY - SR;
+        if (y1 > SY + SR) y1 = SY + SR;
         for (int y = y0; y <= y1; y++) {
-            int i = y - (SY - SR);
-            if (i < 0 || i > 2 * SR) continue;
             int dx = c - SX, dy = y - SY;
-            if (clip && dx * dx + dy * dy > SR * SR) continue;
-            px[i] = color;
+            if (g->clip && dx * dx + dy * dy > SR * SR) continue;
+            if (g->dash && dashed_off(g, c, y)) continue;
+            px[y - (SY - SR)] = g->color;
         }
     }
 }
 
-static void smith_column(int c)
+static void smith_column(int c, const struct ring *ring, int n)
 {
     uint16_t px[2 * SR + 1];
-    for (int i = 0; i <= 2 * SR; i++) px[i] = BG;
-    if (c - SX >= -SR && c - SX <= SR) px[SR] = GRID;  /* the real axis */
-    static const float values[] = {0.2f, 0.5f, 1, 2, 5};
-    for (int k = 0; k < 5; k++) {
-        float v = values[k];
-        circle_column(px, c, SX + SR * v / (1 + v), SY, SR / (1 + v), GRID, false);  /* resistance v */
-        circle_column(px, c, SX + SR, SY - SR / v, SR / v, GRID, true);              /* reactance +v */
-        circle_column(px, c, SX + SR, SY + SR / v, SR / v, GRID, true);              /* and -v */
+    int dx = c - SX;
+    for (int i = 0; i <= 2 * SR; i++) {
+        int dy = i - SR;
+        px[i] = !layer(PH_LAYER_HALVES) || dx * dx + dy * dy > SR * SR ? BG : dy < 0 ? INDUCTIVE_BG : CAPACITIVE_BG;
     }
-    circle_column(px, c, SX, SY, SR / 3.0f, SWR2_COLOR, false);  /* SWR 2: |G| = 1/3 */
-    circle_column(px, c, SX, SY, SR, EDGE, false);
+    if (dx >= -SR && dx <= SR) px[SR] = GRID;  /* the real axis */
+    for (int k = n - 1; k >= 0; k--) ring_column(px, c, &ring[k]);  /* the outer circle last */
     /* The trace: each stretch between two points where it crosses this column. */
     for (int i = 0; i + 1 < s.n; i++) {
         /* Integers first: most stretches are nowhere near this column. */
@@ -646,15 +722,16 @@ static void smith_column(int c)
             if (k >= 0 && k <= 2 * SR) px[k] = colors[PH_S11DB];
         }
     }
-    /* The markers: a square round each point, the active one white. */
-    for (int n = 0; n < PH_MARKERS; n++) {
-        if (mark_at[n] < 0) continue;
-        int mx = (int)lround(rows[0][mark_at[n]] / 16.0), my = (int)lround(rows[1][mark_at[n]] / 16.0), d = c - mx;
+    /* The markers: a square round each point, the active one last. */
+    for (int k = 0; k <= PH_MARKERS; k++) {
+        int m = k < PH_MARKERS ? k : active;
+        if ((k < PH_MARKERS && m == active) || mark_at[m] < 0) continue;
+        int mx = (int)lround(rows[0][mark_at[m]] / 16.0), my = (int)lround(rows[1][mark_at[m]] / 16.0), d = c - mx;
         if (d < -4 || d > 4) continue;
         for (int y = my - 4; y <= my + 4; y++) {
-            int k = y - (SY - SR);
-            if (k < 0 || k > 2 * SR) continue;
-            if (d == -4 || d == 4 || y == my - 4 || y == my + 4) px[k] = n == active ? MARK_ACTIVE : MARK_OTHER;
+            int i = y - (SY - SR);
+            if (i < 0 || i > 2 * SR) continue;
+            if (d == -4 || d == 4 || y == my - 4 || y == my + 4) px[i] = m == active ? MARK_ACTIVE : MARK_OTHER;
         }
     }
     h_screen_blit((uint16_t)c, SY - SR, 1, 2 * SR + 1, px);
@@ -662,7 +739,7 @@ static void smith_column(int c)
 
 static void panel_line(int line, const char *t, uint16_t color)
 {
-    uint16_t y = (uint16_t)(24 + 14 * line);
+    uint16_t y = (uint16_t)(14 + 14 * line);
     h_screen_fill(PANEL_X, y, H_SCREEN_W - PANEL_X, 12, BG);
     text(PANEL_X, y, t, color);
 }
@@ -687,50 +764,83 @@ void plot_h_draw_smith(void)
     h_screen_fill(0, 11, H_SCREEN_W, SY - SR - 11, BG);
     h_screen_fill(0, SY + SR + 1, SX + SR + 1, STATUS_Y - (SY + SR + 1), BG);
     if (SX - SR > 0) h_screen_fill(0, SY - SR, SX - SR, 2 * SR + 1, BG);
+    struct ring ring[RINGS];  /* on the stack while the chart is drawn only: RAM is short */
+    int n = rings(ring);
     for (int c = SX - SR; c <= SX + SR; c++) {
-        smith_column(c);
+        smith_column(c, ring, n);
         if (c % 32 == 0) h_feed();
     }
 
-    /* The active marker, read out beside the chart. */
+    /* Each SWR circle's value on the left of it, just below the line (1.5 just above, where the
+     * small chart has no room beside 2), and the markers' numbers by their squares. */
+    static const char *const swr_labels[] = {"1.5", "2", "3"};
+    for (int i = 0; i < 3 && layer(PH_LAYER_SWR); i++) {
+        int r = (int)lroundf(SR * (swr_circles[i] - 1) / (swr_circles[i] + 1));
+        text(SX - r - 8 * (int)strlen(swr_labels[i]) - 1, i == 0 ? SY - 9 : SY + 2, swr_labels[i], SWR_COLOR);
+    }
+    for (int m = 0; m < PH_MARKERS; m++) {
+        if (mark_at[m] < 0) continue;
+        char t[2] = {(char)('1' + m), 0};
+        int x = (int)lround(rows[0][mark_at[m]] / 16.0) + 6, y = (int)lround(rows[1][mark_at[m]] / 16.0) - 12;
+        if (x < H_SCREEN_W - 8 && y >= 11) text(x, y, t, m == active ? MARK_ACTIVE : MARK_OTHER);
+    }
+
+    /* The active marker, read out beside the chart, as the F V2's panel. */
     char b[LINE];
     int at = mark_at[active];
+    panel_line(0, "Smith 50 ohm", colors[PH_S11DB]);
     b[0] = 'M';
     b[1] = (char)('1' + active);
     b[2] = 0;
     put(b, 2, markers[active].mode == PH_MARK_SWR ? " SWR min" : markers[active].mode == PH_MARK_PEAK ? " S21 max"
               : markers[active].mode == PH_MARK_DIP ? " S21 min" : "");
-    panel_line(0, b, DIM);
+    panel_line(1, b, DIM);
     if (at < 0) {
-        panel_line(1, markers[active].on ? "outside" : "off", TEXT);
-        for (int line = 2; line < 7; line++) panel_line(line, "", TEXT);
+        panel_line(2, markers[active].on ? "outside" : "off", TEXT);
+        for (int line = 3; line < 8; line++) panel_line(line, "", TEXT);
     } else {
         double f = freq_of(at), r, x, g = gmag(at);
         impedance(gre(at), gim(at), &r, &x);
         put(b, put_fixed(b, 0, f / 1e6, 3), " MHz");
-        panel_line(1, b, TEXT);
+        panel_line(2, b, TEXT);
         double swr = g < 0.999 ? (1 + g) / (1 - g) : 999;
         put_fixed(b, put(b, 0, "SWR "), swr, swr < 100 ? 2 : 0);
-        panel_line(2, b, TEXT);
-        put(b, put_fixed(b, put(b, 0, "RL "), g > 1e-5 ? -20 * log10(g) : 100, 1), " dB");
         panel_line(3, b, TEXT);
-        put_fixed(b, put(b, 0, "R "), r, fabs(r) < 1000 ? 1 : 0);
+        put(b, put_fixed(b, put(b, 0, "RL  "), g > 1e-5 ? -20 * log10(g) : 100, 1), " dB");
         panel_line(4, b, TEXT);
-        put_fixed(b, put(b, 0, x < 0 ? "X -" : "X +"), fabs(x), fabs(x) < 1000 ? 1 : 0);
+        put_fixed(b, put(b, 0, "R   "), r, fabs(r) < 1000 ? 1 : 0);
         panel_line(5, b, TEXT);
+        put_fixed(b, put(b, 0, x < 0 ? "X  -" : "X  +"), fabs(x), fabs(x) < 1000 ? 1 : 0);
+        panel_line(6, b, TEXT);
         double w = TWO_PI * f;
-        if (fabs(x) < 0.05 || w <= 0) panel_line(6, "", TEXT);
+        if (fabs(x) < 0.05 || w <= 0) panel_line(7, "no reactance", TEXT);
         else if (x > 0) {
-            put(b, put_fixed(b, put(b, 0, "L "), x / w * 1e9, 2), " nH");
-            panel_line(6, b, TEXT);
+            put(b, put_fixed(b, put(b, 0, "L   "), x / w * 1e9, 2), " nH");
+            panel_line(7, b, TEXT);
         } else {
-            put(b, put_fixed(b, put(b, 0, "C "), 1 / (w * -x) * 1e12, 2), " pF");
-            panel_line(6, b, TEXT);
+            put(b, put_fixed(b, put(b, 0, "C   "), 1 / (w * -x) * 1e12, 2), " pF");
+            panel_line(7, b, TEXT);
         }
     }
-    panel_line(8, "Ring: SWR 2", SWR2_COLOR);
-    panel_line(10, "Push: sweep", DIM);
-    panel_line(11, "Hold: menu", DIM);
+    /* What the layers on are, each in its colour, then the hints. */
+    static const struct {
+        uint8_t layer;
+        const char *text;
+        uint16_t color;
+    } legend[] = {
+        {PH_LAYER_SWR, "SWR 1.5 2 3", SWR_COLOR},
+        {PH_LAYER_RL, "RL 6-20 dB", RL_COLOR},
+        {PH_LAYER_Q, "Q .5 1 2 5", Q_COLOR},
+        {PH_LAYER_G, "G, B grid", ADMITTANCE_COLOR},
+        {PH_LAYER_HALVES, "warm: L", RGB(200, 160, 120)},
+        {PH_LAYER_HALVES, "cool: C", RGB(120, 160, 200)},
+    };
+    int line = 9;
+    for (unsigned i = 0; i < sizeof legend / sizeof legend[0]; i++) {
+        bool on = layer(legend[i].layer) || (legend[i].layer == PH_LAYER_G && layer(PH_LAYER_B));
+        if (on && line < 15) panel_line(line++, legend[i].text, legend[i].color);
+    }
+    while (line < 15) panel_line(line++, "", TEXT);
     status_line();
 }
 #endif

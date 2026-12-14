@@ -1,5 +1,5 @@
 /* The NanoVNA-H's settings page (image 5), as the F V2's: the touch calibration, the view, both
- * plots' formats, the averaging and the settling time, in the last page of the flash window
+ * plots' formats, the averaging, the settling time and the Smith chart's layers, in the last page of the flash window
  * (after the five slots), written only when asked (`saveconfig`, the menu) and when the touch is
  * calibrated, loaded at the start. */
 #ifndef SETTINGS_H_H
