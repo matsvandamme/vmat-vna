@@ -37,7 +37,7 @@ struct AppAgainstH {
 
         let vna = try NanoVNAH(shell: shell)
         check(vna.firmware == .open, "told apart from hugen79's and DiSlord's")
-        equal(vna.identity.firmware, "open-h-0.1.0-i\(image)")
+        equal(vna.identity.firmware, "open-h-0.1.1-i\(image)")
         equal(vna.identity.rawFamily, "open")
         equal(vna.identity.kind.hOpenImage, image)
         check(!vna.identity.kind.isOpen, "none of the F V2's open-firmware abilities")

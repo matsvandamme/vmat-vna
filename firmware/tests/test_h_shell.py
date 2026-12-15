@@ -66,7 +66,7 @@ class Image3(Served):
     IMAGE = 3
 
     def test_identity(self):
-        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i3"])
+        self.assertEqual(self.lines("version"), ["open-h-0.1.1-i3"])
         info = dict(line.split(":", 1) for line in self.lines("info"))
         info = {k.strip(): v.strip() for k, v in info.items()}
         self.assertEqual(info["Board"], "NanoVNA-H", "the word software knows an H by")
@@ -129,7 +129,7 @@ class Image3(Served):
                 buf += os.read(self.fd, 65536)
         points = [line for line in buf.decode().split("\r\n")[1:-1]]
         self.assertLess(len(points), 101, "stopped before the end")
-        self.assertEqual(self.lines("version"), [f"open-h-0.1.0-i{self.IMAGE}"], "and the shell in step afterwards")
+        self.assertEqual(self.lines("version"), [f"open-h-0.1.1-i{self.IMAGE}"], "and the shell in step afterwards")
 
     def calibrate(self, start=100000000, stop=900000000, points=101, isoln=True):
         self.lines(f"sweep {start} {stop} {points}")
@@ -303,7 +303,7 @@ class Image4(Image3):
     IMAGE = 4
 
     def test_identity(self):
-        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i4"])
+        self.assertEqual(self.lines("version"), ["open-h-0.1.1-i4"])
 
     def test_slots(self):
         self.lines("cal reset")
@@ -558,7 +558,7 @@ class Image1(Served):
     IMAGE = 1
 
     def test_no_measurement(self):
-        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i1"])
+        self.assertEqual(self.lines("version"), ["open-h-0.1.1-i1"])
         self.assertEqual(self.lines("scan 100000000 900000000 11 7"), ["scan?"])
         info = self.lines("info")
         self.assertFalse(any(line.startswith("Chips") for line in info))
@@ -575,9 +575,16 @@ class Image2(Served):
     IMAGE = 2
 
     def test_raw_only(self):
-        self.assertEqual(self.lines("version"), ["open-h-0.1.0-i2"])
+        self.assertEqual(self.lines("version"), ["open-h-0.1.1-i2"])
         self.assertEqual(len(self.lines("scan 100000000 900000000 11 7")), 11)
         self.assertEqual(self.lines("cal"), ["cal?"])
+
+    def test_seventh(self):
+        # Where the 7th harmonic takes over: 1.375 GHz, 0 for 0.1.0's plan, nothing below the 5th's band.
+        self.assertEqual(self.lines("diag seventh"), ["seventh: 1375000000"])
+        self.assertEqual(self.lines("diag seventh 0"), ["seventh: 0"])
+        self.assertEqual(self.lines("diag seventh 600000000"), ["diag seventh: 0, or 825000000 to 1500000000 Hz"])
+        self.assertEqual(self.lines("diag seventh 1400000000"), ["seventh: 1400000000"])
 
 
 class VnaPy(Served):
@@ -593,7 +600,7 @@ class VnaPy(Served):
     def test_identity(self):
         v = self.vna
         self.assertEqual(v.identity["model"], vna.MODEL_H)
-        self.assertEqual(v.identity["firmware"], "open-h-0.1.0-i3")
+        self.assertEqual(v.identity["firmware"], "open-h-0.1.1-i3")
         self.assertTrue(v.is_h and v.open_h and not v.dislord)
         self.assertEqual(v.raw_family, "open")
         self.assertIsNone(v.open_firmware_image, "none of the F V2's open-firmware commands")

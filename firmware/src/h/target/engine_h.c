@@ -530,6 +530,13 @@ void h_diag_codec(void)
     b[k] = 0;
     out_line(b);
 }
+
+uint32_t h_seventh(bool set, uint32_t hz)
+{
+    /* The next plan takes it: the harmonic is part of what a change of band resets for. */
+    if (set) si5351h_set_seventh(hz);
+    return si5351h_seventh();
+}
 #else
 void h_diag_levels(uint32_t freq)
 {
@@ -537,6 +544,12 @@ void h_diag_levels(uint32_t freq)
     out_line("levels: image 2 on");
 }
 void h_diag_codec(void) { out_line("codec: image 2 on"); }
+uint32_t h_seventh(bool set, uint32_t hz)
+{
+    (void)set;
+    (void)hz;
+    return 0;
+}
 #endif
 
 void engine_h_init(void)

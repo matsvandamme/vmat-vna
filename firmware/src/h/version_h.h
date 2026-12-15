@@ -8,7 +8,7 @@
 #define IMAGE 2
 #endif
 
-#define H_FW_VERSION "0.1.0"
+#define H_FW_VERSION "0.1.1"
 #if IMAGE == 1
 #define H_FW_VERSION_STRING "open-h-" H_FW_VERSION "-i1"
 #define H_FW_DESCRIPTION "VMAT open firmware for the NanoVNA-H, image 1: USB and the ways back to DFU, no measurement"

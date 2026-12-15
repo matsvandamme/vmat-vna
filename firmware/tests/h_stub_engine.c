@@ -162,6 +162,12 @@ void h_diag_levels(uint32_t freq)
     (void)freq;
     out_line("levels: simulated");
 }
+static uint32_t stub_seventh = 1375000000u;
+uint32_t h_seventh(bool set, uint32_t hz)
+{
+    if (set) stub_seventh = hz;
+    return stub_seventh;
+}
 
 uint16_t h_stub_screen[H_SCREEN_H][H_SCREEN_W] = {{0}};
 

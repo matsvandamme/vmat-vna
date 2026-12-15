@@ -543,6 +543,18 @@ static void cmd_diag(int argc, char **argv)
         h_diag_codec();
     } else if (argc == 2 && strcmp(argv[0], "levels") == 0) {
         h_diag_levels((uint32_t)strtoul(argv[1], 0, 10));
+#if IMAGE >= 2
+    } else if ((argc == 1 || argc == 2) && strcmp(argv[0], "seventh") == 0) {
+        /* Where the 7th harmonic starts (0: never, 0.1.0's plan), until a restart. */
+        uint32_t hz = 0;
+        if (argc == 2 && (!parse_u32(argv[1], &hz) || (hz && (hz < 825000000u || hz > H_MAX_HZ)))) {
+            out_line("diag seventh: 0, or 825000000 to 1500000000 Hz");
+            return;
+        }
+        out_str("seventh: ");
+        out_u32(h_seventh(argc == 2, hz));
+        out_crlf();
+#endif
 #if IMAGE >= 3
     } else if (argc == 1 && strcmp(argv[0], "cal") == 0) {
         /* "ms what arg: taken solved applied", oldest first. */
@@ -562,7 +574,7 @@ static void cmd_diag(int argc, char **argv)
         }
 #endif
     } else {
-        out_line("usage: diag fault|stall|levels {Hz}|codec|cal");
+        out_line("usage: diag fault|stall|levels {Hz}|codec|cal|seventh [Hz]");
     }
 }
 
@@ -1208,7 +1220,7 @@ const struct shell_cmd h_commands[] = {
     {"SN", "usage: MCU unique ID", cmd_sn},
     {"vbat", "usage: battery voltage in mV", cmd_vbat},
     {"reset", "usage: reset [dfu]", cmd_reset},
-    {"diag", "usage: diag fault|stall|levels {Hz}|codec|cal: the watchdog (fault, stall restart it), the receiver, the calibration's last changes", cmd_diag},
+    {"diag", "usage: diag fault|stall|levels {Hz}|codec|cal|seventh [Hz]: the watchdog (fault, stall restart it), the receiver, the calibration's last changes, where the 7th harmonic starts", cmd_diag},
     {"capture", "usage: capture: the screen, 320 x 240 RGB565, high byte first", cmd_capture},
 #if IMAGE >= 2
     {"sweep", "usage: sweep [start(Hz)] [stop(Hz)] [points]", cmd_sweep},

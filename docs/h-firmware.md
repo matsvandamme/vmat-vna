@@ -46,13 +46,13 @@ Watchdog and faults as on the F V2's 0.5.8, trimmed for the M0 (no fault status 
 
 ## 3. The receiver
 
-**Si5351** (`firmware/src/h/si5351_h.c`, from hugen79's `si5351.c`): CLK1 the stimulus at f, CLK0 the LO at f + 5 kHz, CLK2 8 MHz for the codec. Above 300 MHz the mixers work on harmonics: the stimulus's 3rd against the LO's 5th, and from 900 MHz the 5th against the 7th, so the outputs run at f/3 and (f + 5 kHz)/5, or f/5 and (f + 5 kHz)/7. Output bands as hugen79's: to 100 MHz both outputs divide PLL A at 832 MHz (with the R divider by 8 below 4 MHz and by 64 below 500 kHz); to 150 MHz a PLL each with a divider of 6; above, 4. CLK2 follows PLL A, or PLL B in the upper bands. A change of band turns the outputs off, resets the PLLs (`0xAC` to register 177) and adds a 1 ms block of waiting; the lowest band one more. Drive 2 mA below 300 MHz, 8 mA above.
+**Si5351** (`firmware/src/h/si5351_h.c`, from hugen79's `si5351.c`): CLK1 the stimulus at f, CLK0 the LO at f + 5 kHz, CLK2 8 MHz for the codec. From 275 MHz the mixers work on harmonics: the stimulus's 3rd against the LO's 5th, from 825 MHz the 5th against the 7th, and from 1.375 GHz (0.1.1) the 7th against the 9th, so the outputs run at f/3 and (f + 5 kHz)/5, f/5 and (f + 5 kHz)/7, or f/7 and (f + 5 kHz)/9. Output bands as hugen79's: to 100 MHz both outputs divide PLL A at 832 MHz (with the R divider by 8 below 4 MHz and by 64 below 500 kHz); to 150 MHz the stimulus has a PLL with a divider of 6; above, 4. The LO has a PLL of its own with the smallest even divider from 4 that keeps it at 600 MHz or more. CLK2 follows PLL A, or PLL B in the upper bands. A change of band, of the LO's divider or of harmonic turns the outputs off, sets both PLLs to 832 MHz and resets them (`0xAC` to register 177), and adds a 1 ms block of waiting; the lowest band one more. Drive 2 mA below 275 MHz, 8 mA above.
 
 Two differences from hugen79's, both deliberate:
 - A fraction too fine for the chip's 20-bit denominator is rounded to the nearest b/1048575; hugen79's halves numerator and denominator until it fits, which leaves the IF up to 48 Hz off at the 7th harmonic. Now: outputs within 3.1 Hz, the IF within 22 Hz (*tested*: 138 plans decoded back to frequencies, `tests/si5351_h_check.py`).
 - The crystal-load register is written `0x92` (8 pF and the reserved bits as AN619 asks), where hugen79's writes `0x80`.
 
-**Known**: like hugen79's, the plan runs a PLL outside the chip's 600-900 MHz at 96 of the 138 test frequencies: in the upper bands a PLL is 4 or 6 times its output, so a 300 MHz output needs 1.2 GHz, and the LO's PLL in harmonic mode runs as low as 360 MHz. It works on the analyser with hugen79's firmware (our bench test, 2026-12-13, calibrated fine to 1 GHz); a plan within the chip's range is for later.
+**The PLLs' range**: the datasheet gives 600 to 900 MHz. This H's Si5351 lost its output above a PLL of about 1.13 GHz, and a PLL below 600 MHz didn't always lock (section 9), so every PLL stays at 600 MHz to 1.1 GHz: the 3rd harmonic from 275 MHz, not hugen79's 300, and the LO's own divider. Up to 1.375 GHz the 5th harmonic's stimulus PLL is at most 4 × 275 MHz = 1.1 GHz; above, 0.1.0 let it climb to 1.2 GHz at 1.5 GHz and the readings got weak. From 0.1.1 the 7th harmonic takes over there, its stimulus at f/7 (196 to 214 MHz, PLL 786 to 857 MHz) and the LO at f/9 (its PLL 611 to 667 MHz), both inside the datasheet's range. A 7th harmonic is weaker than a 5th (about 3 dB for a square wave, and the LO's 9th about 2 dB more), so whether it reads better on the H is for the bench: `diag seventh 0` puts 0.1.0's plan back until a restart, `diag seventh {Hz}` moves the start (825 MHz to 1.5 GHz). `tests/si5351_h_check.py` decodes both plans' writes back to frequencies: outputs within 3.1 Hz, the IF within 31 Hz at the 9th (the detector's two channels share it, so their ratio doesn't move).
 
 **Codec** (`hw_h.c`, register by register from hugen79's `tlv320aic3204.c`): its PLL from the 8 MHz to 86.016 MHz; ADCs at 48 kHz (OSR 128), I2S 16 bits, the codec driving BCLK and WCLK (BCLK = 43.008 MHz / 28 = 1.536 MHz: 32 bit clocks a frame, 16 a channel, which is what the STM32's 16-bit I2S frame expects); the left ADC on IN2 (the reference mixer), the right on IN3 (reflection, port 1) or IN1 (transmission, port 2), switched per reading; PGA gains by stretch of 300 MHz: (5, 5), (42, 40), (52, 50), (80, 78), (90, 88), (95, 93) half-dB steps, left and right; a change of gain waits 10 blocks more.
 
@@ -70,6 +70,7 @@ Framing as every NanoVNA: echo, CR LF, the prompt `ch> `. A command it refuses a
 | `info` | 1 | `Board: NanoVNA-H` (how software knows an H), `Firmware:`, `Version:` (no `[p:`, which marks DiSlord's), build time, licence, `Reset:`, `Last run:`, `MCU:`, and from image 2 `Chips:` (which I2C chips answer, whether I2S has a clock) |
 | `SN`, `vbat`, `help` | 1 | the chip's ID; battery mV; the commands |
 | `reset [dfu]`, `diag fault\|stall` | 1 | section 2 |
+| `diag levels {Hz}\|codec\|cal\|seventh [Hz]` | 2 | the detector's sums and the I2S counts at one frequency; the codec's registers; the calibration's last 16 changes (image 3); where the 7th harmonic starts (section 3) |
 | `capture` | 1 | the screen read back from the display (as hugen79's: a dummy byte, then three bytes a pixel), sent as hugen79's and DiSlord's send it: 320 x 240 RGB565, high byte first; so `vna.py capture` and the app's screenshot work |
 | `scan start stop [points] [mask]` | 2 | up to 101 points; with a mask, as DiSlord's: 1 frequency, 2 S11, 4 S21, 8 raw (no correction); 16 and 32 taken and ignored. Without, silent, as hugen79's, read back by `frequencies` and `data 0\|1`. Ctrl-C stops it |
 | `sweep [start] [stop] [points]` | 2 | the analyser's own sweep (what calibration measures over); a zero leaves a value as it is |
@@ -144,5 +145,5 @@ Seen once and not since: port 2 read −65 dB through the cable until a power-of
 
 ## 10. Next
 
-- Readings above 1.375 GHz on this H's Si5351.
-- More points per scan (201).
+- Readings above 1.375 GHz on this H's Si5351: the 7th harmonic (0.1.1, section 3) against 0.1.0's 5th, on the bench.
+- More points: a scan holds 101 (16 KB of RAM), and the app and `vna.py` join scans for up to 1601, the calibration applied to each point (301 points through a through cable, 2026-12-15: S21 within −0.15 to +0.10 dB).

@@ -159,9 +159,18 @@ int si5351h_init_plan(struct si5351h_write *w, int max)
     return p.n > max ? -1 : p.n;
 }
 
+static uint32_t seventh_hz = SI5351H_SEVENTH_HZ;
+
+void si5351h_set_seventh(uint32_t hz) { seventh_hz = hz; }
+
+uint32_t si5351h_seventh(void) { return seventh_hz; }
+
 void si5351h_harmonics(uint32_t f, uint32_t *rf, uint32_t *lo)
 {
-    if (f >= 3 * SI5351H_HARMONIC_HZ) {
+    if (seventh_hz && f >= seventh_hz) {
+        *rf = 7;
+        *lo = 9;
+    } else if (f >= 3 * SI5351H_HARMONIC_HZ) {
         *rf = 5;
         *lo = 7;
     } else if (f >= SI5351H_HARMONIC_HZ) {
@@ -194,8 +203,10 @@ int si5351h_plan(uint32_t f, uint32_t offset, uint8_t drive, int *band, int *ext
     uint32_t rf = f / rf_h, lo = (f + offset) / lo_h;
     int b = rf <= 100000000u ? 0 : rf < 150000000u ? 1 : 2;
     uint32_t lo_div = b ? lo_divider(lo) : 0;
-    /* What a change resets the PLLs for: the band and, with it, the LO's divider. */
-    int key = b | (int)(lo_div << 2);
+    /* What a change resets the PLLs for: the band and, with it, the LO's divider and the
+     * harmonic (from the 5th to the 7th the band and divider stay, but the stimulus's PLL falls
+     * from 1.1 GHz to 786 MHz, the kind of step the bench H's Si5351 didn't take without a reset). */
+    int key = b | (int)(lo_div << 2) | (int)(rf_h << 10);
     uint8_t rdiv = R_DIV_1;
     uint32_t rmul = 1;
     if (rf <= 500000u) {

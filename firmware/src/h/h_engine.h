@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* 50 kHz to 1.5 GHz: the Si5351's fundamental to 300 MHz, then its 3rd and 5th harmonics. */
+/* 50 kHz to 1.5 GHz: the Si5351's fundamental to 275 MHz, then its 3rd, 5th and 7th harmonics. */
 #define H_MIN_HZ 50000u
 #define H_MAX_HZ 1500000000u
 /* The points of one scan: 16 KB of RAM. */
@@ -53,6 +53,9 @@ void h_diag(int what);
 void h_diag_levels(uint32_t freq);
 /* For the bench: the codec's receiver registers read back. */
 void h_diag_codec(void);
+/* For the bench (image 2 on): where the 7th harmonic takes over from the 5th (si5351_h.h), set
+ * when `set` (0: never, 0.1.0's plan); returns it. Until a restart. */
+uint32_t h_seventh(bool set, uint32_t hz);
 
 /* The display, 320 x 240 (RGB565): a rectangle of one colour, a rectangle of pixels row by row. */
 #define H_SCREEN_W 320
