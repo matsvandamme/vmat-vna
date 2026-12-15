@@ -12,6 +12,10 @@ struct Release: Equatable {
     var firmwareVersion: String?
     var firmwareAsset: URL?
     var firmwareName: String?
+    /// The NanoVNA-H's open firmware in the release ("open-h-firmware-0.1.0.bin"), from 0.4.0.
+    var hFirmwareVersion: String?
+    var hFirmwareAsset: URL?
+    var hFirmwareName: String?
     var checksums: URL?
 
     static let api = URL(string: "https://api.github.com/repos/matsvandamme/vmat-vna/releases/latest")!
@@ -29,6 +33,11 @@ struct Release: Equatable {
                 firmwareVersion = String(name.dropFirst("open-firmware-".count).dropLast("-update.bin".count))
                 firmwareAsset = url
                 firmwareName = name
+            }
+            if name.hasPrefix("open-h-firmware-"), name.hasSuffix(".bin") {
+                hFirmwareVersion = String(name.dropFirst("open-h-firmware-".count).dropLast(".bin".count))
+                hFirmwareAsset = url
+                hFirmwareName = name
             }
             if name == "SHA256SUMS" { checksums = url }
         }

@@ -1,8 +1,8 @@
 // Finding newer releases: the app and the open firmware are published together on GitHub. Once a
 // day (when switched on) and from VMAT VNA › Check for Updates…, the latest release is read from
 // GitHub's API, its app version compared with this one and its firmware with the analyser's. A newer
-// app is downloaded from its page in the browser; a newer firmware is downloaded here, checked
-// against the release's SHA256SUMS, and handed to Update Firmware.
+// app is downloaded from its page in the browser; a newer firmware (the F V2's, or the H's for an H)
+// is downloaded here, checked against the release's SHA256SUMS, and handed to Update Firmware.
 
 import AppKit
 import CryptoKit
@@ -26,15 +26,28 @@ final class UpdateChecker: ObservableObject {
 
     var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
-    /// The open firmware on the analyser ("0.5.6"), or nil for the stock firmware or none.
+    /// The analyser is a NanoVNA-H: the release's firmware for it is the H's.
+    var forH: Bool { m.identity?.analyser == .h }
+
+    /// The open firmware on the analyser ("0.5.6", or the H's "0.1.0"), or nil for the stock
+    /// firmware (hugen79's or DiSlord's on the H) or none.
     var analyserFirmware: String? {
-        guard let kind = m.identity?.kind, kind.isOpen, !m.demo else { return nil }
-        return kind.openVersion.map(String.init).joined(separator: ".")
+        guard let identity = m.identity, !m.demo else { return nil }
+        if forH {
+            // "open-h-0.1.0-i5"
+            guard identity.kind.hOpenImage != nil, let i = identity.firmware.range(of: "-i", options: .backwards) else { return nil }
+            return String(identity.firmware[identity.firmware.index(identity.firmware.startIndex, offsetBy: 7)..<i.lowerBound])
+        }
+        guard identity.kind.isOpen else { return nil }
+        return identity.kind.openVersion.map(String.init).joined(separator: ".")
     }
+
+    /// The release's firmware for the analyser connected (the F V2's when none is).
+    var latestFirmware: String? { forH ? release?.hFirmwareVersion : release?.firmwareVersion }
 
     var appIsNewer: Bool { release.map { Release.newer($0.appVersion, than: appVersion) } ?? false }
     var firmwareIsNewer: Bool {
-        guard let new = release?.firmwareVersion, let now = analyserFirmware else { return false }
+        guard let new = latestFirmware, let now = analyserFirmware else { return false }
         return Release.newer(new, than: now)
     }
 
@@ -87,7 +100,9 @@ final class UpdateChecker: ObservableObject {
     /// Downloads the firmware, checks it against the release's SHA256SUMS, and opens Update
     /// Firmware with it.
     func installFirmware() {
-        guard let release, let asset = release.firmwareAsset, let name = release.firmwareName, !downloading else { return }
+        guard let release, !downloading,
+              let asset = forH ? release.hFirmwareAsset : release.firmwareAsset,
+              let name = forH ? release.hFirmwareName : release.firmwareName else { return }
         downloading = true
         problem = nil
         let folder = Prefs.supportDirectory.appendingPathComponent("firmware", isDirectory: true)
@@ -133,14 +148,14 @@ struct UpdateView: View {
                 row(title: "VMAT VNA", now: u.appVersion, latest: release.appVersion, newer: u.appIsNewer) {
                     Button("Download Page") { u.openReleasePage() }
                 }
-                if let fw = release.firmwareVersion {
+                if let fw = u.latestFirmware {
                     if let now = u.analyserFirmware {
                         row(title: "Open firmware on the analyser", now: now, latest: fw, newer: u.firmwareIsNewer) {
                             Button(u.downloading ? "Downloading…" : "Download and Install…") { u.installFirmware() }
                                 .disabled(u.downloading || !m.connected)
                         }
-                    } else if m.identity?.analyser == .h {
-                        Text("The open firmware \(fw) is for the NanoVNA-F V2: the NanoVNA-H keeps its own.")
+                    } else if u.forH {
+                        Text("The H runs \(m.identity?.firmware ?? "its own firmware"). The H’s open firmware \(fw) is in the release; Update Firmware installs it through the H’s DFU mode, after a backup.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text(m.connected

@@ -443,6 +443,35 @@ final class VNAModel: ObservableObject {
         }
     }
 
+    /// The NanoVNA-H into its chip's DFU loader, for a firmware written with dfu-util
+    /// (FirmwareUpdate.swift); the connection ends as it goes.
+    func enterDFU(completion: @escaping (String?) -> Void) {
+        guard connected, !demo, identity?.analyser == .h else { return completion("No NanoVNA-H is connected") }
+        guard !calibrating, !updatingFirmware else { return completion("The analyser is busy: finish the calibration first") }
+        if tuning { stopTuning() }
+        if logging { stopLogging() }
+        continuous = false
+        dropSweep()
+        updatingFirmware = true
+        let epoch = deviceEpoch
+        queue.async {
+            var why: String?
+            do {
+                guard let device = self.device else { throw VNAError.io("The analyser was disconnected") }
+                try device.enterDFU()
+            } catch {
+                why = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                self.updatingFirmware = false
+                if why == nil, epoch == self.deviceEpoch {
+                    self.dropConnection("The NanoVNA-H is in DFU mode for a new firmware")
+                }
+                completion(why)
+            }
+        }
+    }
+
     private func readBattery() {
         nextBattery = Date().addingTimeInterval(30)
         guard !demo else { return }

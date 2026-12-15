@@ -3,6 +3,11 @@
 // `update`, then `restart`); otherwise through the analyser's drive in update mode, which the app
 // finds, copies the file to, checks and ejects. Either way the bootloader installs it at the next
 // start, and the app shows the firmware the analyser comes back with.
+//
+// The NanoVNA-H has no bootloader or drive of its own: its route goes through the chip's DFU loader
+// (HFirmware.swift). The app puts the H there (`reset dfu`), or finds it there already (the H's
+// menu, the jog switch held at power-on, or four failed starts), reads its whole flash back as a
+// backup, and writes the file with dfu-util. From this sheet only, never from the API or MCP.
 
 import AppKit
 import Combine
@@ -34,36 +39,53 @@ final class FirmwareUpdater: ObservableObject {
     @Published private(set) var before: String?
     /// What the drive route is doing: copying, then ejecting (which macOS can hold up a while).
     @Published private(set) var driveStep = ""
+    /// For the NanoVNA-H, through its DFU loader: the H connected, or (with none connected) the
+    /// analyser connected last, or as chosen in the sheet.
+    @Published var forH = false {
+        didSet { if forH != oldValue { recheck() } }
+    }
+    /// The H in DFU mode, as dfu-util lists it.
+    @Published private(set) var dfu = DFU.Found.none
+    /// Where the H's flash was backed up before this install.
+    @Published private(set) var backup: URL?
 
     private var data: [UInt8] = []
     private let m: VNAModel
     private var watch: AnyCancellable?
     private var timer: Timer?
     private var lookingForDrive = false
+    private var lookingForDFU = false
 
     init(_ m: VNAModel) { self.m = m }
 
     var fileOK: Bool { file != nil && problem == nil && !data.isEmpty }
+    /// Whether the H can be written now: connected (it goes into DFU first) or in DFU already.
+    var hReady: Bool {
+        if case .h = dfu { return true }
+        return m.connected && !m.demo && m.identity?.analyser == .h
+    }
     /// Over USB, without the button: the analyser is connected with a firmware that can.
     var overUSB: Bool { m.connected && !m.demo && m.identity?.kind.canUpdateOverUSB == true }
     var busy: Bool { phase == .sending }
 
     func open() {
         guard !showing, !m.demo else { return }
-        // Its firmwares are the F V2's; the H has no drive to put one on.
-        if m.identity?.analyser == .h {
-            m.message = "Update Firmware is for the NanoVNA-F V2: the NanoVNA-H keeps its own firmware"
-            return
-        }
         phase = .choosing
         progress = 0
         problem = nil
         before = m.identity?.firmware
         drive = nil
+        dfu = .none
+        backup = nil
+        forH = m.connected ? m.identity?.analyser == .h : SweepPlan.analyser == .h
+        recheck()
         showing = true
-        // The drive comes and goes as the analyser goes into update mode and out: look for it.
-        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.findDrive() }
-        findDrive()
+        // The drive (the F V2) or the DFU loader (the H) comes and goes: look for it.
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.forH { self.findDFU() } else { self.findDrive() }
+        }
+        if forH { findDFU() } else { findDrive() }
         // The analyser coming back after the install: its firmware is the answer.
         watch = m.$identity.receive(on: DispatchQueue.main).sink { [weak self] identity in
             guard let self, let identity else { return }
@@ -102,8 +124,19 @@ final class FirmwareUpdater: ObservableObject {
             return
         }
         data = [UInt8](bytes)
-        fileVersion = FirmwareFile.version(in: data)
-        problem = FirmwareFile.problem(data)
+        recheck()
+    }
+
+    /// The file checked for the analyser it is for.
+    private func recheck() {
+        guard file != nil, !data.isEmpty else { return }
+        if forH {
+            fileVersion = HFirmwareFile.version(in: data) ?? (HFirmwareFile.isBackup(data) ? "A whole-flash backup: the firmware it holds, and its slots" : nil)
+            problem = HFirmwareFile.problem(data)
+        } else {
+            fileVersion = FirmwareFile.version(in: data)
+            problem = FirmwareFile.problem(data)
+        }
     }
 
     // MARK: Over USB
@@ -120,6 +153,92 @@ final class FirmwareUpdater: ObservableObject {
                 self.phase = .choosing
             } else {
                 self.phase = .restarting
+            }
+        }
+    }
+
+    // MARK: The NanoVNA-H, through its DFU loader
+
+    private func findDFU() {
+        guard !lookingForDFU, !busy, DFU.tool != nil else { return }
+        lookingForDFU = true
+        DispatchQueue.global().async {
+            let found = DFU.look()
+            DispatchQueue.main.async {
+                self.lookingForDFU = false
+                if found != self.dfu { self.dfu = found }
+            }
+        }
+    }
+
+    /// Where backups of the H's flash are kept.
+    static var backupFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VMAT VNA/NanoVNA-H backups", isDirectory: true)
+    }
+
+    /// Into DFU if it isn't, the whole flash backed up, then the file written.
+    func installOnH() {
+        guard fileOK, forH, hReady, !busy else { return }
+        guard DFU.tool != nil else { problem = DFU.missing; return }
+        phase = .sending
+        problem = nil
+        backup = nil
+        let data = self.data
+        let firmware = before ?? "unknown"
+        let work = { (path: String) in
+            DispatchQueue.main.async { self.driveStep = "Backing up the H’s whole flash (read twice and compared)…" }
+            DispatchQueue.global().async {
+                var why: String?
+                do {
+                    let format = DateFormatter()
+                    format.dateFormat = "yyyy-MM-dd-HHmmss"
+                    let stamp = format.string(from: Date())
+                    let name = "H-\(stamp)-\(firmware.filter { $0.isLetter || $0.isNumber || "-.".contains($0) }).bin"
+                    let saved = try DFU.backup(path: path, into: Self.backupFolder, named: name)
+                    DispatchQueue.main.async {
+                        self.backup = saved
+                        self.driveStep = "Writing the firmware. Don’t switch the H off."
+                    }
+                    try DFU.install(data, path: path)
+                } catch {
+                    why = error.localizedDescription
+                }
+                DispatchQueue.main.async {
+                    self.problem = why
+                    self.phase = why == nil ? .restarting : .choosing
+                }
+            }
+        }
+        if case let .h(path) = dfu { return work(path) }
+        driveStep = "Putting the H in DFU mode…"
+        m.enterDFU { [weak self] why in
+            guard let self else { return }
+            if let why {
+                self.problem = why
+                self.phase = .choosing
+                return
+            }
+            // ST's loader answers within a second or two; give it 15.
+            DispatchQueue.global().async {
+                var found = DFU.Found.none
+                for _ in 0..<15 {
+                    Thread.sleep(forTimeInterval: 1)
+                    found = DFU.look()
+                    if found != .none { break }
+                }
+                DispatchQueue.main.async {
+                    self.dfu = found
+                    switch found {
+                    case let .h(path): work(path)
+                    case let .refused(why):
+                        self.problem = why
+                        self.phase = .choosing
+                    case .none:
+                        self.problem = "The H didn’t show up in DFU mode. Choose CONFIG › DFU on its menu (or hold the jog switch in while switching it on), then Install again."
+                        self.phase = .choosing
+                    }
+                }
             }
         }
     }
@@ -252,7 +371,9 @@ struct FirmwareUpdateView: View {
             switch u.phase {
             case .choosing: choosing
             case .sending: sending
-            case .restarting: waiting("Written. The analyser is restarting: its bootloader installs the new firmware, then it starts again (about 10 seconds).")
+            case .restarting:
+                waiting(u.forH ? "Written. The H is starting the new firmware; the app connects to it again by itself."
+                        : "Written. The analyser is restarting: its bootloader installs the new firmware, then it starts again (about 10 seconds).")
             case .copied: waiting("Copied to the analyser’s drive, checked, and the drive is ejected: now it is safe. Switch the analyser off, then on again without holding a button: its bootloader installs the new firmware, then it starts.")
             case let .installed(now): installed(now)
             }
@@ -267,7 +388,11 @@ struct FirmwareUpdateView: View {
                 Spacer()
                 if u.phase == .choosing {
                     Button("Cancel") { u.close() }.keyboardShortcut(.cancelAction)
-                    if u.overUSB {
+                    if u.forH {
+                        Button("Back Up and Install") { u.installOnH() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!u.fileOK || !u.hReady || DFU.tool == nil)
+                    } else if u.overUSB {
                         Button("Install over USB") { u.sendOverUSB() }
                             .keyboardShortcut(.defaultAction)
                             .disabled(!u.fileOK)
@@ -291,6 +416,18 @@ struct FirmwareUpdateView: View {
     private var choosing: some View {
         VStack(alignment: .leading, spacing: 14) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
+                if !m.connected {
+                    GridRow {
+                        Text("Analyser")
+                        Picker("Analyser", selection: $u.forH) {
+                            Text(AnalyserModel.f2.title).tag(false)
+                            Text(AnalyserModel.h.title).tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
                 GridRow {
                     Text("Now")
                     Text(m.connected ? (m.identity?.firmware ?? "") : u.before.map { "\($0) (not connected)" } ?? "Not connected")
@@ -309,12 +446,14 @@ struct FirmwareUpdateView: View {
                 if u.file != nil, u.problem == nil {
                     GridRow {
                         Text("Version")
-                        Text(u.fileVersion ?? "Not the open firmware (no version found in it)")
+                        Text(u.fileVersion ?? (u.forH ? "No version found in it" : "Not the open firmware (no version found in it)"))
                             .foregroundStyle(.secondary)
                     }
                 }
             }
-            if u.overUSB {
+            if u.forH {
+                hSteps
+            } else if u.overUSB {
                 Text("The file goes to the analyser over USB and the analyser restarts to install it: no button to hold. Its screen shows the progress; don’t switch it off until it has started again. Sweeping stops meanwhile.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -346,9 +485,46 @@ struct FirmwareUpdateView: View {
         }
     }
 
+    private var hSteps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("The app puts the H in DFU mode, reads its whole flash back twice and keeps it as a backup, then writes the file with dfu-util. The calibration slots stay as they are; a calibration not saved in a slot is lost. Only the H’s open firmware or a whole-flash backup is written: either keeps a way back to DFU, which on this H otherwise means opening its case.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if DFU.tool == nil {
+                Label(DFU.missing, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            } else {
+                switch u.dfu {
+                case .h:
+                    Label("The H is in DFU mode", systemImage: "checkmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.green)
+                case let .refused(why):
+                    Label(why, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                case .none:
+                    if m.connected, m.identity?.analyser == .h {
+                        Label("The H is connected: it goes into DFU mode when you install", systemImage: "checkmark.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.green)
+                    } else {
+                        Label("Waiting for the H: connect it, or put it in DFU mode (CONFIG › DFU on its menu, or the jog switch held in while switching it on)",
+                              systemImage: "hourglass")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+
     private var sending: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if m.updatingFirmware {
+            if m.updatingFirmware, !u.forH {
                 Text("Sending the firmware to the analyser. Don’t switch it off.").font(.callout)
                 ProgressView(value: u.progress)
             } else {
@@ -373,6 +549,16 @@ struct FirmwareUpdateView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("The analyser is back with \(now)", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
+            if let backup = u.backup {
+                HStack(spacing: 10) {
+                    Text("The old flash is kept in \(backup.lastPathComponent)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([backup]) }
+                }
+            }
             if let before = u.before {
                 Text(before == now ? "The same version as before (\(before)): the file was installed again." : "Before: \(before)")
                     .font(.callout)

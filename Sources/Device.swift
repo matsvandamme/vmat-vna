@@ -240,6 +240,9 @@ protocol VNADevice: AnyObject {
     /// Starts the analyser again through its bootloader, which installs update.bin. The port goes
     /// away; the connection is finished.
     func restart() throws
+    /// The NanoVNA-H: restarts into the chip's DFU loader (`reset dfu`), where dfu-util writes
+    /// its flash (HFirmware.swift). The port goes away; the connection is finished.
+    func enterDFU() throws
 
     /// The files in the root of the analyser's drive, and the bytes saved sweeps can still take
     /// (FirmwareKind.hasFiles); one's bytes; deleting one the analyser wrote.
@@ -254,6 +257,7 @@ extension VNADevice {
         throw VNAError.refused("This analyser can't take a firmware over USB")
     }
     func restart() throws { throw VNAError.refused("This analyser can't be restarted from here") }
+    func enterDFU() throws { throw VNAError.refused("Only the NanoVNA-H goes into DFU mode from here") }
     func listFiles() throws -> (files: [AnalyserFile], free: Int) { throw VNAError.refused("This analyser keeps no files") }
     func readFile(_ file: AnalyserFile) throws -> [UInt8] { throw VNAError.refused("This analyser keeps no files") }
     func deleteFile(_ name: String) throws { throw VNAError.refused("This analyser keeps no files") }

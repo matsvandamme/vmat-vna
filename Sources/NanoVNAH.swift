@@ -318,4 +318,11 @@ final class NanoVNAH: VNADevice {
             paused = false
         }
     }
+
+    /// `reset dfu`: the open firmware's, and hugen79's and DiSlord's before it. No answer to wait
+    /// for: the analyser restarts into ST's loader at once, and its port goes away.
+    func enterDFU() throws {
+        try restore()
+        try shell.send(Array("reset dfu\r".utf8))
+    }
 }
