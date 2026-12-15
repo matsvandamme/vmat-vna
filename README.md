@@ -152,7 +152,7 @@ A firmware for the NanoVNA-H, also written from scratch ([docs/h-firmware.md](do
 - **Settings**: the view, the plots, the Smith layers, the averaging and the delay, kept until changed.
 - **Shell commands**: the stock ones (`scan`, `data`, `cal`, `save`, `recall`, `capture`, `trace`, `edelay`, `cwfreq`), plus `diag` for the receiver and the watchdog.
 
-Not on the H: saving sweeps (it has no drive), brightness and sound, and updates over USB.
+Not on the H: saving sweeps (it has no drive), brightness and sound.
 
 On the bench with one H (2026-12-14), calibrated by the analyser itself over 400 MHz to 1 GHz:
 
@@ -161,19 +161,26 @@ On the bench with one H (2026-12-14), calibrated by the analyser itself over 400
 | Through | ±0.08 dB, ±0.5° | ±0.13 dB |
 | Load at 868 MHz | 49.6 to 50.1 Ω | 49.4 to 50.6 Ω |
 
-A sweep of 101 points takes 1.04 s. Readings were checked from 1 MHz to 1.375 GHz. Above that, this H's Si5351 gives weak readings.
+A sweep of 101 points takes 1.04 s. Calibrated readings were checked from 1 MHz to 1.375 GHz, raw ones to 1.5 GHz. Above 1.375 GHz the firmware uses the Si5351's 7th harmonic (from 0.1.1), which keeps the chip's PLLs in their rated range: through a through cable, raw S21 then varies by about 0.12 dB and 0.6° from sweep to sweep up to 1.5 GHz, where 0.1.0's 5th harmonic varied by 6 dB.
 
-**Installing it** takes [dfu-util](https://dfu-util.sourceforge.net) (`brew install dfu-util`). Download `open-h-firmware-*.bin` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest), put the H in DFU mode from its menu (CONFIG › DFU), then:
+**Installing it** takes [dfu-util](https://dfu-util.sourceforge.net) (`brew install dfu-util`). Download `open-h-firmware-*.bin` from the [latest release](https://github.com/matsvandamme/vmat-vna/releases/latest) (or let **VMAT VNA › Check for Updates…** fetch it), connect the H and choose **Analyser › Update Firmware…** in the app. The app:
+1. puts the H in DFU mode (an H already there, from CONFIG › DFU on its menu, is found as it is);
+2. reads the whole flash twice, compares the reads, and keeps the backup in `~/Library/Application Support/VMAT VNA/NanoVNA-H backups`;
+3. writes the file. The calibration slots stay as they are.
+
+The app writes only the H's open firmware or such a backup, and only to a single H in DFU mode; choosing a backup in the same sheet puts the old firmware back, slots and all.
+
+By hand, with the H in DFU mode:
 
 ```sh
 dfu-util -a 0 -s 0x08000000:131072 -U h-backup.bin            # the whole flash: firmware and slots
-dfu-util -a 0 -s 0x08000000:leave -D open-h-firmware-0.1.0.bin
+dfu-util -a 0 -s 0x08000000:leave -D open-h-firmware-0.1.1.bin
 ```
 
 From a clone of this repository, `firmware/tools/h_bench.py` does the same with checks: it reads the backup twice and compares the two, and checks an image built from source before installing it.
 
 > [!IMPORTANT]
-> Keep the backup. It holds the old firmware with its calibration slots, and `dfu-util -a 0 -s 0x08000000:leave -D h-backup.bin` puts it back. The H's DFU jumper is inside the case, so the open firmware itself gives three ways back to DFU:
+> Keep the backup. It holds the old firmware with its calibration slots; the app puts it back, or `dfu-util -a 0 -s 0x08000000:leave -D h-backup.bin`. The H's DFU jumper is inside the case, so the open firmware itself gives three ways back to DFU:
 > - `reset dfu` from the shell;
 > - the jog switch held while switching on;
 > - the fourth failed start in a row.
