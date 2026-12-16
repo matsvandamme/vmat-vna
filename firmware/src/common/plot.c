@@ -101,9 +101,53 @@ uint16_t plot_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t 
 
 static uint16_t text_width(const char *s, uint8_t scale) { return (uint16_t)(strlen(s) * 8 * scale); }
 
-static uint16_t text_right(uint16_t right, uint16_t y, const char *s, uint16_t fg)
+/* Text over what was there, then the rest of its line (to `to`) cleared: a line drawn again
+ * doesn't go black first and flash. */
+static uint16_t line_text(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint8_t scale, uint16_t to)
 {
-    return plot_text((uint16_t)(right - text_width(s, 2)), y, s, fg, PLOT_BG, 2);
+    uint16_t end = plot_text(x, y, s, fg, PLOT_BG, scale);
+    if (end < to) engine_screen_fill(end, y, (uint16_t)(to - end), (uint16_t)(8 * scale), PLOT_BG);
+    return end;
+}
+
+/* Labels inside a plot or the chart (the markers' numbers, the SWR circles' values), drawn into
+ * each column as it is built rather than over it afterwards, so they don't blink while the
+ * columns are drawn again. */
+struct label {
+    int16_t x, y;
+    char t[4];
+    uint16_t color;
+};
+#define LABELS 7
+static struct label labels_in[LABELS];
+static int nlabels;
+
+static void add_label(int x, int y, const char *t, uint16_t color)
+{
+    if (nlabels == LABELS) return;
+    struct label *l = &labels_in[nlabels++];
+    l->x = (int16_t)x;
+    l->y = (int16_t)y;
+    strncpy(l->t, t, sizeof l->t - 1);
+    l->t[sizeof l->t - 1] = 0;
+    l->color = color;
+}
+
+/* The labels' pixels in screen column x of a column of `height` rows from screen row `top`. */
+static void label_column(uint16_t *column, int top, int height, int x)
+{
+    for (int k = 0; k < nlabels; k++) {
+        const struct label *l = &labels_in[k];
+        int dx = x - l->x, len = (int)strlen(l->t);
+        if (dx < 0 || dx >= 8 * len) continue;
+        unsigned char ch = (unsigned char)l->t[dx / 8];
+        if (ch < FONT8X8_FIRST || ch >= FONT8X8_FIRST + FONT8X8_COUNT) continue;
+        const uint8_t *g = font8x8[ch - FONT8X8_FIRST];
+        for (int row = 0; row < 8; row++) {
+            int y = l->y + row - top;
+            if (y >= 0 && y < height) column[y] = (g[row] >> (dx % 8)) & 1 ? l->color : PLOT_BG;
+        }
+    }
 }
 
 /* A frequency in MHz with three decimals. */
@@ -493,6 +537,7 @@ static void sweep_column(uint16_t top, int height, int division, const int16_t *
     int lo, hi;
     trace_rows(y, count, c, height, &lo, &hi);
     for (int r = lo; r <= hi; r++) column[r] = color;
+    if (top == PLOT_S11_TOP) label_column(column, top, height, PLOT_LEFT + c);
     engine_screen_blit((uint16_t)(PLOT_LEFT + c), top, 1, (uint16_t)height, column);
 }
 
@@ -510,18 +555,23 @@ static void sweep_labels(void)
         int height = slot ? PLOT_SWR_HEIGHT : PLOT_S11_HEIGHT;
         int division = slot ? SWR_DIVISION : S11_DIVISION;
         enum plot_format f = slot_format[slot];
-        engine_screen_fill(PLOT_LEFT, (uint16_t)(top - TITLE_ABOVE), 400, 16, PLOT_BG);
-        plot_text(PLOT_LEFT, (uint16_t)(top - TITLE_ABOVE), format_titles[f], format_colors[f], PLOT_BG, 2);
-        engine_screen_fill(0, (uint16_t)(top - 8), PLOT_LEFT, (uint16_t)(height + 16), PLOT_BG);
+        line_text(PLOT_LEFT, (uint16_t)(top - TITLE_ABOVE), format_titles[f], format_colors[f], 2, PLOT_LEFT + 400);
+        /* The scale's labels over the old ones; cleared only round them, so nothing flashes. */
         double step = (scale_top[slot] - scale_bottom[slot]) / 4;
         bool whole = fabs(step - round(step)) < 1e-9 && fabs(scale_top[slot] - round(scale_top[slot])) < 1e-9;
+        int done = top - 8;  /* the rows of the scale's strip seen to so far */
         for (int k = 0; k < 5; k++) {
             char b[16];
             b[fmt_fixed(b, scale_top[slot] - k * step, whole ? 0 : 1)] = 0;
             uint8_t size = strlen(b) <= 3 ? 2 : 1;
             uint16_t w = text_width(b, size);
-            plot_text((uint16_t)(PLOT_LEFT - 6 - w), (uint16_t)(top + k * 2 * division - 4 * size), b, DIM_COLOR, PLOT_BG, size);
+            int x = PLOT_LEFT - 6 - w, y = top + k * 2 * division - 4 * size;
+            if (y > done) engine_screen_fill(0, (uint16_t)done, PLOT_LEFT, (uint16_t)(y - done), PLOT_BG);
+            if (x > 0) engine_screen_fill(0, (uint16_t)y, (uint16_t)x, (uint16_t)(8 * size), PLOT_BG);
+            line_text((uint16_t)x, (uint16_t)y, b, DIM_COLOR, size, PLOT_LEFT);
+            done = y + 8 * size;
         }
+        if (done < top + height + 8) engine_screen_fill(0, (uint16_t)done, PLOT_LEFT, (uint16_t)(top + height + 8 - done), PLOT_BG);
     }
 }
 
@@ -529,22 +579,18 @@ static void sweep_text(void)
 {
     /* The frequency axis: start, centre and stop. */
     char b[64];
-    engine_screen_fill(0, XLABEL_Y, SCREEN_WIDTH, 16, PLOT_BG);
     uint32_t axis[3] = {first_hz, (uint32_t)lround((first_hz + (double)last_hz) / 2), last_hz};
+    uint16_t at = 0;
     for (int i = 0; i < 3; i++) {
         b[fmt_mhz(b, axis[i])] = 0;
         uint16_t w = text_width(b, 2);
         uint16_t x = (uint16_t)(PLOT_LEFT + i * (PLOT_WIDTH - 1) / 2);
         x = i == 0 ? x : i == 1 ? (uint16_t)(x - w / 2) : (uint16_t)(x - w + 1);
-        plot_text(x, XLABEL_Y, b, DIM_COLOR, PLOT_BG, 2);
+        if (x > at) engine_screen_fill(at, XLABEL_Y, (uint16_t)(x - at), 16, PLOT_BG);  /* only the gaps */
+        at = plot_text(x, XLABEL_Y, b, DIM_COLOR, PLOT_BG, 2);
     }
+    if (at < SCREEN_WIDTH) engine_screen_fill(at, XLABEL_Y, (uint16_t)(SCREEN_WIDTH - at), 16, PLOT_BG);
 
-    /* The markers' numbers at the top of their lines. */
-    for (int n = 0; n < PLOT_MARKERS; n++) {
-        if (mark_index[n] < 0 || mark_x[n] + 12 >= PLOT_WIDTH) continue;
-        char t[2] = {(char)('1' + n), 0};
-        plot_text((uint16_t)(PLOT_LEFT + mark_x[n] + 3), PLOT_S11_TOP + 2, t, marker_color(n), PLOT_BG, 1);
-    }
     /* The active marker: where, the SWR, the impedance, and |S21| when a plot shows it. */
     size_t k;
     double f, db21;
@@ -574,8 +620,8 @@ static void sweep_text(void)
             put(b, k, " ohm");
         }
     }
-    engine_screen_fill(0, READOUT_Y, SCREEN_WIDTH, 16, PLOT_BG);
-    plot_text(8, READOUT_Y, b, TEXT_COLOR, PLOT_BG, 2);
+    engine_screen_fill(0, READOUT_Y, 8, 16, PLOT_BG);
+    line_text(8, READOUT_Y, b, TEXT_COLOR, 2, SCREEN_WIDTH);
 }
 
 /* ---- the Smith view ---- */
@@ -796,6 +842,7 @@ static void smith_column(int c)
             mark(column, c, (my + 5) * Q, (my + 5) * Q, color, false, 0);
         }
     }
+    label_column(column, PLOT_SMITH_Y - PLOT_SMITH_R, 2 * PLOT_SMITH_R + 1, c);
     engine_screen_blit((uint16_t)c, PLOT_SMITH_Y - PLOT_SMITH_R, 1, 2 * PLOT_SMITH_R + 1, column);
 }
 
@@ -836,27 +883,13 @@ static void panel_line(int line, const char *label, const char *value)
 
 static void smith_text(void)
 {
-    /* Each SWR circle's value, just below it on the left. */
-    static const char *const labels[] = {"1.5", "2", "3"};
-    for (int i = 0; i < 3 && layer(PLOT_LAYER_SWR); i++) {
-        double s = swr_circles[i];
-        int r = (int)lround(PLOT_SMITH_R * (s - 1) / (s + 1));
-        plot_text((uint16_t)(PLOT_SMITH_X - r - 26), (uint16_t)(PLOT_SMITH_Y + 3), labels[i], SWR_COLOR, PLOT_BG, 1);
-    }
-    /* The markers' numbers beside their squares. */
-    for (int n = 0; n < PLOT_MARKERS; n++) {
-        if (mark_index[n] < 0) continue;
-        char t[2] = {(char)('1' + n), 0};
-        plot_text((uint16_t)(mark_x[n] + 8), (uint16_t)(mark_y[n] - 14), t, marker_color(n), PLOT_BG, 1);
-    }
     /* The active marker: frequency, SWR, return loss, impedance, and what it is like. */
     static const char *const modes[] = {"", ": lowest SWR", ": highest S21", ": lowest S21"};
     char b[32];
     memcpy(b, "Marker 1", 9);
     b[7] = (char)('1' + active);
     put(b, 8, modes[markers[active].mode]);
-    engine_screen_fill(PANEL_X, 72, SCREEN_WIDTH - PANEL_X, 16, PLOT_BG);
-    plot_text(PANEL_X, 72, b, DIM_COLOR, PLOT_BG, 2);
+    line_text(PANEL_X, 72, b, DIM_COLOR, 2, SCREEN_WIDTH);
     double f, db21;
     struct cplx g;
     if (!marker_reading(active, &f, &g, &db21)) {
@@ -890,6 +923,36 @@ static void smith_text(void)
 }
 
 /* ---- both views ---- */
+
+/* The labels drawn with the columns: in the sweep view the markers' numbers at the top of their
+ * lines; on the Smith chart each SWR circle's value just below it on the left and the markers'
+ * numbers beside their squares, kept inside the chart's columns. */
+static void chart_labels(bool smith)
+{
+    nlabels = 0;
+    if (!smith) {
+        for (int n = 0; n < PLOT_MARKERS; n++) {
+            if (mark_index[n] < 0 || mark_x[n] + 12 >= PLOT_WIDTH) continue;
+            char t[2] = {(char)('1' + n), 0};
+            add_label(PLOT_LEFT + mark_x[n] + 3, PLOT_S11_TOP + 2, t, marker_color(n));
+        }
+        return;
+    }
+    static const char *const swr_labels[] = {"1.5", "2", "3"};
+    for (int i = 0; i < 3 && layer(PLOT_LAYER_SWR); i++) {
+        double s = swr_circles[i];
+        int r = (int)lround(PLOT_SMITH_R * (s - 1) / (s + 1));
+        add_label(PLOT_SMITH_X - r - 26, PLOT_SMITH_Y + 3, swr_labels[i], SWR_COLOR);
+    }
+    for (int n = 0; n < PLOT_MARKERS; n++) {
+        if (mark_index[n] < 0) continue;
+        char t[2] = {(char)('1' + n), 0};
+        int x = mark_x[n] + 8, y = mark_y[n] - 14;
+        if (x + 8 > PLOT_SMITH_X + PLOT_SMITH_R + 1) x = mark_x[n] - 16;  /* on the left, inside */
+        if (y < PLOT_SMITH_Y - PLOT_SMITH_R) y = PLOT_SMITH_Y - PLOT_SMITH_R;
+        add_label(x, y, t, marker_color(n));
+    }
+}
 
 /* Takes in the scan just made: the next part of the sweep on the screen, or a new sweep. */
 /* ---- electrical delay ----
@@ -1062,10 +1125,14 @@ static void header(void)
     k = put(b, k, " MHz, ");
     k += fmt_u32(b + k, count);
     put(b, k, " points");
-    engine_screen_fill(0, 0, SCREEN_WIDTH, PLOT_S11_TOP - TITLE_ABOVE - 4, PLOT_BG);
-    plot_text(8, HEADER_Y, b, TEXT_COLOR, PLOT_BG, 2);
+    /* Over the old line, cleared only round its text, so it doesn't flash. */
     const char *state = shown_raw ? "RAW" : outside_cal ? "OUTSIDE CAL" : "CORRECTED";
-    text_right(SCREEN_WIDTH - 8, HEADER_Y, state, shown_raw || outside_cal ? RAW_COLOR : CORRECTED_COLOR);
+    uint16_t state_x = (uint16_t)(SCREEN_WIDTH - 8 - text_width(state, 2));
+    engine_screen_fill(0, 0, SCREEN_WIDTH, HEADER_Y, PLOT_BG);
+    engine_screen_fill(0, HEADER_Y + 16, SCREEN_WIDTH, PLOT_S11_TOP - TITLE_ABOVE - 4 - HEADER_Y - 16, PLOT_BG);
+    engine_screen_fill(0, HEADER_Y, 8, 16, PLOT_BG);
+    line_text(8, HEADER_Y, b, TEXT_COLOR, 2, state_x);
+    line_text(state_x, HEADER_Y, state, shown_raw || outside_cal ? RAW_COLOR : CORRECTED_COLOR, 2, SCREEN_WIDTH);
 }
 
 static void step(void)
@@ -1135,6 +1202,7 @@ static void step(void)
             }
         }
         if (smith) nrings = rings(ring);
+        chart_labels(smith);
         stage = ST_SCALES;
         return;
     }
