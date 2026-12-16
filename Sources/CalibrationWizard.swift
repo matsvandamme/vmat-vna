@@ -414,7 +414,7 @@ private struct StandardRow: View {
                         Text("Still settling: measuring it again in a moment.").font(.callout).foregroundStyle(.secondary)
                     }
                 } else if let measured {
-                    Text(doubt ?? result(measured))
+                    Text(doubt ?? result(measured, of: standard))
                         .font(.callout)
                         .foregroundStyle(doubt == nil ? Color.secondary : Color.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -432,8 +432,8 @@ private struct StandardRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func result(_ measured: CalMeasurement) -> String {
+    private func result(_ measured: CalMeasurement, of standard: CalStandard) -> String {
         guard let spread = measured.spread else { return "Measured" }
-        return String(format: "Measured. The two sweeps agree to %.3f.", spread)
+        return "Measured. The two sweeps agree to \(CalibrationRun.spreadText(spread, of: standard))."
     }
 }

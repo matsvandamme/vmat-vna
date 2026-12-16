@@ -32,12 +32,17 @@ enum CalStandard: String, CaseIterable, Identifiable {
 
     /// The reading this standard is about: S21 for the last two, S11 for the others.
     var usesS21: Bool { self == .isolation || self == .through }
+
+    /// Whether its sweeps are compared relative to the reading: the through's raw level is the
+    /// analyser's own scale (the F V2's 3 to 20, the H's about 0.26), and it drifts with it.
+    var relativeSpread: Bool { self == .through }
 }
 
 /// One standard, measured: the raw sweeps averaged, and how far they were apart.
 struct CalMeasurement: Equatable {
     var sweep: Sweep
-    /// The largest difference between two of the sweeps that were averaged; nil for a single sweep.
+    /// The largest difference between two of the sweeps that were averaged, for a through as a
+    /// fraction of the reading; nil for a single sweep.
     var spread: Double?
 
     /// The average of several raw sweeps over the same points.
@@ -53,7 +58,9 @@ struct CalMeasurement: Equatable {
             var worst = 0.0
             for (a, b) in zip(sweeps, sweeps.dropFirst()) {
                 for i in a.freqs.indices {
-                    worst = max(worst, ((standard.usesS21 ? a.s21[i] : a.s11[i]) - (standard.usesS21 ? b.s21[i] : b.s11[i])).magnitude)
+                    let (x, y) = standard.usesS21 ? (a.s21[i], b.s21[i]) : (a.s11[i], b.s11[i])
+                    let level = standard.relativeSpread ? max(x.magnitude, y.magnitude) : 1
+                    if level > 0 { worst = max(worst, (x - y).magnitude / level) }
                 }
             }
             spread = worst
@@ -105,9 +112,17 @@ struct CalibrationRun {
     }
 
     /// How far a standard's sweeps may differ, raw, and still be taken as settled. The H's raw
-    /// readings are about a tenth of the F V2's: an open about 0.07, a through about 0.26.
+    /// readings are about a tenth of the F V2's: an open about 0.07, a through about 0.26. A
+    /// through's is a fraction of its reading: the F V2's sweeps of one differ by 2 to 5 % from one
+    /// to the next (firmware/bench/2026-12-12-compare), the H's by under 2 %.
     func spreadLimit(for standard: CalStandard) -> Double {
-        analyser == .h ? (standard.usesS21 ? 0.01 : 0.005) : (standard.usesS21 ? 0.05 : 0.1)
+        if standard.relativeSpread { return analyser == .h ? 0.04 : 0.08 }
+        return analyser == .h ? (standard.usesS21 ? 0.01 : 0.005) : (standard.usesS21 ? 0.05 : 0.1)
+    }
+
+    /// A measurement's spread as the person reads it: a through's in per cent.
+    static func spreadText(_ spread: Double, of standard: CalStandard) -> String {
+        standard.relativeSpread ? String(format: "%.1f %%", spread * 100) : String(format: "%.3f", spread)
     }
 
     /// A reason to doubt the measurement of a standard, or nil. These are questions, not
@@ -115,7 +130,7 @@ struct CalibrationRun {
     func doubt(about standard: CalStandard) -> String? {
         guard let m = measurements[standard] else { return nil }
         if let spread = m.spread, spread > spreadLimit(for: standard) {
-            return String(format: "The sweeps of this standard differ by up to %.2f. Check that the connector is tight, then measure again.", spread)
+            return "The sweeps of this standard differ by up to \(Self.spreadText(spread, of: standard)). Check that the connector is tight, then measure again."
         }
         let s = m.sweep
         switch standard {

@@ -132,7 +132,27 @@ func measure(_ sim: SimulatedVNA, _ standard: CalStandard, _ run: CalibrationRun
         let mean = CalMeasurement.average([a, b], of: .open)
         equal(mean?.sweep.s11, [Complex(0.9), Complex(0, 1)])
         check(abs((mean?.spread ?? 0) - 0.2) < 1e-12, "the spread of S11")
-        check(abs((CalMeasurement.average([a, b], of: .through)?.spread ?? 0) - 0.5) < 1e-12, "the spread of S21 for a through")
+        check(abs((CalMeasurement.average([a, b], of: .through)?.spread ?? 0) - 1) < 1e-12, "a through's spread, relative to its reading")
+        check(abs((CalMeasurement.average([a, b], of: .isolation)?.spread ?? 0) - 0.5) < 1e-12, "the isolation's, not")
+
+        // The F V2's raw through reads 3 to 20 and its sweeps differ by 2 to 5 %: settled, where
+        // a loose connector's are not.
+        let f2 = [1e6, 3e9]
+        let t1 = Sweep(freqs: f2, s11: [.zero, .zero], s21: [Complex(3.4), Complex(19.5)], raw: true)
+        var t2 = t1
+        t2.s21 = [Complex(3.35), Complex(19.0, 0.5)]
+        var throughRun = CalibrationRun()
+        throughRun.analyser = .f2
+        throughRun.withThrough = true
+        let settled = CalMeasurement.average([t1, t2], of: .through)!
+        check(settled.spread! > 0.03 && settled.spread! < throughRun.spreadLimit(for: .through), "the F V2's through, 3 % apart")
+        throughRun.record(settled, for: .through)
+        equal(throughRun.doubt(about: .through), nil, "a settled through on the F V2")
+        t2.s21[1] = Complex(15)
+        throughRun.record(CalMeasurement.average([t1, t2], of: .through)!, for: .through)
+        check(throughRun.doubt(about: .through)?.contains("23.1 %") == true, "a loose one, in per cent")
+        throughRun.analyser = .h
+        equal(throughRun.spreadLimit(for: .through), 0.04, "the H's, under 2 % apart, kept tighter:")
         equal(CalMeasurement.average([a], of: .open)?.spread, nil, "one sweep has no spread:")
         check(CalMeasurement.average([a, Sweep(freqs: [1e6], s11: [.one], s21: [.zero])], of: .open) == nil, "different points can't be averaged")
         check(CalMeasurement.average([], of: .open) == nil, "nothing to average")
