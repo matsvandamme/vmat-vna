@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vna as V  # noqa: E402
 from vnacal import Calibration  # noqa: E402
 
-SERVER_INFO = {"name": "vmat-vna", "version": "0.4.1"}
+SERVER_INFO = {"name": "vmat-vna", "version": "0.4.2"}
 INSTRUCTIONS = (
     "Runs a vector network analyser: a SYSJOINT NanoVNA-F V2 (50 kHz to 3 GHz) or a NanoVNA-H (50 kHz to 1.5 GHz); "
     "S11 on port 1, S21 into port 2. "
